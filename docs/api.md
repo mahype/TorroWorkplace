@@ -1496,6 +1496,15 @@ Diese Liste ist abschließend. Alles andere muss es auf allen drei Wegen geben.
     Befehle und Ordner der Person). Erlaubt wird ein Befehl nur auf der Karte im Chat des Assistenten. Grund: Ein
     Befehl läuft mit den Rechten der Person auf ihrem Rechner, ohne Sandbox; kein Agent soll das einschalten, sich
     einen Befehl für immer erlauben oder der Person eine Rückfrage abnehmen.
+16. **Vorschau-Anbieter je Dateiart eintragen, entfernen und ordnen** (Issue #791,
+    [inhaltskarten.md](inhaltskarten.md), „Vorschau-Anbieter je Dateiart“): `extensions.set_preview_provider` nur mit
+    dem App-Schlüssel (`Mcp::Never`), also nur durch einen Menschen in der Steuerzentrale › MCP servers › Built-in ›
+    File previews. Jeder Client bekommt `forbidden`, auch mit Admin-Rechten, und niemand wird um eine Freigabe
+    gefragt. `settings.update_settings` lässt das gespeicherte `preview_providers`, wie es ist, auch beim
+    App-Schlüssel. Lesen dürfen Agenten mit Leserecht in `extensions` (`extensions.list_preview_providers`, MCP
+    `extensions_list_preview_providers`); Server außerhalb ihrer Rechte sehen sie darin nicht. Grund: Ein Eintrag
+    entscheidet, wer welche Dateien zu sehen bekommt; ein Agent könnte sich sonst selbst zum Anbieter für fremde
+    Dateien machen (wie die Freigaben in Punkt 3). Entschieden von Sven am 2026-11-25.
 
 Allgemein gilt: Jeder Befehl mit `Mcp::Never` ist nur mit dem App-Schlüssel erlaubt. `Rights::allows`
 setzt das durch (seit G.1), auch ein Script-Schlüssel mit Admin-Rechten bekommt `forbidden`.

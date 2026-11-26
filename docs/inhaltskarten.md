@@ -192,8 +192,16 @@ Die **erste PDF-Seite** ist damit ein Fall dieses Weges: Sie braucht einen Anbie
 Renderer das wird, bleibt offen (siehe „Offene Fragen“), Stand weiter `Idee`. Ein MCP-Server ersetzt diesen Renderer
 nicht: Er bebildert nur PDFs, die sein eigenes Werkzeug geliefert hat, und nur in Assistent und Bots.
 
-- **Eintragen und Reihenfolge ändert nur ein Mensch** (Settings › Extensions). Ein Agent sieht die Zuordnung, ändert
-  sie aber nie: Sonst könnte er sich selbst zum Anbieter für fremde Dateien machen.
+- **Eintragen und Reihenfolge ändert nur ein Mensch** (Steuerzentrale › MCP servers › Built-in › File previews,
+  #791). Ein Agent sieht die Zuordnung, ändert sie aber nie: Sonst könnte er sich selbst zum Anbieter für fremde
+  Dateien machen ([api.md](api.md), „Was nie nach außen geht“, Punkt 16).
+- **Gebaut (#791):** Die Zuordnung steht in den Einstellungen (`preview_providers`, Regel in `torro_core::previews`).
+  Standard: PNG, JPEG und WebP vom Kern, dann vom eigenen Server; alle anderen Arten (`*`) vom eigenen Server. Eine
+  Art ohne eigenen Eintrag folgt `*`; eine neue Art beginnt mit dem Anbieter, mit dem ein Mensch sie anlegt. Die
+  Dateikarten des eigenen Nextcloud-Servers (Chat und Assistent) zeigen ihr Bild nur, solange der Server Anbieter
+  ihrer Art ist, sonst das Symbol. Den Renderer des Kerns fragt noch keine Karte: Die Dateien des Registers sind
+  PDFs, und eine Karte für eine Bilddatei des Rechners gibt es noch nicht. Fotos kommen als Anbieter mit #799,
+  MCP-Server werden mit #795 gefragt.
 - **Im Chat mit Leuten nur eigene Renderer:** Dort gibt es kein Werkzeug, das den Server gerufen hätte, und er
   sähe sonst Dateien anderer Leute.
 - Ein Anbieter bekommt **nur die eine Datei**, die angezeigt wird, nie einen Ordner oder eine Liste.
@@ -232,8 +240,8 @@ und kommt mit dem Issue der jeweiligen Karte in den Befehlskatalog (`torro-ipc`,
 | Landkarte als Karte | beide Chatfenster | Vorschlag: `CardRef::Map`, Bild über `calendar.map_preview` (vorhanden); der Kern holt es beim Auflösen der Karte selbst, das Modell sieht es nie | Read | Bild nicht für Assistenten (`calendar_map_preview`, [termin-editor.md](termin-editor.md)) |
 | Karte eines MCP-Servers | Chatfenster des Assistenten | Vorschlag: `CardRef::External` aus dem Werkzeugergebnis | Read | über das Werkzeug des Servers; kein eigenes Tool |
 | Karte zusammenführen (Kurzform) | alle Fenster | Teil derselben Antworten | Read | wie oben |
-| Vorschau-Anbieter je Dateiart lesen | Settings › Extensions | Vorschlag: `extensions.list_preview_providers` (Art, Anbieter, Reihenfolge) | Read | Vorschlag: `extensions_list_preview_providers` |
-| Vorschau-Anbieter eintragen, entfernen, ordnen | Settings › Extensions | Vorschlag: `extensions.set_preview_provider { kind, provider, position? }` | Admin, nur App-Schlüssel | im Katalog `Mcp::Tool`, jeder Client bekommt `forbidden` (`kept_for_people` wie `privacy_*`); Grund: ein Agent machte sich sonst selbst zum Anbieter (siehe „Offene Fragen“) |
+| Vorschau-Anbieter je Dateiart lesen | Steuerzentrale › MCP servers › Built-in › File previews | `extensions.list_preview_providers` (Art, Anbieter, Reihenfolge; #791) | Read | `extensions_list_preview_providers` |
+| Vorschau-Anbieter eintragen, entfernen, ordnen | Steuerzentrale › MCP servers › Built-in › File previews | `extensions.set_preview_provider { kind, provider?, position?, remove? }` (#791) | Admin, nur App-Schlüssel | `Never` ([api.md](api.md), „Was nie nach außen geht“, Punkt 16; von Sven am 2026-11-25 entschieden): ein Agent machte sich sonst selbst zum Anbieter |
 | Vorschaubild einer Datei holen | alle Fenster | Teil der vorhandenen `assistant.get_cards` (`CardRef::File`) und `chat.get_preview { card: true }`; Vorschlag: der Kern fragt dabei den Anbieter der Dateiart | Read | vorhandene `assistant_get_cards`, `chat_get_preview`; kein eigenes Tool, das Bild entsteht nur beim Auflösen einer Karte |
 | Foto und Album als Karte | beide Chatfenster | Vorschlag: `CardRef::Photo` / `CardRef::Album`, Bild über `photos.get_preview` (Vorschlag in [fotos.md](fotos.md), PH1) | Read **und** Recht „Bildinhalte“ für das Bild | vorhandenes `assistant_get_cards`; Bild über `photos_get_preview` nur mit dem Recht |
 | Notiz als Karte | beide Chatfenster | Vorschlag: `CardRef::Note`, Inhalt über `notes.get_note` ([notizen.md](notizen.md)) | Read | vorhandenes `assistant_get_cards` |
@@ -271,7 +279,7 @@ Vorschlag für die Folge-Issues, je ein Titel, hier nicht angelegt:
    Foto und Album folgen in #799, sobald der Kern Notizen und Fotos hat.
 5. **Inhaltskarten: Links auf den eigenen Server und GitHub** (Nextcloud-Datei, Zitat einer Chat-Nachricht,
    GitHub Issue / PR).
-6. **Inhaltskarten: Vorschau-Anbieter je Dateiart** (Zuordnung im Kern, eigene Renderer, Settings › Extensions,
+6. **Inhaltskarten: Vorschau-Anbieter je Dateiart** (Zuordnung im Kern, eigene Renderer, MCP servers › File previews,
    `extensions.list_preview_providers` und `extensions.set_preview_provider`).
 7. **Inhaltskarten: Videos** (YouTube im Assistenten, andere Anbieter).
 8. **Inhaltskarten: Landkarten** (Google Maps, OpenStreetMap, Apple Maps).
@@ -296,6 +304,9 @@ kommt zuletzt, weil es die meisten Sicherheitsfragen hat.
    `maps` und erlaubtem Anbieter. Weitere Anbieter später.
 5. **MCP als Quelle:** nur Titel, Kurztext, ein Bild, sichtbar fremd, nur Assistent und Bots, `ui://`
    abgelehnt. Verworfen: eigene Oberflächen eines Servers im Chat.
+6. **Vorschau-Anbieter eintragen (#791):** nur Menschen, MCP `Never` als Punkt 16 in „Was nie nach außen geht“
+   ([api.md](api.md)), von Sven am 2026-11-25 entschieden. Verworfen: `Mcp::Tool` mit `forbidden` für jeden Client
+   wie `privacy_*`.
 
 ## Offene Fragen
 
@@ -306,9 +317,6 @@ kommt zuletzt, weil es die meisten Sicherheitsfragen hat.
   eigene Entscheidung (Größe, Lizenz, Sicherheit bei fremden Dateien). Er wird der eigene Vorschau-Anbieter für
   `application/pdf`; bis dahin bleibt das Symbol der Art.
 - **Weitere Videoanbieter:** welche, und ob ein Anbieter ohne Player-Fenster nur öffnet.
-- **Vorschau-Anbieter eintragen: `kept_for_people` oder „Was nie nach außen geht“?** Vorschlag ist der Weg der
-  Werte `privacy_*` (im Katalog `Mcp::Tool`, jeder Client bekommt `forbidden`). Gehört das Eintragen eher zu den
-  Freigaben ([api.md](api.md), „Was nie nach außen geht“, Punkt 3), wäre es ein neuer Punkt dort und MCP `Never`.
 - **Nextcloud-Vorschau für fremde Server:** Links auf einen Nextcloud-Server, der nicht der eigene ist, sind eine
   Webseite und laufen über Privacy; ob föderierte Freigaben (`/s/<token>` eines anderen Servers) wie eigene gelten,
   ist offen.
