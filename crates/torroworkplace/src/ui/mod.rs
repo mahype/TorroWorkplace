@@ -289,6 +289,10 @@ pub struct Data {
     /// the order the core asks them; only loaded while that section is open, since listing them asks the system
     /// keychain whether their keys are stored.
     pub search_providers: Vec<torro_ipc::web::SearchProviderInfo>,
+    /// The preview providers per kind of file (`extensions.list_preview_providers`, issue #791) for MCP servers ›
+    /// File previews, or why they could not be listed; only loaded while that section is open, like the search
+    /// providers.
+    pub previews: connections::previews::Previews,
     /// The app catalog (`apps.list_catalog`, issue #411) and the job that runs, loaded apart from
     /// the rest ([`load_app_catalog`]): the core reads what is installed for it each time.
     pub app_catalog: apps::Loaded,
@@ -1046,6 +1050,34 @@ impl Ui {
                 launch::demo_connections(&mut self.data);
                 let tab = if open == Open::ConnectionsBuiltIn { 0 } else { 2 };
                 vec![Message::Select(Section::Connections), Message::Connections(connections::Message::Tab(tab))]
+            }
+            // The page "File previews" (issue #791): as it is, with its dialog after a wrong "Add", with "Add provider…"
+            // of `.acproj` open, or after its list failed.
+            Open::FilePreviews | Open::FilePreviewsAdd | Open::FilePreviewsMenu | Open::FilePreviewsError => {
+                use connections::previews::{Menu, Message as Previews};
+                launch::demo_connections(&mut self.data);
+                if open == Open::FilePreviewsError {
+                    let why = "The service did not answer.".to_string();
+                    self.data.previews = connections::previews::Previews::Failed(why);
+                }
+                let page = |message| Message::Connections(connections::Message::Previews(message));
+                let mut messages = vec![
+                    Message::Select(Section::Connections),
+                    Message::Connections(connections::Message::FilePreviews),
+                ];
+                match open {
+                    Open::FilePreviewsAdd => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("heic".into())),
+                        page(Previews::SubmitAdd),
+                    ]),
+                    Open::FilePreviewsMenu => {
+                        let toggle = widgets::DropdownEvent::Toggle(Menu::Add(".acproj".into()));
+                        messages.push(page(Previews::Menus(toggle)));
+                    }
+                    _ => {}
+                }
+                messages
             }
             // The same, on the page of the tool `web`'s search providers.
             Open::SearchProviders => {
@@ -1870,9 +1902,13 @@ impl Ui {
     /// The demo stores nothing, yet a web search provider switched in the setup shows as switched in the demo's
     /// list (issue #305): the setup's "Continue" waits until the list carries a switch, and in the demo no reload
     /// ever brings one. A model put in a slot (task MW.8) stays in it the same way, with the permission of
-    /// *Sorting* following it as the core sets it, and so does a change of Settings › Privacy (issue #672). Every
-    /// other request leaves the demo's data as it is.
+    /// *Sorting* following it as the core sets it, and so does a change of Settings › Privacy (issue #672) and of the
+    /// preview providers (issue #791, as the core would apply it). Every other request leaves the demo's data as it is.
     fn demo_keep(&mut self, request: &Request) {
+        if let Some(Ok(previews)) = launch::demo_previews_after(request, &self.data) {
+            self.data.previews = previews;
+            return;
+        }
         if let Request::SetAiSlot { slot, engine, model, effort } = request {
             let chosen = engine.clone().map(|engine| torro_core::ai::SlotModel {
                 engine,
@@ -1954,8 +1990,11 @@ impl Ui {
                 None => Task::none(),
             },
             Action::Ask(asked, request) => ask(request, move |result| Message::Answered(asked, result)),
+            // The answer first, from the demo's data as it was; then the demo keeps the change (a preview provider).
             Action::AskConnections(asked, request) if self.launch.demo => {
-                match launch::demo_answer(&request, &self.data) {
+                let answer = launch::demo_answer(&request, &self.data);
+                self.demo_keep(&request);
+                match answer {
                     Some(response) => self.update(Message::ConnectionsAnswered(asked, Ok(response))),
                     None => Task::none(),
                 }
@@ -2729,6 +2768,14 @@ fn load(with_providers: bool, with_maps: bool, ai_cache: Option<MailDeciderCache
                     client::call(&socket, &Request::ListSearchProviders).await
             {
                 data.search_providers = providers;
+            }
+            // MCP servers › File previews (issue #791): a failure is shown on its page, with "Retry".
+            if with_providers {
+                let previews = listing(&socket, Request::ListPreviewProviders, |answer| match answer {
+                    Response::PreviewProviders { kinds, providers } => Ok((kinds, providers)),
+                    other => Err(other),
+                });
+                data.previews = connections::previews::Previews::from_result(previews.await);
             }
             if with_maps && let Ok(Response::MapsStatus { status }) = client::call(&socket, &Request::MapsStatus).await
             {
@@ -4005,6 +4052,37 @@ mod tests {
             assert_eq!(ui.page_header(SizeClass::Wide).actions.len(), 1, "{name}");
             assert!(connections::escape(&ui.connections).is_some(), "{name}");
         }
+    }
+
+    /// Issue #791: the page "File previews" opens below Built-in with the demo's list, its dialog after a wrong "Add",
+    /// its menu, and its failed list; a change in the demo follows as the core would apply it, Escape goes back.
+    #[test]
+    fn the_file_previews_open_as_demo_states_and_follow_a_change() {
+        use connections::previews::{Message as Previews, Previews as Listed};
+        let mut ui = started(&["--demo", "--open", "file-previews"]);
+        assert_eq!((ui.section, &ui.connections.page), (Section::Connections, &connections::Page::FilePreviews));
+        {
+            let header = ui.page_header(SizeClass::Wide);
+            assert!(header.sub_page.is_some() && header.actions.len() == 1, "the path and Add file type…");
+        }
+        assert!(ui.data.previews.kind(".heic").is_some_and(|entry| entry.providers.is_empty()));
+        let acproj = ui.data.previews.kind(".acproj").expect("the demo's .acproj");
+        assert!(acproj.providers.iter().any(|provider| provider.id == "ext:artcraft" && provider.missing));
+        let _ = ui.update(Message::Connections(connections::Message::Previews(Previews::Remove(
+            "image/png".into(),
+            "nextcloud".into(),
+        ))));
+        let png = ui.data.previews.kind("image/png").expect("PNG");
+        assert_eq!(png.providers.len(), 1, "the demo keeps the change");
+        let _ = ui.update(Message::Escape);
+        assert_eq!(ui.connections.page, connections::Page::List);
+
+        let add = started(&["--demo", "--open", "file-previews-add"]);
+        assert!(add.page_overlay().is_some() && matches!(add.cover(), Cover::Dialog));
+        let menu = started(&["--demo", "--open", "file-previews-menu"]);
+        assert!(menu.page_overlay().is_some() && menu.page_menu_open(), "a menu dims nothing");
+        let failed = started(&["--demo", "--open", "file-previews-error"]);
+        assert!(matches!(failed.data.previews, Listed::Failed(_)));
     }
 
     /// The sidebar is the suite's own list – Overview, Accounts, AI, API, MCP,

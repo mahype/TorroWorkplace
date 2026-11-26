@@ -19,6 +19,7 @@
 //!                    Web · Search providers ›
 //!   › PDF templates  Letter · Report · Note: paper, margins, font size, header, footer, page numbers, logo
 //!   › Search providers  a group per provider of the tool `web` (`torro_settings_ui::assistant::web`)
+//! File previews      File types › (issue #791): a group per kind of file with its preview providers ([`previews`])
 //! Catalog
 //! Catalog            a row per entry of the core's catalog, with the status of an installed one
 //! Your servers
@@ -136,6 +137,8 @@ use super::{
     setting_row, stacking_row, switch,
 };
 
+pub mod previews;
+
 /// The file endings the logo chooser offers, as `PdfTemplate::check` takes them.
 pub const LOGO_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
 
@@ -223,6 +226,8 @@ pub enum Page {
     /// "Terminal", below the row of that name (issue #754): the switch, when the assistant asks, and what it may do
     /// for good.
     Terminal,
+    /// "File previews", below the row "File types" of Built-in (issue #791): a group per kind of file ([`previews`]).
+    FilePreviews,
     /// The page of the installed server with this id (task MA.8), below its row in the list.
     Server(String),
 }
@@ -291,6 +296,8 @@ pub struct State {
     /// What was removed from the terminal's "Always allowed" while its page is open, newest last: each stays as a
     /// row with "Undo" until the page is left (design review of #754).
     removed: Vec<TerminalAlways>,
+    /// The page "File previews" besides the core's list (issue #791); new each time it opens.
+    previews: previews::State,
 }
 
 /// The install dialog (task MA.8): first the form, then the tools the server reported.
@@ -726,6 +733,8 @@ pub enum Asked {
     Remove(String),
     /// `extensions.set_folder` on the server's page (issue #303).
     Folder(String),
+    /// `extensions.set_preview_provider` of the page "File previews" (issue #791).
+    Previews(previews::Asked),
 }
 
 /// A header or footer line being typed.
@@ -799,6 +808,10 @@ pub enum Message {
     RemoveAlways(TerminalAlways),
     /// "Undo" at an entry removed there.
     UndoRemove(TerminalAlways),
+    /// The row "File types" under "File previews": their page (issue #791).
+    FilePreviews,
+    /// A control of the page "File previews".
+    Previews(previews::Message),
     /// A control of the search providers' page ([`web`]).
     Web(web::Message),
     /// The back button of a page below the list, or Escape there.
@@ -962,6 +975,12 @@ pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
             state.removed.clear();
             Action::None
         }
+        Message::FilePreviews => {
+            state.page = Page::FilePreviews;
+            previews::leave(&mut state.previews);
+            Action::None
+        }
+        Message::Previews(message) => previews::update(&mut state.previews, message, data),
         Message::TerminalEnabled(on) => Action::Send(terminal_request(serde_json::json!({ "enabled": on }))),
         Message::TerminalMode(mode) => Action::Send(terminal_request(serde_json::json!({ "mode": mode }))),
         Message::RemoveAlways(entry) => {
@@ -995,6 +1014,7 @@ pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
         Message::Back => {
             state.page = Page::List;
             state.removed.clear();
+            previews::leave(&mut state.previews);
             state.server = ServerState::default();
             state.web = web::State::default();
             state.menus.close();
@@ -1381,6 +1401,8 @@ pub fn answered(state: &mut State, asked: Asked, result: &Result<Response, Strin
     let outcome = outcome(result);
     let removing = matches!(asked, Asked::Remove(_));
     match asked {
+        // The page "File previews" takes its answers itself, a step of an "Undo" going on with the next.
+        Asked::Previews(asked) => previews::answered(&mut state.previews, asked, result),
         // The form of one's own server that waits for it, for a new server or one being updated.
         Asked::Install(id) if custom_waits(state, None, &id) => {
             custom_installed(state, id, outcome);
@@ -1573,9 +1595,14 @@ pub fn escape(state: &State) -> Option<Message> {
     if let Some(typed) = web::escape(&state.web).filter(|_| state.page == Page::SearchProviders) {
         return Some(Message::Web(typed));
     }
+    if let Some(closed) = previews::escape(&state.previews).filter(|_| state.page == Page::FilePreviews) {
+        return Some(Message::Previews(closed));
+    }
     match (&state.draft, &state.page) {
         (Some(_), _) => Some(Message::DiscardLine),
-        (None, Page::PdfTemplates | Page::SearchProviders | Page::Terminal | Page::Server(_)) => Some(Message::Back),
+        (None, Page::PdfTemplates | Page::SearchProviders | Page::Terminal | Page::FilePreviews | Page::Server(_)) => {
+            Some(Message::Back)
+        }
         (None, Page::List) => None,
     }
 }
@@ -1591,6 +1618,10 @@ pub fn header<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Header<
             Header { sub_page: Some((tr("Search providers").to_string(), Message::Back)), actions: vec![] }
         }
         Page::Terminal => Header { sub_page: Some((tr("Terminal").to_string(), Message::Back)), actions: vec![] },
+        Page::FilePreviews => Header {
+            sub_page: Some((tr("File previews").to_string(), Message::Back)),
+            actions: vec![previews::header_action(data, class)],
+        },
         Page::Server(id) => {
             let name = server_of(data, id).map_or_else(|| id.clone(), |server| server.name.clone());
             Header { sub_page: Some((name, Message::Back)), actions: vec![] }
@@ -1616,6 +1647,7 @@ pub fn menu_open(state: &State) -> bool {
     }
     match &state.page {
         Page::PdfTemplates => state.menus.open().is_some(),
+        Page::FilePreviews => previews::menu_open(&state.previews),
         Page::Server(_) => state.server.replacing.is_none() && state.server.folders_open,
         _ => false,
     }
@@ -1634,6 +1666,9 @@ pub fn overlay<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Option
     }
     if state.page == Page::PdfTemplates {
         return template_menu(state, data);
+    }
+    if state.page == Page::FilePreviews {
+        return previews::overlay(&state.previews, data);
     }
     let Page::Server(id) = &state.page else { return None };
     let server = server_of(data, id)?;
@@ -1791,7 +1826,9 @@ pub fn view<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Element<'
             let at = LIST_TABS.iter().position(|shown| *shown == tab).unwrap_or(0);
             let part: Element<'a, Message> = match tab {
                 ListTab::BuiltIn => {
-                    column![folders_group(data, words), tools_group(data, words)].spacing(layout::section_gap()).into()
+                    column![folders_group(data, words), tools_group(data, words), previews::builtin_group(data)]
+                        .spacing(layout::section_gap())
+                        .into()
                 }
                 ListTab::Catalog => catalog_group(data, words),
                 ListTab::Own => own_group(data),
@@ -1801,6 +1838,7 @@ pub fn view<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Element<'
         Page::PdfTemplates => templates_page(state, data, words),
         Page::SearchProviders => providers_page(state, data, class),
         Page::Terminal => terminal_page(state, data, words),
+        Page::FilePreviews => previews::page(&state.previews, data, words),
         Page::Server(id) => server_page(state, data, id, words),
     };
     column![].push(state.problem.clone().map(notice)).push(body).spacing(layout::section_gap()).into()
@@ -1810,6 +1848,7 @@ pub fn view<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Element<'
 pub fn leave(state: &mut State) {
     state.held = None;
     state.removed.clear();
+    previews::leave(&mut state.previews);
 }
 
 /// The tab of the list shown: the one the person chose, else the one held since a server's page

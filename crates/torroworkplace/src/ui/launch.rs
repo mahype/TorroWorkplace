@@ -25,6 +25,7 @@ use torro_pim::model::GitHubFilter;
 use torro_pim::{AccountState, Collection, CollectionKind};
 use torro_setups::TemplateSummary;
 
+use super::connections::previews::Previews;
 use super::{Appearance, Data, Section};
 use super::{accounts, wizard};
 use crate::client_setup::HookNote;
@@ -145,6 +146,15 @@ pub enum Open {
     ConnectionsBuiltIn,
     /// The same on the tab "Your servers" (issue #548).
     ConnectionsOwn,
+    /// The page "File previews" below Built-in (issue #791) with the demo's list ([`demo_previews`]): the core's
+    /// kinds, `.acproj` with Nextcloud, GridCraft and ArtCraft (not installed in the demo), `.heic` without a provider.
+    FilePreviews,
+    /// The same with the dialog "Add file type" after "Add" with `heic` typed: the field says what is wrong.
+    FilePreviewsAdd,
+    /// The same with "Add provider…" of `.acproj` open.
+    FilePreviewsMenu,
+    /// The same page after the list could not be read: its words with "Retry".
+    FilePreviewsError,
     /// The page of the search providers below the tool `web` (task WEB.6, here since #302), as
     /// `connections` sets them up.
     SearchProviders,
@@ -246,7 +256,7 @@ impl Open {
 }
 
 impl Open {
-    pub const ALL: [(&'static str, Open); 148] = [
+    pub const ALL: [(&'static str, Open); 152] = [
         ("setup-ai-form", Open::AiSetup("form")),
         ("setup-ai-download", Open::AiSetup("download")),
         ("setup-ai-warning", Open::AiSetup("warning")),
@@ -347,6 +357,10 @@ impl Open {
         ("connections", Open::Connections),
         ("connections-builtin", Open::ConnectionsBuiltIn),
         ("connections-own", Open::ConnectionsOwn),
+        ("file-previews", Open::FilePreviews),
+        ("file-previews-add", Open::FilePreviewsAdd),
+        ("file-previews-menu", Open::FilePreviewsMenu),
+        ("file-previews-error", Open::FilePreviewsError),
         ("connections-empty", Open::ConnectionsEmpty),
         ("search-providers", Open::SearchProviders),
         ("terminal", Open::Terminal),
@@ -760,6 +774,8 @@ pub fn demo_data() -> Data {
     });
     let first_calendar = calendars.first().map(|calendar| calendar.id.clone());
     let sources = shared.sources;
+    let extensions = demo_extensions();
+    let previews = demo_previews(has_nextcloud(&accounts), &extensions);
     Data {
         clients: demo_clients(now, first_calendar),
         calendars,
@@ -789,9 +805,10 @@ pub fn demo_data() -> Data {
         ai_models: Vec::new(),
         ai_models_from: vec!["ai:openrouter@openrouter.ai".into()],
         screens: demo_screens(),
-        extensions: super::connections::Listing::Entries(demo_extensions()),
+        extensions: super::connections::Listing::Entries(extensions),
         catalog: super::connections::Listing::Entries(demo_catalog()),
         search_providers: demo_search_providers(),
+        previews,
         // Issue #355: fixed numbers, as the plan's picture shows them.
         maps_status: Some(torro_ipc::MapsStatus { tile_bytes: 13_002_342, contact_places: 38 }),
         app_catalog: super::apps::Loaded {
@@ -800,6 +817,72 @@ pub fn demo_data() -> Data {
         },
         error: None,
     }
+}
+
+/// Whether the demo has a Nextcloud account, whose server the core asks for previews of its files.
+fn has_nextcloud(accounts: &[torro_ipc::AccountInfo]) -> bool {
+    accounts.iter().any(|account| account.kind == "nextcloud")
+}
+
+/// The demo's preview providers (issue #791) as the core lists them: its defaults (PNG, JPEG, WebP from the core and
+/// Nextcloud, every other kind from Nextcloud), `.acproj` from Nextcloud, GridCraft and ArtCraft – which the demo has
+/// not installed, so it is listed as missing – and `.heic` without a provider.
+fn demo_previews(nextcloud: bool, servers: &[torro_ipc::extensions::ExtensionInfo]) -> Previews {
+    use torro_core::previews::{ANY, KindProviders, defaults};
+    let mut kinds = defaults();
+    let at = kinds.iter().position(|entry| entry.kind == ANY).unwrap_or(kinds.len());
+    let acproj = ["nextcloud", "ext:gridcraft", "ext:artcraft"].map(String::from).to_vec();
+    kinds.insert(at, KindProviders { kind: ".heic".into(), providers: Vec::new() });
+    kinds.insert(at, KindProviders { kind: ".acproj".into(), providers: acproj });
+    previews_listed(&kinds, nextcloud, servers)
+}
+
+/// `kinds` as `extensions.list_preview_providers` answers for the app key ([`crate::previews::listing`]).
+fn previews_listed(
+    kinds: &[torro_core::previews::KindProviders],
+    nextcloud: bool,
+    servers: &[torro_ipc::extensions::ExtensionInfo],
+) -> Previews {
+    let servers: Vec<(String, String)> =
+        servers.iter().map(|server| (server.id.clone(), server.name.clone())).collect();
+    let known = crate::previews::Known { nextcloud, servers: &servers, all_servers: true };
+    match crate::previews::listing(kinds, &known) {
+        Response::PreviewProviders { kinds, providers } => Previews::Listed { kinds, providers },
+        _ => Previews::default(),
+    }
+}
+
+/// The demo's preview providers after `request` (`extensions.set_preview_provider`, issue #791), applied as the core
+/// applies it, or the core's refusal; `None` for any other request. [`demo_answer`] answers with it, and the window
+/// keeps the new list, so a change shows in the demo.
+pub fn demo_previews_after(request: &Request, data: &Data) -> Option<Result<Previews, Response>> {
+    use torro_core::previews::{Change, KindProviders, apply, extension_of};
+    let Request::SetPreviewProvider { kind, provider, position, remove } = request else { return None };
+    let change = match crate::previews::change_of(kind.clone(), provider.clone(), *position, *remove) {
+        Ok(change) => change,
+        Err(refused) => return Some(Err(refused)),
+    };
+    let servers = data.extensions.entries();
+    // As the core: a server is entered only while it is installed.
+    if let Change::Put { provider, .. } = &change
+        && let Some(id) = extension_of(provider)
+        && !servers.iter().any(|server| server.id == id)
+    {
+        return Some(Err(crate::extensions::no_server(id)));
+    }
+    let mut kinds: Vec<KindProviders> = data
+        .previews
+        .kinds()
+        .iter()
+        .map(|entry| KindProviders {
+            kind: entry.kind.clone(),
+            providers: entry.providers.iter().map(|provider| provider.id.clone()).collect(),
+        })
+        .collect();
+    if let Err(refused) = apply(&mut kinds, change) {
+        return Some(Err(crate::previews::refusal(refused)));
+    }
+    Some(Ok(previews_listed(&kinds, has_nextcloud(&data.accounts), servers)))
 }
 
 /// The built-in catalog as the core lists it on a computer without Node.js and with only two of the ArtCraft
@@ -1440,6 +1523,17 @@ pub fn demo_answer(request: &Request, data: &Data) -> Option<Response> {
             Some(Response::Extension { extension: server })
         }
         Request::ReadExtensionLogs { id } => Some(Response::Logs { lines: demo_logs(id) }),
+        // File previews (issue #791): the demo's list, and a change as the core would take it.
+        Request::ListPreviewProviders => match &data.previews {
+            Previews::Listed { kinds, providers } => {
+                Some(Response::PreviewProviders { kinds: kinds.clone(), providers: providers.clone() })
+            }
+            _ => None,
+        },
+        Request::SetPreviewProvider { .. } => Some(match demo_previews_after(request, data)? {
+            Ok(_) => Response::Ok,
+            Err(refused) => refused,
+        }),
         Request::ClientActivity { id } => {
             let client = client_of(id)?;
             Some(Response::Activity { entries: demo_activity(client, Utc::now()) })
