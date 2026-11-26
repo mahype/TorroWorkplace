@@ -1640,7 +1640,9 @@ impl PimService {
             | Request::SetExtensionSecret { .. }
             | Request::SetExtensionFolder { .. }
             | Request::ReadExtensionLogs { .. }
-            | Request::RemoveExtension { .. } => return None,
+            | Request::RemoveExtension { .. }
+            | Request::ListPreviewProviders
+            | Request::SetPreviewProvider { .. } => return None,
             // No collection either: the web is outside the suite (issue #305).
             Request::WebSearch { .. } | Request::FetchPage { .. } | Request::ListSearchProviders => return None,
         };

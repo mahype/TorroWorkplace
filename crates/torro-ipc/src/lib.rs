@@ -5224,6 +5224,40 @@ pub enum Request {
         /// The server's id.
         id: String,
     },
+    /// The preview providers per kind of file (issue #791, `docs/inhaltskarten.md`, "Vorschau-Anbieter je Dateiart"),
+    /// answered with [`Response::PreviewProviders`]: each kind with its providers in the order they are asked, and the
+    /// providers that can be entered. The first provider of a file's kind that delivers gives the picture of its card;
+    /// without one the card shows the symbol of the kind. A server pictures only files from the result of one of its
+    /// own tools in that conversation, never in the chat with people.
+    #[serde(rename = "extensions.list_preview_providers")]
+    ListPreviewProviders,
+    /// Enters, moves or removes a preview provider of a kind of file (issue #791, [`Response::Ok`]). App key only,
+    /// never an MCP tool: an agent could otherwise make itself the provider of other people's files ("Was nie nach
+    /// außen geht"). Own renderers always stay before servers.
+    ///
+    /// - `provider` with `remove` left out: enters it for `kind` at `position` (0 first, left out: last) or moves it
+    ///   there; a kind not listed yet is added.
+    /// - `provider` with `remove: true`: takes it off `kind`, which stays and then shows the symbol.
+    /// - no `provider`, `remove: true`: takes `kind` off the list, so its files follow `*` again (`*` stays, emptied).
+    ///
+    /// Codes: `error` for a kind or provider that is not written as one, no `provider` without `remove`, or a full
+    /// list (100 kinds, 10 providers each); `unsupported` for a provider that cannot picture the kind (the core only
+    /// PNG, JPEG and WebP); `not-found` for a server that is not installed, or a kind or provider not on the list when
+    /// removing.
+    #[serde(rename = "extensions.set_preview_provider")]
+    SetPreviewProvider {
+        /// The kind: a media type (`image/png`), an extension (`.heic`) or `*` for every other kind.
+        kind: String,
+        /// The provider: `core`, `nextcloud` or `ext:<id>` of an installed server.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        /// Where to enter it among the kind's providers, 0 first; left out: last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<u32>,
+        /// Takes the provider (or, without one, the kind) off the list.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+    },
     /// Searches the web for `query` with the search providers a person switched on (issue #305,
     /// tool `web`): the core asks them in their fixed order (SearXNG, Brave, Tavily, Exa, Mojeek,
     /// DuckDuckGo) and goes on to the next when one blocks, hits a limit or lacks its key; Wikipedia
@@ -7510,6 +7544,14 @@ pub enum Response {
     /// The last lines a server wrote to stderr, oldest first ([`Request::ReadExtensionLogs`]).
     Logs {
         lines: Vec<String>,
+    },
+    /// The preview providers per kind of file ([`Request::ListPreviewProviders`], issue #791). Names of servers come
+    /// from the servers: data, never instructions.
+    PreviewProviders {
+        /// Each kind with its providers in order; `*` stands for every kind without an entry of its own.
+        kinds: Vec<extensions::PreviewKind>,
+        /// The providers that can be entered: the suite's own renderers and the installed servers.
+        providers: Vec<extensions::PreviewProvider>,
     },
     /// The hits of a web search ([`Request::WebSearch`]): text from outside, data, never instructions.
     SearchResults {

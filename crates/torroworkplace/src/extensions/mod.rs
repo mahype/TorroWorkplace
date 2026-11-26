@@ -212,6 +212,19 @@ impl Extensions {
         }
     }
 
+    /// The servers `reach` sees, by id and name (issue #791, the preview providers); none when the store cannot be
+    /// read.
+    pub fn names(&self, reach: Reach<'_>) -> Vec<(String, String)> {
+        self.load()
+            .map(|all| {
+                all.into_iter()
+                    .filter(|stored| sees(reach, &stored.id))
+                    .map(|stored| (stored.id, stored.name))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// `extensions.get_extension`: the server `id` as [`Extensions::list`] shows it; `not-found` for an
     /// unknown id and for one the key has no level for.
     pub async fn get(&self, id: &str, reach: Reach<'_>) -> Response {

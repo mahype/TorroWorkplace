@@ -704,6 +704,8 @@ pub fn ids(request: &Request) -> Vec<String> {
         // MCP servers (issue #302): a server by its id and a tool by its name when they have their
         // form, never the arguments, a command, an address or a secret.
         Request::ListExtensions | Request::ListCatalog | Request::ListExtensionTools => Vec::new(),
+        // Preview providers per kind of file (issue #791): no kind, no provider.
+        Request::ListPreviewProviders | Request::SetPreviewProvider { .. } => Vec::new(),
         Request::GetExtension { id }
         | Request::SetExtensionEnabled { id, .. }
         | Request::ConfirmExtensionTools { id, .. }

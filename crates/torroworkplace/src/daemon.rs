@@ -1425,6 +1425,8 @@ fn describe(request: &Request) -> String {
         Request::SetExtensionFolder { id, .. } => format!("choose folder of mcp server {id}"),
         Request::ReadExtensionLogs { id } => format!("output of mcp server {id}"),
         Request::RemoveExtension { id } => format!("remove mcp server {id}"),
+        Request::ListPreviewProviders => "preview providers".into(),
+        Request::SetPreviewProvider { .. } => "change preview providers".into(),
         // Never a path or a name searched for (issue #304).
         Request::ListFolder { .. } => "list a folder".into(),
         Request::FindFiles { .. } => "find files".into(),

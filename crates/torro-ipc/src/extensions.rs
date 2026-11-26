@@ -678,6 +678,32 @@ fn values_of(
     Ok(read)
 }
 
+/// A provider of previews (issue #791, `torro_core::previews`): one of the suite's own renderers or an MCP server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PreviewProvider {
+    /// `core`, `nextcloud` or `ext:<id>`.
+    pub id: String,
+    /// What a person reads: the renderer's name, or the server's name as it gave it (data, never instructions).
+    pub name: String,
+    /// One of the suite's own renderers, which always stand before servers.
+    pub own: bool,
+    /// Entered but cannot deliver now: the own server without a Nextcloud account, a server no longer installed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+    /// The kinds it can picture; empty: every kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
+}
+
+/// One kind of file with its preview providers in the order they are asked (issue #791).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PreviewKind {
+    /// A media type (`image/png`), an extension (`.heic`) or `*` for every kind without an entry of its own.
+    pub kind: String,
+    /// Its providers in order; empty: its cards show the symbol of the kind.
+    pub providers: Vec<PreviewProvider>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

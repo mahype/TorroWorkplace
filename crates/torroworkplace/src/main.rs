@@ -65,6 +65,7 @@ mod pim;
 mod places;
 mod postponements;
 mod presence;
+mod previews;
 mod reminders;
 mod settings_service;
 mod sources;
