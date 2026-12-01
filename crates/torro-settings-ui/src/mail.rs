@@ -1464,7 +1464,8 @@ pub mod accounts {
                 // A switched-off account is never synced: "Turned off" says so (issue #670).
                 let (sync_status, sync_label) = match (on, sync_problem(mail, stats)) {
                     (false, _) => (Status::Inactive, tr("Turned off").to_string()),
-                    (true, Some(_)) => (Status::Error, tr("Sync problem").to_string()),
+                    // A failing sign-in in its short words (issue #1030), as the account menu says it.
+                    (true, Some(_)) => (Status::Error, problem_words(mail)),
                     (true, None) => (Status::Ok, crate::accounts::last_synced_text(sync, now)),
                 };
                 (account, mail, stats, sync_status, sync_label)
@@ -1676,9 +1677,18 @@ pub mod accounts {
         }
         let last_sync = mail.mail.last_sync.or_else(|| stats.and_then(|stats| stats.last_sync));
         match (sync_problem(mail, stats), last_sync) {
-            (Some(_), _) => Some((Status::Error, tr("Sync problem").to_string())),
+            (Some(_), _) => Some((Status::Error, problem_words(mail))),
             (None, Some(at)) => Some((Status::Ok, trf("Synced {when}", &[("when", &format_moment(at, now))]))),
             (None, None) => None,
+        }
+    }
+
+    /// What the pill and the list say of an account that does not sync: a failing sign-in in its short words
+    /// ("Sign-in refused", issue #1030), else "Sync problem".
+    fn problem_words(mail: &MailView) -> String {
+        match &mail.mail.sign_in {
+            Some(problem) => crate::accounts::sign_in::short(problem.kind).to_string(),
+            None => tr("Sync problem").to_string(),
         }
     }
 
