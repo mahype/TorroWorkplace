@@ -5616,10 +5616,14 @@ mod tests {
     #[test]
     fn each_service_says_when_it_synced_and_what_went_wrong() {
         let now = Utc::now();
-        let synced = ServiceState { last_sync: Some(now - TimeDelta::minutes(5)), problem: None };
+        let synced = ServiceState { last_sync: Some(now - TimeDelta::minutes(5)), problem: None, ..Default::default() };
         let (status, line) = service_status(true, &synced, now);
         assert_eq!((status, line), (Status::Ok, last_synced_text(synced.last_sync, now)));
-        let broken = ServiceState { last_sync: synced.last_sync, problem: Some("Password was refused".into()) };
+        let broken = ServiceState {
+            last_sync: synced.last_sync,
+            problem: Some("Password was refused".into()),
+            ..Default::default()
+        };
         let (status, line) = service_status(true, &broken, now);
         assert_eq!(status, Status::Error);
         assert_eq!(line, trf("Problem: {problem}", &[("problem", &"Password was refused")]));

@@ -2421,6 +2421,23 @@ pub enum Request {
     /// cannot be changed `error`.
     #[serde(rename = "accounts.remove_account")]
     RemoveAccount { id: String },
+    /// Tries the sign-in of the mail account `id` (`mail:<address>`) once now (issue #1030), when
+    /// [`ServiceState::sign_in`] of its mail part names a problem. For a password that cannot be read
+    /// ([`SignInKind::Unreadable`]) or is missing it reads the keychain once, where the system may ask
+    /// the person (on macOS: choose "Always Allow"); once it can be read, every account waiting for
+    /// the keychain fetches mail again. For a refused password ([`SignInKind::Refused`]) it signs in
+    /// to the IMAP server exactly once with the stored password; nothing more is tried on its own.
+    /// Changes no password: a new one goes in with [`Request::ConnectMail`]. Answered with
+    /// [`Response::Ok`] when the password can be read or the server took it (mail is fetched in the
+    /// background then); otherwise the problem stays and its `last_attempt` is set. Codes:
+    /// `not-found` for an id that is no mail account with mail on (also one the client's rights do
+    /// not reach); `auth` when the password is still refused, cannot be read or is missing;
+    /// `offline` when the server cannot be reached; `busy` while a try of the account runs.
+    #[serde(rename = "accounts.retry_mail_sign_in")]
+    RetryMailSignIn {
+        /// The mail account, `mail:<address>` as `accounts.list_accounts` names it.
+        id: String,
+    },
     /// Renames a template; its id stays. While another template is saved or loaded, `busy`.
     #[serde(rename = "workspaces.rename_template")]
     RenameTemplate { id: String, name: String },
@@ -8366,6 +8383,40 @@ pub struct ServiceState {
     /// `None` when nothing is wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The sign-in fails, so no new mail arrives (issue #1030): the password was refused, cannot
+    /// be read from the keychain or is missing. Only for the mail part of a mail account; `None`
+    /// when the sign-in works or the problem is another one (offline, a server error). Fixed with
+    /// [`Request::RetryMailSignIn`] or, for a refused or missing password, [`Request::ConnectMail`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignInProblem>,
+}
+
+/// Why the sign-in of a mail account fails ([`ServiceState::sign_in`], issue #1030).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInProblem {
+    pub kind: SignInKind,
+    /// Since when it fails like this.
+    pub since: DateTime<Utc>,
+    /// When the last [`Request::RetryMailSignIn`] failed; `None` when none was tried since the
+    /// account last synced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_attempt: Option<DateTime<Utc>>,
+}
+
+/// What fails at the sign-in of a mail account ([`SignInProblem`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignInKind {
+    /// The mail server refused the stored password. Nothing is tried again on its own (servers lock
+    /// accounts after a few refusals): [`Request::RetryMailSignIn`] tries once, signing in again
+    /// ([`Request::ConnectMail`]) stores a new password.
+    Refused,
+    /// The password cannot be read from the system keychain now (on macOS: access not allowed yet,
+    /// or the keychain is locked). The core reads it again quietly every few minutes;
+    /// [`Request::RetryMailSignIn`] reads it once so that the system may ask the person.
+    Unreadable,
+    /// This device has no password for the account: sign in again ([`Request::ConnectMail`]).
+    Missing,
 }
 
 /// One screen as [`Request::ListScreens`] reports it (issue #243).
@@ -9147,14 +9198,14 @@ mod tests {
             caldav: None,
             settings: torro_mail::MailSettings::default(),
             open_roles: Vec::new(),
-            mail: ServiceState { last_sync: None, problem: None },
+            mail: ServiceState { last_sync: None, problem: None, ..Default::default() },
             calendars: None,
             trusted_certificates: Vec::new(),
         };
         let mut mail = AccountInfo { mail: Some(view), ..account("mail:anna@example.org", "mail") };
         assert_eq!(used(&mail), ["torro-inbox-mail"], "mail only");
         if let Some(view) = mail.mail.as_mut() {
-            view.calendars = Some(ServiceState { last_sync: None, problem: None });
+            view.calendars = Some(ServiceState { last_sync: None, problem: None, ..Default::default() });
         }
         assert_eq!(used(&mail), ["torro-inbox-mail", "torro-tasks", "torro-calendar"], "with calendars and tasks");
 
@@ -9528,7 +9579,7 @@ mod tests {
                 role: Role::Sent,
                 candidates: vec![FolderChoice { name: "Sent".into(), path: "INBOX.Sent".into() }],
             }],
-            mail: ServiceState { last_sync: None, problem: Some("Password was refused".into()) },
+            mail: ServiceState { last_sync: None, problem: Some("Password was refused".into()), ..Default::default() },
             calendars: None,
             trusted_certificates: vec![format!("AB{}", ":CD".repeat(31))],
         };

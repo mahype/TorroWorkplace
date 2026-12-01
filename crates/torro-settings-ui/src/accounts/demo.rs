@@ -523,7 +523,7 @@ fn mail_account(address: &str, server: &str, last_sync: DateTime<Utc>) -> Accoun
         caldav: None,
         settings: MailSettings::default(),
         open_roles: Vec::new(),
-        mail: ServiceState { last_sync: Some(last_sync), problem: None },
+        mail: ServiceState { last_sync: Some(last_sync), problem: None, ..Default::default() },
         calendars: None,
         trusted_certificates: Vec::new(),
     };
@@ -566,7 +566,8 @@ fn mailbox_account(now: DateTime<Utc>) -> AccountInfo {
                 FolderChoice { name: "Sent Items".into(), path: "INBOX.Sent Items".into() },
             ],
         }];
-        mail.calendars = Some(ServiceState { last_sync: Some(now - Duration::minutes(9)), problem: None });
+        mail.calendars =
+            Some(ServiceState { last_sync: Some(now - Duration::minutes(9)), problem: None, ..Default::default() });
     }
     account
 }

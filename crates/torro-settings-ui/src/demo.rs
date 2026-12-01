@@ -447,6 +447,7 @@ impl Demo {
                 mail: ServiceState {
                     last_sync: Some(Utc::now() - chrono::Duration::minutes(2)),
                     problem: self.mail_problem.clone(),
+                    ..Default::default()
                 },
                 calendars: None,
                 trusted_certificates: Vec::new(),
