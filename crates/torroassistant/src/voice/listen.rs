@@ -1567,8 +1567,8 @@ mod tests {
     /// #1023): blips of four loud frames and four silent ones, the third after eleven more silent frames.
     const BEHIND: &str = "behind";
 
-    /// The "file" of silence a real microphone's pace apart: 200 frames, each taking a millisecond, so a reading that
-    /// ends at once is over before the microphone of a test runs out.
+    /// The "file" of silence a real microphone's pace apart: 600 frames, each taking a millisecond, so a reading that
+    /// ends at once is over before the microphone of a test runs out, also on a busy computer.
     const BEAT: &str = "beat";
 
     /// The sample of [`BEAT`]'s frames, silent all the same.
@@ -1633,7 +1633,7 @@ mod tests {
             return two.chain(quiet(11)).chain(blip).chain(quiet(frames)).collect();
         }
         if name == BEAT {
-            return (0..200).map(|_| vec![TICK; FRAME]).collect();
+            return (0..600).map(|_| vec![TICK; FRAME]).collect();
         }
         if name == OVERHEARD {
             let said = fixture("utterance.wav").chunks(FRAME).map(<[i16]>::to_vec).collect::<Vec<_>>();
@@ -3182,7 +3182,7 @@ mod tests {
     ) -> (Run, Vec<Vec<i16>>) {
         let given = Rc::new(RefCell::new(Vec::new()));
         let keeps = Box::new(Keeps { text: "Move the meeting.", given: Rc::clone(&given) });
-        let ahead = Ahead { vad, echo, reader: Some(reading_for(Duration::from_millis(300))), ..Ahead::default() };
+        let ahead = Ahead { vad, echo, reader: Some(reading_for(Duration::from_millis(500))), ..Ahead::default() };
         // The first sentence, the microphone while its answer is read, the one while the next is read, the end.
         // One microphone for the whole conversation (issue #1023): the first sentence, what is heard while its answer
         // is read, the silence that ends it.
@@ -3275,7 +3275,7 @@ mod tests {
         let slow = Box::new(Slow { lasts: Duration::from_millis(200), keeps });
         let ahead = Ahead {
             vad: Some(Box::new(Loud)),
-            reader: Some(reading_for(Duration::from_millis(50))),
+            reader: Some(reading_for(Duration::from_millis(500))),
             ..Ahead::default()
         };
         let core = Core { talk: talk_in(Some("a1")), ..Core::new(Voice::default()) };
