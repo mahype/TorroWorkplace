@@ -81,7 +81,8 @@ Zwei Entscheidungen lässt das Konzept bewusst den Plänen:
   den Hörer weiter, ohne neuen Zugang von außen und ohne Platte. Der Hörer rechnet den Ton aus jedem Mikrofonblock
   heraus (`voice/echo.rs`). Kommt eine Referenz (in den letzten 300 ms), bleibt das Mikrofon beim Vorlesen offen,
   auch während der eigenen Antwort (spricht die Person dabei, unterbricht sie ihn, siehe #835);
-  sonst bleibt es zu wie bisher. Ohne Einstellung. Geprüft mit `hey_torro.wav` als Vorlesen in einem gerechneten
+  sonst bleibt es beim Warten auf das Weckwort zu wie bisher, in einem Gespräch per Stimme dagegen offen (Regel 7).
+  Ohne Einstellung. Geprüft mit `hey_torro.wav` als Vorlesen in einem gerechneten
   Raum (Echo nach 30, 60 und 90 ms): Der Hörer hört darin keine Sprache, die Person darüber aber schon.
 - **Satzende nach Sinn (#836), entschieden.** Smart Turn v3 von Pipecat (32 MB ungepackt: die gepackte Fassung mit 8,7 MB rechnet tract falsch, gegen onnxruntime geprüft; ONNX auf tract, Deutsch und Englisch)
   hört am Tonfall, ob ein Satz fertig ist, Regeln lesen den vorab erkannten Text; der Text gewinnt, wo er mehr sagt
@@ -136,7 +137,9 @@ Sie gelten für jedes Issue dieses Konzepts.
    Mikrofon herausgerechnet. In einem Gespräch per Stimme bleibt das Mikrofon auch ohne laufende Echo-Unterdrückung
    offen (Entscheidung von Sven, #1023, bewusst offen, später ggf. restriktiver): Über Lautsprecher kann er sich dann
    selbst unterbrechen, mit Kopfhörer nicht. Ein Satz, der fällt, während etwas anderes ohne Echo-Unterdrückung
-   vorgelesen wird, wird verworfen. Beim Warten auf das Weckwort ist das Mikrofon beim Vorlesen ohne
+   vorgelesen wird, wird verworfen. Wurde etwas vorgelesen, während niemand das offene Mikrofon las (Erkennen, Warten),
+   wird auch das dabei Aufgenommene verworfen, weil die Unterdrückung es nachträglich nicht herausrechnen kann. Beim
+   Warten auf das Weckwort ist das Mikrofon beim Vorlesen ohne
    Echo-Unterdrückung zu wie früher.
 
 ## Wellen

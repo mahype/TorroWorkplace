@@ -1115,8 +1115,10 @@ ist; das Mikrofon ist dann nur für dieses Gespräch offen. Statt des Eingabefel
   letzten 300 ms), ist das Mikrofon beim Warten auf das Weckwort beim Vorlesen zu wie bisher, was es währenddessen
   hörte, das Weckwort eingeschlossen, wird verworfen, und danach folgen 300 ms Pause. In einem Gespräch bleibt es
   dagegen auch ohne laufende Unterdrückung offen (#1023, bewusst offen): Ein Satz, der fällt, während etwas anderes
-  vorgelesen wird, wird verworfen, aber über Lautsprecher kann sich der Assistent ohne Unterdrückung selbst
-  unterbrechen; mit Kopfhörer nicht. Der Ton bleibt im Speicher und landet nie auf der Platte.
+  vorgelesen wird, wird verworfen, bis 320 ms nach dem Blick, der das Vorlesen beendet sieht, aber über Lautsprecher
+  kann sich der Assistent ohne Unterdrückung selbst unterbrechen; mit Kopfhörer nicht. Wurde etwas vorgelesen, während
+  niemand das offene Mikrofon las (Erkennen, Warten auf die Antwort), wird auch das dabei Aufgenommene verworfen, mit
+  und ohne Unterdrückung, weil sie es nachträglich nicht herausrechnen kann. Der Ton bleibt im Speicher und landet nie auf der Platte.
 - **Unterbrechen (#835, #1023):** Fängt die Person an zu sprechen, während die Antwort entsteht oder vorgelesen wird,
   hört der Assistent nach etwa 320 ms Sprache auf (vier Blöcke am Stück, keine Einstellung; auf den Text zu warten kostete bis zu einer
   Sekunde). Ein Husten oder „mhm“ ist kürzer und unterbricht nicht. Der Hörer schickt `assistant.interrupt`: Der Dienst

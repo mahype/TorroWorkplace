@@ -56,7 +56,7 @@ use torro_core::settings::Voice;
 use torro_ipc::assistant::{ConversationSummary, Engine, Entry, EntryContent};
 use torro_ipc::{Request, Response, Talk, VoiceState};
 
-use super::audio::{Endpoint, FRAMES_PER_SECOND, Limits, NoiseFloor, rms};
+use super::audio::{Endpoint, FRAME, FRAMES_PER_SECOND, Limits, NoiseFloor, RATE, rms};
 use super::early::Early;
 use super::echo::Echo;
 use super::turn::{Pauses, Turn, decide, only_hold, rules};
@@ -250,7 +250,17 @@ const INTERRUPT_BEFORE: usize = EARLY_AFTER;
 pub struct Carried {
     frames: Vec<Vec<i16>>,
     stream: Box<dyn Stream>,
+    /// `frames` interrupted the answer: the reading they stopped may still count as running for a moment.
+    interrupted: bool,
+    /// Since when nobody reads the microphone.
+    left: Instant,
+    /// How many readings had begun when it was left; `None` when something was read aloud then ([`Listener::resume`]).
+    quiet: Option<u64>,
 }
+
+/// How many frames after a reading of something else are dropped too, without the echo cancellation (issue #1023):
+/// its echo fades, 320 ms.
+const READ_TAIL: usize = 4;
 
 /// How many frames of echo follow the tone, which count as no speech either.
 const ECHO: usize = 1;
@@ -472,7 +482,7 @@ impl<A: Assistant> Listener<'_, A> {
                     return Ok(Ended::RecordingStopped);
                 }
             }
-            self.carried = Some(Carried { frames: Vec::new(), stream });
+            self.leave(stream, Vec::new(), false);
             return Ok(Ended::Nothing);
         }
         (self.report)(VoiceState::Recording);
@@ -525,7 +535,7 @@ impl<A: Assistant> Listener<'_, A> {
         }
         // The microphone stays open (issue #1023): what the person says while the sentence is recognised and
         // answered goes on in the conversation by voice the sentence starts.
-        self.carried = Some(Carried { frames: Vec::new(), stream });
+        self.leave(stream, Vec::new(), false);
         (self.report)(VoiceState::Recognizing);
         // Nothing said after the tone, but the person went on speaking past the wake word: a short
         // command said in one breath fits into the tone. What came up to the tone's end is
@@ -551,13 +561,43 @@ impl<A: Assistant> Listener<'_, A> {
         played.saturating_mul(FRAMES_PER_SECOND).div_ceil(1000) + ECHO
     }
 
+    /// Keeps the microphone `stream` of the conversation by voice while nobody reads it (issue #1023), with the
+    /// `frames` that go on in the next sentence: of an interruption (`interrupted`), or of speech begun as a reading
+    /// ended.
+    fn leave(&mut self, stream: Box<dyn Stream>, frames: Vec<Vec<i16>>, interrupted: bool) {
+        let now = self.assistant.talk().ok();
+        let quiet = now.filter(|now| interrupted || !now.speaking).map(|now| now.readings);
+        self.carried = Some(Carried { frames, stream, interrupted, left: Instant::now(), quiet });
+    }
+
+    /// Takes up the microphone `carried` again, with what the core says `now` (issue #1023). Was something read aloud
+    /// while nobody read it, what it recorded meanwhile may be that voice, and so late no echo cancellation takes it
+    /// out: that is dropped, with the frames heard before. The microphone stays open.
+    fn resume(&mut self, mut carried: Carried, now: &TalkNow) -> Result<Carried, VoiceError> {
+        if carried.quiet == Some(now.readings) && (carried.interrupted || !now.speaking) {
+            return Ok(carried);
+        }
+        // As many frames wait in the microphone as passed since it was left.
+        let samples = carried.left.elapsed().as_millis() * u128::from(RATE) / 1000;
+        for _ in 0..samples.div_ceil(FRAME as u128) {
+            if carried.stream.frame()?.is_none() {
+                break;
+            }
+        }
+        carried.frames.clear();
+        carried.interrupted = false;
+        Ok(carried)
+    }
+
     /// The next sentence of the conversation by voice `talk` (issue #747): up to [`TALK_WAIT_SECONDS`] for
     /// the person to speak, until a pause. Only a long silence ends the conversation, with a tone. The
     /// microphone stays open from the start of the conversation to its end (issue #1023), and it comes
     /// `carried` from the round before; only the first round of a conversation started in the window, or one
     /// after the microphone failed, opens it, with the tone. What was `carried` from an interruption (issue
     /// #835) begins the sentence. A sentence heard while something else was read aloud without the echo
-    /// cancellation is dropped ([`Listener::answer`]), but the microphone stays open.
+    /// cancellation is dropped, here from the look that finds the reading until [`READ_TAIL`] frames after it, else in
+    /// [`Listener::answer`]; so is what such a reading left in a microphone nobody read ([`Listener::resume`]). The
+    /// microphone stays open.
     fn converse(&mut self, voice: &Voice, talk: Talk, carried: Option<Carried>) -> Result<Ended, VoiceError> {
         if talk.live {
             let chime = carried.is_none();
@@ -577,17 +617,24 @@ impl<A: Assistant> Listener<'_, A> {
         // The microphone opens before the tone (issue #829): whoever speaks with it loses no word once
         // the sentence goes on after it, and the tone itself is no sentence of the person's.
         let opened = Instant::now();
-        let (mut stream, mut early_frames, tone) = match carried {
-            Some(Carried { frames, stream }) => (stream, VecDeque::from(frames), 0),
+        let (mut stream, mut early_frames, tone, mut interrupted, now) = match carried {
+            Some(carried) => {
+                let now = self.assistant.talk().unwrap_or_default();
+                let Carried { frames, stream, interrupted, .. } = self.resume(carried, &now)?;
+                (stream, VecDeque::from(frames), 0, interrupted, now)
+            }
             None => {
                 let stream = self.recorder.open()?;
-                (stream, VecDeque::new(), self.chime())
+                let tone = self.chime();
+                (stream, VecDeque::new(), tone, false, self.assistant.talk().unwrap_or_default())
             }
         };
         // A reading that begins while the sentence is said drops it ([`Listener::answer`]).
-        let mut readings = self.assistant.talk().map_or(0, |now| now.readings);
-        // Not after an interruption: the reading it stopped may still count as running for a moment.
-        let interrupted = !early_frames.is_empty();
+        let mut readings = now.readings;
+        // Something else is read aloud without the echo cancellation, and its echo fades: nothing heard meanwhile
+        // counts (issue #1023). Not after an interruption: the reading it stopped may still count as running.
+        let mut other = now.speaking && !interrupted && !self.echo_runs();
+        let mut fading = 0usize;
         (self.report)(VoiceState::Conversing);
         // The wait for the first word comes on top of the longest sentence.
         let wait = TALK_WAIT_SECONDS * FRAMES_PER_SECOND;
@@ -616,30 +663,41 @@ impl<A: Assistant> Listener<'_, A> {
                     Look::Stop(ended) => return Ok(ended),
                     // Ended or moved elsewhere: the next round decides, on the same microphone.
                     Look::Go(now) if now.talk.as_ref().map(|now| &now.conversation) != Some(&talk.conversation) => {
-                        self.carried = Some(Carried { frames: Vec::new(), stream });
+                        self.leave(stream, Vec::new(), false);
                         return Ok(Ended::Nothing);
                     }
-                    // Something else is read aloud without the echo cancellation (issue #1023): what was heard so far
-                    // may be its voice and is dropped; the microphone stays open, and the sentence begins anew.
-                    Look::Go(now) if now.speaking && !self.echo_runs() && !interrupted => {
-                        sentence.clear();
-                        end = Endpoint::new(self.floor, limits);
-                        (ahead, judging) = (false, Judging::default());
-                        if let Some(early) = &mut self.early {
-                            early.clear();
+                    Look::Go(now) => {
+                        // The reading an interruption stopped is over.
+                        interrupted &= now.speaking;
+                        let reads = now.speaking && !interrupted && !self.echo_runs();
+                        // What was heard since the last look may be the voice of that reading and is dropped; the
+                        // microphone stays open, and the sentence begins anew.
+                        if reads || other {
+                            sentence.clear();
+                            end = Endpoint::new(self.floor, limits);
+                            (ahead, judging) = (false, Judging::default());
+                            if let Some(early) = &mut self.early {
+                                early.clear();
+                            }
+                            if let Some(vad) = &mut self.vad {
+                                vad.reset();
+                            }
+                            if recording {
+                                recording = false;
+                                (self.report)(VoiceState::Conversing);
+                            }
+                            readings = now.readings;
+                            (other, fading) = (reads, READ_TAIL);
                         }
-                        if let Some(vad) = &mut self.vad {
-                            vad.reset();
-                        }
-                        if recording {
-                            recording = false;
-                            (self.report)(VoiceState::Conversing);
-                        }
-                        readings = now.readings;
-                        continue;
                     }
-                    Look::Go(_) => {}
                 }
+            }
+            if other {
+                continue;
+            }
+            if fading > 0 {
+                fading -= 1;
+                continue;
             }
             sentence.extend_from_slice(&frame);
             // The tone is not given to Silero VAD: taken for speech, it would begin a sentence of silence.
@@ -674,7 +732,7 @@ impl<A: Assistant> Listener<'_, A> {
             return Ok(Ended::Nothing);
         }
         // Open while the sentence is recognised and answered (issue #1023): nothing the person says is lost.
-        self.carried = Some(Carried { frames: Vec::new(), stream });
+        self.leave(stream, Vec::new(), false);
         (self.report)(VoiceState::Recognizing);
         let said = Said::Speech { before: 0 };
         let pause = (end.trailing_quiet(), end.saved());
@@ -694,7 +752,7 @@ impl<A: Assistant> Listener<'_, A> {
         carried: Option<Carried>,
     ) -> Result<Ended, VoiceError> {
         let (mut stream, mut early_frames, tone) = match carried {
-            Some(Carried { frames, stream }) => (stream, VecDeque::from(frames), 0),
+            Some(Carried { frames, stream, .. }) => (stream, VecDeque::from(frames), 0),
             None => {
                 let stream = self.recorder.open()?;
                 (stream, VecDeque::new(), if chime { self.chime() } else { 0 })
@@ -1069,7 +1127,17 @@ impl<A: Assistant> Listener<'_, A> {
         if !speak {
             return false;
         }
-        let mut stream = self.carried.take().map(|carried| carried.stream);
+        // Before the answer is read: what something else read meanwhile is not the person's.
+        let mut stream = self.carried.take().and_then(|carried| {
+            let now = self.assistant.talk().unwrap_or_default();
+            match self.resume(carried, &now) {
+                Ok(carried) => Some(carried.stream),
+                Err(err) => {
+                    eprintln!("torroassistant: {err}");
+                    None
+                }
+            }
+        });
         let done = self.assistant.start_answer(conversation);
         // Issue #835: the last frames heard, how many of them were speech in a row, and whether the core
         // refused to interrupt (then this answer is not interrupted again).
@@ -1110,7 +1178,7 @@ impl<A: Assistant> Listener<'_, A> {
                     match self.assistant.interrupt(conversation) {
                         Ok(()) => {
                             if let Some(stream) = stream.take() {
-                                self.carried = Some(Carried { frames: recent.into(), stream });
+                                self.leave(stream, recent.into(), true);
                             }
                             // No pause: the person speaks on.
                             return true;
@@ -1139,7 +1207,7 @@ impl<A: Assistant> Listener<'_, A> {
         // was taken from the microphone already: it begins the next sentence.
         if let Some(stream) = stream {
             let frames = if spoken > 0 && !refused { recent.into() } else { Vec::new() };
-            self.carried = Some(Carried { frames, stream });
+            self.leave(stream, frames, false);
         }
         false
     }
@@ -1460,6 +1528,17 @@ mod tests {
     /// The "file" of two loud frames of `utterance.wav` alone, a cough, then three seconds of silence (issue #835).
     const COUGH: &str = "cough";
 
+    /// The "file" of a reading's end: a second of silence, its last four frames of voice, then the silence of
+    /// [`PAUSE`] (review of #1023).
+    const OVERHEARD: &str = "overheard";
+
+    /// The "file" of silence a real microphone's pace apart: 200 frames, each taking a millisecond, so a reading that
+    /// ends at once is over before the microphone of a test runs out.
+    const BEAT: &str = "beat";
+
+    /// The sample of [`BEAT`]'s frames, silent all the same.
+    const TICK: i16 = 1;
+
     /// Plays sound files as the microphone and counts how often it was opened.
     struct Files {
         files: VecDeque<&'static str>,
@@ -1470,7 +1549,11 @@ mod tests {
 
     impl Stream for Frames {
         fn frame(&mut self) -> Result<Option<Vec<i16>>, VoiceError> {
-            Ok(self.0.pop_front())
+            let frame = self.0.pop_front();
+            if frame.as_ref().is_some_and(|frame| frame.first() == Some(&TICK)) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(frame)
         }
     }
 
@@ -1506,6 +1589,15 @@ mod tests {
             let said = fixture("utterance.wav").chunks(FRAME).map(<[i16]>::to_vec).collect::<Vec<_>>();
             let loud = said.into_iter().filter(|frame| loud(frame)).take(2);
             return quiet().chain(loud).chain(quiet()).collect();
+        }
+        if name == BEAT {
+            return (0..200).map(|_| vec![TICK; FRAME]).collect();
+        }
+        if name == OVERHEARD {
+            let said = fixture("utterance.wav").chunks(FRAME).map(<[i16]>::to_vec).collect::<Vec<_>>();
+            let voice = said.into_iter().filter(|frame| loud(frame)).take(4);
+            let before = (0..10).map(|_| vec![0; FRAME]);
+            return before.chain(voice).chain((0..).map(|_| vec![0; FRAME]).take(frames)).collect();
         }
         // A minute of thinking before the sentence: far longer than the old eight seconds (#849).
         if name == THINKING {
@@ -1594,6 +1686,8 @@ mod tests {
         speaking: VecDeque<bool>,
         /// How many readings began, one per look; then the last one.
         readings: VecDeque<u64>,
+        /// Readings begun from outside while a test runs, on top of [`Core::readings`].
+        began: Arc<std::sync::atomic::AtomicU64>,
         read: u64,
         /// Whether an answer runs, one per look at a conversation without entries asked; then none.
         running: VecDeque<bool>,
@@ -1642,6 +1736,7 @@ mod tests {
                 talk: None,
                 speaking: VecDeque::new(),
                 readings: VecDeque::new(),
+                began: Arc::default(),
                 read: 0,
                 running: VecDeque::new(),
                 sent: Vec::new(),
@@ -1663,6 +1758,7 @@ mod tests {
                     let speaking = self.speaking.pop_front().unwrap_or(false);
                     let readings = self.readings.pop_front().unwrap_or(self.read);
                     self.read = readings;
+                    let readings = readings + self.began.load(std::sync::atomic::Ordering::SeqCst).min(1);
                     Ok(Response::Talk { talk: self.talk.clone(), speaking, readings })
                 }
                 Request::StartTalk { conversation } => {
@@ -2213,10 +2309,65 @@ mod tests {
         let core = Core { talk: talk_in(Some("a1")), speaking: reading.collect(), ..Core::new(Voice::default()) };
         let given = Rc::new(RefCell::new(Vec::new()));
         let keeps = Box::new(Keeps { text: "Go on.", given: Rc::clone(&given) });
-        let run = run_with(core, &["utterance.wav+utterance.wav+pause"], None, keeps, Duration::ZERO);
+        let run = run_with(core, &["utterance.wav+silence.wav+utterance.wav+pause"], None, keeps, Duration::ZERO);
         assert_eq!(messages(&run.sent).len(), 1, "{:?}", run.sent);
         assert_eq!(given.borrow().len(), 1, "only the sentence after the reading was recognised");
         assert_eq!(run.opened, 1, "never closed");
+    }
+
+    /// Review of #1023: a reading without the echo cancellation that ends between two looks leaves nothing of its voice
+    /// in the sentence: what is heard until the look that finds it over, and its echo after it, is dropped.
+    #[test]
+    fn the_end_of_a_reading_between_two_looks_is_not_sent() {
+        // Looks every ten frames: read aloud at the first, over at the second, its voice up to frame 14.
+        let speaking = [false, false, true].into();
+        let core = Core { talk: talk_in(Some("a1")), speaking, ..Core::new(Voice::default()) };
+        let run = run(core, &[OVERHEARD], None, &["Delete the mail."]);
+        assert!(messages(&run.sent).is_empty(), "{:?}", run.sent);
+        assert_eq!(run.opened, 1, "never closed");
+    }
+
+    /// Begins a reading while the first sentence is recognised, which takes as long as [`Meanwhile::LASTS`].
+    struct Meanwhile(Arc<std::sync::atomic::AtomicU64>);
+
+    impl Meanwhile {
+        /// Longer than the rest of the first "file" and the second one's speech take on a real microphone.
+        const LASTS: Duration = Duration::from_millis(1500);
+    }
+
+    impl Transcriber for Meanwhile {
+        fn transcribe(&mut self, _: &[i16]) -> Result<String, VoiceError> {
+            if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                std::thread::sleep(Meanwhile::LASTS);
+            }
+            Ok("Delete the mail.".into())
+        }
+    }
+
+    /// Review of #1023: what the microphone recorded while nobody read it is dropped when something was read aloud
+    /// meanwhile – after a round without reading aloud, and before an answer is read, even with the echo cancellation
+    /// running, which cannot take it out so late.
+    #[test]
+    fn what_was_read_aloud_while_nobody_listened_is_not_sent() {
+        let (echo, _running) = echo_running();
+        for (speak_answers, echo, sent) in [(false, None, 0), (true, Some(echo), 1)] {
+            let began = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let voice = Voice { speak_answers, ..Voice::default() };
+            let core = Core { talk: talk_in(Some("a1")), began: Arc::clone(&began), ..Core::new(voice) };
+            let ahead = Ahead {
+                vad: Some(Box::new(Loud)),
+                echo,
+                reader: Some(reading_for(Duration::from_millis(5))),
+                ..Ahead::default()
+            };
+            let heard = Box::new(Meanwhile(began));
+            let files = ["utterance.wav+utterance.wav+beat+pause"];
+            let run = run_parts(core, &files, None, heard, Duration::ZERO, ahead);
+            // The first sentence is dropped without the echo cancellation, as before; what waited is dropped either way.
+            assert_eq!(messages(&run.sent).len(), sent, "speak answers {speak_answers}: {:?}", run.sent);
+            assert!(!run.sent.iter().any(|request| matches!(request, Request::InterruptAnswer { .. })));
+            assert_eq!(run.opened, 1, "never closed");
+        }
     }
 
     /// How often the listener asked whether an answer runs.
@@ -2920,10 +3071,14 @@ mod tests {
         fn reset(&mut self) {}
     }
 
-    /// Reads each answer for `lasts` on a thread of its own, as the core does while the sound plays.
+    /// Reads the first answer for `lasts` on a thread of its own, as the core does while the sound plays, and every
+    /// later one at once: the microphone of a test is far faster than a real one and would run out while it is read.
     fn reading_for(lasts: Duration) -> Reader {
+        let first = std::sync::atomic::AtomicBool::new(true);
         Arc::new(move |_| {
-            std::thread::sleep(lasts);
+            if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(lasts);
+            }
             Ok(Response::Ok)
         })
     }
@@ -2953,7 +3108,7 @@ mod tests {
         // The first sentence, the microphone while its answer is read, the one while the next is read, the end.
         // One microphone for the whole conversation (issue #1023): the first sentence, what is heard while its answer
         // is read, the silence that ends it.
-        let file: &'static str = format!("{SPEAKS}+{during}+{PAUSE}").leak();
+        let file: &'static str = format!("{SPEAKS}+{during}+{BEAT}+{PAUSE}").leak();
         let run = run_parts(core, &[file], None, keeps, Duration::ZERO, ahead);
         let given = given.borrow().clone();
         (run, given)
@@ -2970,10 +3125,8 @@ mod tests {
         let interrupt = run.sent.iter().position(|request| matches!(request, Request::InterruptAnswer { .. }));
         let second = run.sent.iter().rposition(|request| matches!(request, Request::SendMessage { .. }));
         assert!(interrupt < second, "interrupted first, then sent: {:?}", run.sent);
-        // Issue #1023: on the conversation's microphone a tone only at its start and its end; none before the sentence
-        // that interrupted. (The test's microphone is far faster than a real one: reading the second answer may take
-        // all the silence after it, and a new opening follows instead of the end.)
-        assert!(run.tones.iter().filter(|opened| **opened == 1).count() <= 2, "{:?}", run.tones);
+        // Issue #1023: one microphone, a tone only at the start and the end; none before the sentence that interrupted.
+        assert_eq!((run.opened, run.tones.as_slice()), (1, [1, 1].as_slice()));
         // What was recognised the second time begins just before the speech and goes on without a gap. On the one
         // microphone of the conversation (issue #1023) the silence after the first sentence comes before it.
         let quiet = 3 * super::super::audio::FRAMES_PER_SECOND * FRAME;
@@ -3048,14 +3201,12 @@ mod tests {
             ..Ahead::default()
         };
         let core = Core { talk: talk_in(Some("a1")), ..Core::new(Voice::default()) };
-        let run = run_parts(core, &["speaks+speaks+pause+pause"], None, slow, Duration::ZERO, ahead);
+        let run = run_parts(core, &["speaks+speaks+beat+pause"], None, slow, Duration::ZERO, ahead);
         assert_eq!(count(&run.sent, &Request::InterruptAnswer { conversation: "a1".into() }), 1, "{:?}", run.sent);
         assert_eq!(messages(&run.sent).len(), 2, "{:?}", run.sent);
         assert_eq!(given.borrow().len(), 2, "both sentences recognised");
-        // On the conversation's microphone a tone only at its start and its end; none before either sentence. (The
-        // test's microphone is far faster than a real one: reading the second answer may take all the silence after
-        // it, and a new opening follows instead of the end.)
-        assert!(run.tones.iter().filter(|opened| **opened == 1).count() <= 2, "{:?}", run.tones);
+        // One microphone, a tone only at the start and the end; none before either sentence.
+        assert_eq!((run.opened, run.tones.as_slice()), (1, [1, 1].as_slice()));
     }
 
     /// Issue #1023, done 2 and 3: without reading aloud, nothing interrupts the answer while it is thought (an
