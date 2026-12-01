@@ -393,6 +393,9 @@ pub enum Message {
     AccountAnswered(Box<Result<Response, String>>),
     /// The answer to one request of the group "Models" ([`accounts::ai_answered`]), with what it was for.
     AiAnswered(accounts::Asked, Box<Result<Response, String>>),
+    /// The answer to "Retry" of the mail account with this id (issue #1030, [`accounts::retried`]), as the
+    /// core gave it; then the data is asked for anew.
+    SignInRetried(String, Box<Result<Response, String>>),
     /// The requests of an [`Action::Send`] went through or not (issue #394); the data is then asked
     /// for anew, answer by answer. `changed` as in [`Message::Sent`].
     Done { changed: bool, result: Result<(), String> },
@@ -768,6 +771,12 @@ impl Host {
                 let ask = self.backend.ask(request);
                 Task::perform(ask, move |result| Message::AiAnswered(asked.clone(), Box::new(result)))
             }))),
+            // As the core gave it: the page tells a refusal it shows itself from one for the notice.
+            accounts::Action::RetrySignIn(id) => {
+                self.notice = None;
+                let ask = self.backend.ask(accounts::retry_request(&id));
+                Outcome::Work(Task::perform(ask, move |result| Message::SignInRetried(id.clone(), Box::new(result))))
+            }
             accounts::Action::OpenUrl(url) => Outcome::OpenUrl(url),
             accounts::Action::Focus(field) => Outcome::Work(iced::widget::operation::focus(field)),
             // "Open control centre" of an app window's AI section (issue #547).
@@ -1222,6 +1231,15 @@ impl Host {
                     // An account came, changed or went: the app loads its own data after the reload.
                     Ok(_) => self.change = Some(true),
                 }
+                Outcome::Work(self.reload())
+            }
+            Message::SignInRetried(id, result) => {
+                let Some(state) = self.accounts.as_mut() else { return Outcome::None };
+                if let Some(notice) = accounts::retried(state, &id, &result) {
+                    self.notice = Some(notice);
+                }
+                // A retry that worked changed the account.
+                self.change = Some(true);
                 Outcome::Work(self.reload())
             }
             Message::AiAnswered(asked, result) => {

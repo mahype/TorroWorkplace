@@ -181,6 +181,11 @@ pub enum Action {
     /// instead of becoming the notice. They go at once; after an answer that may have changed the
     /// settings ([`Asked::changes`]) the data is loaded again.
     AskAi(Vec<(Asked, Request)>),
+    /// "Retry" of the failing sign-in of this mail account (issue #1030): send
+    /// `accounts.retry_mail_sign_in` for it and hand the answer, as the core gave it, back to
+    /// [`retried`] only, with the account's id, then load the data again. Its own way, so the answer
+    /// never meets a dialog that waits for one of its own ("Sign in again" stays open meanwhile).
+    RetrySignIn(String),
     /// Open a web page in the browser (a sign-in, the page of a provider's keys).
     OpenUrl(String),
     /// Put the keyboard focus into the text field with this id: the search field of a model menu
@@ -989,7 +994,7 @@ pub fn update(state: &mut State, message: Message, data: &dyn Seen) -> Action {
                 return Action::None;
             }
             state.retrying = Some(account.id.clone());
-            Action::Send(Request::RetryMailSignIn { id: account.id.clone() })
+            Action::RetrySignIn(account.id.clone())
         }
         Message::SignInAgain => {
             let can = selected(state, data)
@@ -1970,11 +1975,6 @@ pub fn answered(state: &mut State, result: &Result<Response, String>) -> bool {
         }
         return true;
     }
-    // "Retry" of a failing sign-in (issue #1030): a retry that failed shows in the account's line of times
-    // with the next reload, so the answer needs no notice.
-    if state.retrying.take().is_some() {
-        return true;
-    }
     if let Some(dialog) = state.servers.as_mut().filter(|dialog| dialog.sending) {
         dialog.sending = false;
         if dialog.certificates.ask(result) {
@@ -2015,6 +2015,28 @@ pub fn answered(state: &mut State, result: &Result<Response, String>) -> bool {
         return true;
     }
     false
+}
+
+/// The request of "Retry" of the mail account `id` ([`Action::RetrySignIn`]).
+pub fn retry_request(id: &str) -> Request {
+    Request::RetryMailSignIn { id: id.to_string() }
+}
+
+/// The answer to "Retry" of the mail account `id` ([`Action::RetrySignIn`], issue #1030), as the core
+/// gave it: the button stops turning. Returns what the notice says, `None` when nothing need be said: a
+/// retry that worked shows with the reload, one the server refused, the keychain did not give or that
+/// could not reach the server shows in the account's line of times ("Tried again at"). Another refusal
+/// (a try already on its way, an account gone) or no answer at all is the notice.
+pub fn retried(state: &mut State, id: &str, result: &Result<Response, String>) -> Option<String> {
+    if state.retrying.as_deref() == Some(id) {
+        state.retrying = None;
+    }
+    match result {
+        Ok(Response::Ok) => None,
+        Ok(Response::Error { code, .. }) if matches!(code.as_str(), "auth" | "offline") => None,
+        Ok(Response::Error { message, .. }) | Err(message) => Some(message.clone()),
+        Ok(_) => Some(tr("Torro Workplace did not answer as expected. Try again.").to_string()),
+    }
 }
 
 /// What went wrong with a request whose good answer `is_done` knows; `None` when it went through.
@@ -5403,11 +5425,12 @@ mod tests {
             assert_eq!((line.text.as_str(), line.tone), (sign_in::short(kind), Tone::Error));
             assert_eq!(row_detail(account, None, Utc::now()), sign_in::short(kind));
             draw(&state, &data);
-            let retry = sent(update(&mut state, Message::RetrySignIn, &data));
-            assert_eq!(retry, Request::RetryMailSignIn { id: WORK.into() });
+            let retry = update(&mut state, Message::RetrySignIn, &data);
+            assert!(matches!(&retry, Action::RetrySignIn(id) if id == WORK), "{retry:?}");
+            assert_eq!(retry_request(WORK), Request::RetryMailSignIn { id: WORK.into() });
             assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::None), "once while it runs");
             draw(&state, &data);
-            assert!(answered(&mut state, &Ok(Response::Ok)), "its answer needs no notice");
+            assert_eq!(retried(&mut state, WORK, &Ok(Response::Ok)), None, "its answer needs no notice");
             assert!(state.retrying.is_none());
             let action = update(&mut state, Message::SignInAgain, &data);
             match kind {
@@ -5419,6 +5442,48 @@ mod tests {
                 _ => assert!(state.password.is_none(), "no password field for an unreadable password"),
             }
         }
+    }
+
+    /// Issue #1030: the answers to "Retry" and to "Sign in again" each reach their own: one on its way
+    /// beside the other never closes the dialog or ends the retry, and none goes without a trace.
+    #[test]
+    fn the_answers_to_retry_and_sign_in_again_reach_their_own() {
+        const WORK: &str = "mail:anna@work.example.net";
+        let (mut state, mut data) = open_mail(WORK);
+        demo::fail_work_sign_in(&mut data.accounts, torro_ipc::SignInKind::Refused);
+        assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::RetrySignIn(_)));
+        // "Sign in again" stays open to a click while the retry runs (draft 2, A-L).
+        update(&mut state, Message::SignInAgain, &data);
+        update(&mut state, Message::PasswordEdited(Secret::new("new")), &data);
+        let connect = sent(update(&mut state, Message::SubmitPassword, &data));
+        assert!(matches!(connect, Request::ConnectMail { .. }));
+
+        // The retry's refusal comes first: the dialog still waits for its own answer.
+        let refused = Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
+        assert_eq!(retried(&mut state, WORK, &refused), None, "shows in the line of times");
+        assert!(state.retrying.is_none());
+        assert!(state.password.as_ref().is_some_and(|form| form.sending()), "the dialog still waits");
+        // Its own answer closes it.
+        let connected = Ok(Response::MailConnected {
+            account: data.accounts[1].clone(),
+            calendars: false,
+            tasks: false,
+            open_roles: Vec::new(),
+        });
+        assert!(answered(&mut state, &connected));
+        assert!(state.password.is_none());
+
+        // The other way round: the dialog's answer while the retry runs leaves the retry turning.
+        assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::RetrySignIn(_)));
+        update(&mut state, Message::SignInAgain, &data);
+        update(&mut state, Message::PasswordEdited(Secret::new("new")), &data);
+        sent(update(&mut state, Message::SubmitPassword, &data));
+        assert!(answered(&mut state, &connected));
+        assert!(state.password.is_none() && state.retrying.as_deref() == Some(WORK));
+        // A refusal the line of times does not show becomes the notice.
+        let busy = Ok(Response::Error { code: "busy".into(), message: "busy".into() });
+        assert_eq!(retried(&mut state, WORK, &busy).as_deref(), Some("busy"));
+        assert_eq!(retried(&mut state, WORK, &Err("gone".into())).as_deref(), Some("gone"));
     }
 
     #[test]

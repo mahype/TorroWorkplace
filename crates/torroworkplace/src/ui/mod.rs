@@ -374,6 +374,11 @@ pub enum Action {
     /// changed the settings ([`accounts::Asked::changes`]) the shell reloads. The demo answers from
     /// [`launch::demo_answer`].
     AskAi(Vec<(accounts::Asked, Request)>),
+    /// "Retry" of the failing sign-in of the mail account with this id (issue #1030): send
+    /// `accounts.retry_mail_sign_in` and hand the answer, as the core gave it, back to
+    /// [`accounts::retried`] only ([`Message::SignInRetried`]), then reload. The demo answers from
+    /// [`launch::demo_answer`].
+    RetrySignIn(String),
     /// Ask the core to check GitHub for new releases (`apps.check_updates`, issue #411) and hand the
     /// catalog it answers with to the app catalog on Overview ([`apps::checked`]). The demo answers with its own.
     CheckApps,
@@ -532,6 +537,9 @@ pub enum Message {
     /// The answer to one request of an [`Action::AskAi`], with what it was for; `Err` only when no answer
     /// came.
     AiAnswered(accounts::Asked, Result<Response, String>),
+    /// The answer to an [`Action::RetrySignIn`] of the mail account with this id; `Err` only when no answer
+    /// came.
+    SignInRetried(String, Result<Response, String>),
     /// The catalog of MCP servers (`extensions.list_catalog`), asked for only while the section MCP servers is
     /// open ([`Ui::reload`]): the core looks for programs on disk for it each time.
     Catalog(connections::Listing<torro_ipc::extensions::CatalogEntry>),
@@ -1672,6 +1680,12 @@ impl Ui {
                 let next = accounts::act(accounts::ai_answered(&mut self.accounts, asked, &result));
                 return Task::batch([self.perform(next), reload]);
             }
+            // Only the account's page gets it: a refusal it shows in the account's line of times needs no
+            // notice, any other one is the notice.
+            Message::SignInRetried(id, result) => {
+                self.notice = accounts::retried(&mut self.accounts, &id, &result);
+                return self.reload();
+            }
             Message::Catalog(catalog) => {
                 self.data.catalog = catalog;
                 Action::None
@@ -2012,6 +2026,17 @@ impl Ui {
                 asks.into_iter()
                     .map(|(asked, request)| ask(request, move |result| Message::AiAnswered(asked.clone(), result))),
             ),
+            Action::RetrySignIn(id) if self.launch.demo => {
+                let request = accounts::retry_request(&id);
+                self.demo_keep(&request);
+                match launch::demo_answer(&request, &self.data) {
+                    Some(response) => self.update(Message::SignInRetried(id, Ok(response))),
+                    None => Task::none(),
+                }
+            }
+            Action::RetrySignIn(id) => {
+                ask(accounts::retry_request(&id), move |result| Message::SignInRetried(id.clone(), result))
+            }
             Action::CheckAddress(request) if self.launch.demo => match launch::demo_answer(&request, &self.data) {
                 Some(response) => self.update(Message::Checked(Ok(response))),
                 None => Task::none(),
