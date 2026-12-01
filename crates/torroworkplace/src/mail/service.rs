@@ -771,14 +771,27 @@ impl Status {
         Some(SignInProblem { kind, since, last_attempt: self.last_attempt })
     }
 
-    /// Notes `err` at `now`; the same trouble keeps the time it started.
+    /// Notes `err` at `now`; the same trouble keeps the time it started. Another trouble starts
+    /// anew, without the time of a "Retry" that failed for the one before (issue #1030).
     fn failed(&mut self, err: &MailError, now: DateTime<Utc>) {
         let trouble = err.trouble();
         self.problem = Some(err.message());
         self.trouble = match self.trouble {
             Some((same, since)) if same == trouble => Some((trouble, since)),
-            _ => Some((trouble, now)),
+            _ => {
+                self.last_attempt = None;
+                Some((trouble, now))
+            }
         };
+    }
+
+    /// A "Retry" that failed at `now` (issue #1030), when the account's trouble is still
+    /// `before`, the one it was tried for. A try that ended in another trouble is no "tried again"
+    /// of that one: it shows as new.
+    fn tried(&mut self, before: Option<Trouble>, now: DateTime<Utc>) {
+        if before.is_some() && self.trouble.map(|(trouble, _)| trouble) == before {
+            self.last_attempt = Some(now);
+        }
     }
 
     /// As the calendar accounts (task E2.1): a refused or missing sign-in is a problem at once,
@@ -1127,9 +1140,19 @@ impl Mailbox {
         self.status.lock().unwrap_or_else(PoisonError::into_inner).failed(err, Utc::now());
     }
 
-    /// A "Retry" failed at `now` (issue #1030): the trouble stays as it was.
-    fn note_attempt(&self, now: DateTime<Utc>) {
-        self.status.lock().unwrap_or_else(PoisonError::into_inner).last_attempt = Some(now);
+    /// The account's trouble now, without since when.
+    fn trouble(&self) -> Option<Trouble> {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner).trouble.map(|(trouble, _)| trouble)
+    }
+
+    /// A "Retry" for the trouble `before` failed at `now` (issue #1030, [`Status::tried`]).
+    fn note_attempt(&self, before: Option<Trouble>, now: DateTime<Utc>) {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner).tried(before, now);
+    }
+
+    /// A "Retry" worked (issue #1030): no "tried again" is left from a try before it.
+    fn forget_attempt(&self) {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner).last_attempt = None;
     }
 
     /// One sign-in with `password` (issue #1030, [`MailService::retry_sign_in`]), also past a
@@ -2068,12 +2091,14 @@ impl MailService {
             return Err(MailError::NotFound);
         }
         let Ok(_trying) = mailbox.trying.try_lock() else { return Err(MailError::Busy) };
+        let before = mailbox.trouble();
         let tried = match mailbox.password_state() {
             Password::Known(password) => mailbox.sign_in_once(&password).await,
             Password::Missing | Password::Unreadable => self.read_password_asking(&mailbox).await,
         };
-        if tried.is_err() {
-            mailbox.note_attempt(Utc::now());
+        match &tried {
+            Ok(()) => mailbox.forget_attempt(),
+            Err(_) => mailbox.note_attempt(before, Utc::now()),
         }
         tried
     }
@@ -4236,12 +4261,40 @@ pub(crate) mod tests {
         assert_eq!(status.health(later), Health::Fine);
     }
 
+    /// Issue #1030: a "Retry" that failed is "tried again" only for the trouble it was tried for;
+    /// another trouble starts anew, with its own time and no try of the one before.
+    #[test]
+    fn a_failed_retry_counts_only_for_the_trouble_it_was_tried_for() {
+        let now = Utc::now();
+        let later = now + chrono::Duration::minutes(5);
+        let mut status = Status::default();
+        status.failed(&MailError::Keychain, now);
+        status.tried(Some(Trouble::PasswordUnreadable), now);
+        assert_eq!(
+            status.sign_in().map(|p| (p.kind, p.since, p.last_attempt)),
+            Some((SignInKind::Unreadable, now, Some(now)))
+        );
+        status.failed(&MailError::Keychain, later);
+        assert_eq!(status.sign_in().and_then(|p| p.last_attempt), Some(now), "the same trouble keeps its try");
+
+        status.failed(&MailError::Auth, later);
+        let problem = status.sign_in().expect("refused now");
+        assert_eq!((problem.kind, problem.since, problem.last_attempt), (SignInKind::Refused, later, None));
+        // A try for the unreadable password that ended refused is no "tried again" of the refusal.
+        status.tried(Some(Trouble::PasswordUnreadable), later);
+        assert_eq!(status.sign_in().and_then(|p| p.last_attempt), None);
+        status.tried(None, later);
+        assert_eq!(status.last_attempt, None, "nothing was wrong before the try");
+    }
+
     /// A keychain over `inner` whose quiet reads fail `failing` times first (as macOS while access is
     /// not allowed yet), and which counts the reads that may ask the person.
     #[derive(Clone, Default)]
     struct FlakyTokens {
         inner: MemoryTokens,
         failing: Arc<std::sync::atomic::AtomicUsize>,
+        /// As `failing`, for the reads that may ask (the person said no).
+        asking_failing: Arc<std::sync::atomic::AtomicUsize>,
         asking: Arc<std::sync::atomic::AtomicUsize>,
         quiet: Arc<std::sync::atomic::AtomicUsize>,
     }
@@ -4249,6 +4302,11 @@ pub(crate) mod tests {
     impl TokenStore for FlakyTokens {
         fn get(&self, account: &Account) -> Result<Option<Secret>, String> {
             self.asking.fetch_add(1, Ordering::SeqCst);
+            let failed =
+                self.asking_failing.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+            if failed.is_ok() {
+                return Err("the person denied access".into());
+            }
             self.inner.get(account)
         }
 
@@ -4345,8 +4403,18 @@ pub(crate) mod tests {
             Err("not-found")
         );
 
+        // The person says no first: tried again, still unreadable.
+        tokens.asking_failing.store(1, Ordering::SeqCst);
+        let err = service.retry_sign_in(&account.id, Reach::Suite).await.expect_err("denied");
+        assert_eq!(err.code(), "auth");
+        let problem = sign_in_of(&info_of(&service, &account.id).await).expect("still unreadable");
+        assert_eq!(problem.kind, SignInKind::Unreadable);
+        assert!(problem.last_attempt.is_some(), "tried again");
+
         service.retry_sign_in(&account.id, Reach::Suite).await.expect("read where it may ask");
-        assert_eq!(tokens.asking.load(Ordering::SeqCst), 1, "one read that may ask");
+        assert_eq!(tokens.asking.load(Ordering::SeqCst), 2, "one read that may ask per click");
+        // No "tried again" from the try before stays after one that worked.
+        assert_eq!(sign_in_of(&info_of(&service, &account.id).await).and_then(|p| p.last_attempt), None);
         eventually("synced after the click", || synced(&service, &account.id)).await;
         assert_eq!(sign_in_of(&info_of(&service, &account.id).await), None);
 
