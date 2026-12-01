@@ -406,7 +406,9 @@ darf das nicht still bleiben.
 
 - **Passwort lesen:** Beim Start liest der Dienst die Passwörter wie bisher, macOS darf dabei einmal fragen.
   Jedes spätere Lesen ist still (`Vault::get_quietly`, auf macOS mit abgeschalteter Abfrage des Schlüsselbunds nur
-  für dieses eine Lesen). Ein Lesefehler ersetzt nie ein laufendes Konto, es behält sein Passwort.
+  für dieses eine Lesen). Die Abschaltung gilt für den ganzen Prozess, deshalb geht jeder Zugriff des Dienstes auf
+  den Schlüsselbund durch eine Sperre (`vault::with_keychain`), auch Client-Schlüssel und TorroMails Passwörter.
+  Ein Lesefehler ersetzt nie ein laufendes Konto, es behält sein Passwort.
 - **Nicht lesbar:** Das Konto bekommt trotzdem einen Worker. Er liest das Passwort still nach, zuerst nach einer
   Minute, dann doppelt so lange bis 15 Minuten, und ruft ohne Neustart ab, sobald es lesbar ist. Auf dem Mac
   liegen alle Passwörter in einem Eintrag (`torro-vault`): Ein Lesefehler trifft alle Konten, ein „Immer
@@ -414,8 +416,10 @@ darf das nicht still bleiben.
 - **Abgelehnt:** Wie bisher kein neuer Versuch von selbst, damit kein Server das Konto sperrt. Der Worker wartet,
   bis ein Mensch „Retry“ klickt oder sich neu anmeldet.
 - **Retry** (`accounts.retry_mail_sign_in`): genau ein Versuch. Ohne lesbares Passwort ein Lesen, bei dem das
-  System fragen darf; sonst eine Anmeldung am IMAP-Server. Scheitert er, bleibt die Störung und `last_attempt`
-  sagt, wann. „Neu anmelden“ ist `accounts.connect_mail` und prüft wie die Einrichtung auch SMTP und CalDAV.
+  System fragen darf, und mit dem gelesenen Passwort eine Anmeldung; sonst nur die Anmeldung am IMAP-Server. Jede
+  Anmeldung, die der Server annimmt, beendet die Störung sofort, nicht erst nach dem ersten vollen Abruf. Scheitert
+  der Versuch, bleibt die Störung und `last_attempt` sagt, wann. Wird daraus eine andere Störung (gelesen, aber
+  abgelehnt), beginnt sie neu, ohne `last_attempt`. „Neu anmelden“ ist `accounts.connect_mail` und prüft wie die Einrichtung auch SMTP und CalDAV.
 - **Anzeige:** `accounts.list_accounts` meldet die Störung je Konto in `mail.mail.sign_in` (Art, seit wann,
   letzter Versuch). Der Hub-Eintrag des Kerns sagt dasselbe wie die Leiste im Mail-Fenster und öffnet das
   Mail-Fenster (`torro-inbox-mail`).

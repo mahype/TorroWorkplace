@@ -384,7 +384,8 @@ gerade nicht heraus) oder `missing` (auf diesem Gerät liegt keines), dazu `sinc
 letzte Versuch scheiterte). Andere Probleme (offline, Serverfehler, Zertifikat) stehen weiter nur in `problem`.
 `retry_mail_sign_in` versucht es genau einmal: Ohne lesbares Passwort liest es den Schlüsselbund so, dass das
 System fragen darf, sonst meldet es sich einmal am IMAP-Server an, auch nach einer Ablehnung. Antwort `Ok`, oder
-`auth`, `offline`, `busy`, `not-found`; ein Fehler setzt `last_attempt`, die Störung bleibt. Der Befehl ist
+`auth`, `offline`, `busy`, `not-found`; ein Fehler setzt `last_attempt`, die Störung bleibt (eine andere Störung
+beginnt neu, ohne `last_attempt`). Nach `Ok` ist die Störung schon weg. Der Befehl ist
 `Admin` und hat ein MCP-Tool: Agenten warten immer auf die Freigabe, die Zusammenfassung nennt das Konto mit
 seinem Namen aus dem Kern. Ein neues Passwort geht nur über `connect_mail` (nur App-Schlüssel, Punkt 5 unten).
 
