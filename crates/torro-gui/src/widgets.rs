@@ -3555,6 +3555,17 @@ pub fn account_select<'a, M: Clone + 'a>(
     anchor: &Anchor,
     on_press: Option<M>,
 ) -> Element<'a, M> {
+    account_field(title, detail, false, anchor, on_press)
+}
+
+/// [`account_select`] and [`account_select_alert`]: with `alert` the second line in `error_text`.
+fn account_field<'a, M: Clone + 'a>(
+    title: impl IntoFragment<'a>,
+    detail: impl IntoFragment<'a>,
+    alert: bool,
+    anchor: &Anchor,
+    on_press: Option<M>,
+) -> Element<'a, M> {
     let (title, detail) = (title.into_fragment().to_string(), detail.into_fragment().to_string());
     let title = measured_line(typo::body_strong(), move |size| {
         let shown = typo::ellipsize(&title, typo::body_strong(), size.width);
@@ -3562,7 +3573,11 @@ pub fn account_select<'a, M: Clone + 'a>(
     });
     let detail = measured_line(typo::meta(), move |size| {
         let shown = typo::ellipsize(&detail, typo::meta(), size.width);
-        typo::text(typo::meta(), shown).style(theme::text_3).wrapping(Wrapping::None).into()
+        let line = typo::text(typo::meta(), shown).wrapping(Wrapping::None);
+        match alert {
+            true => line.style(|t: &Theme| iced::widget::text::Style { color: Some(palette(t).error_text) }).into(),
+            false => line.style(theme::text_3).into(),
+        }
     });
     let content = row![
         toned(Icon::Users, icon::SIZE, Tone::Text2),
@@ -6472,6 +6487,228 @@ fn question_is_wide<M: Clone>(width: f32, actions: &[PageAction<M>]) -> bool {
     width - buttons >= size::props()
 }
 
+// ---------------------------------------------------------------------------------------------
+// The bar of failing sign-ins over the mail list (issue #1030)
+// ---------------------------------------------------------------------------------------------
+
+/// How wide the coloured bar at the left of a [`sign_in_bar`] is: the warning bar of the draft.
+const SIGN_IN_STRIPE: f32 = 3.0;
+
+/// One account in the bar for several accounts ([`SignInBar::Several`]): its whole address (it wraps,
+/// it is never cut), its short state ("Sign-in refused · since 08:12") and its own buttons.
+#[derive(Debug, Clone)]
+pub struct SignInLine<M> {
+    pub address: String,
+    pub status: String,
+    pub actions: Vec<PageAction<M>>,
+}
+
+/// What a [`sign_in_bar`] says (issue #1030, draft 3.1 and 3.2).
+#[derive(Debug, Clone)]
+pub enum SignInBar<M> {
+    /// One account fails: the title ("Sign-in to {address} refused"), the sentence why and what to do,
+    /// the quiet line of times ("Since 08:12 · last fetched 08:05") and its buttons.
+    One { title: String, text: String, meta: String, actions: Vec<PageAction<M>> },
+    /// Several accounts fail: the title ("No mail arrives for 2 accounts"), a note under it (what to
+    /// choose when the system asks; `None` without one), the button for all of them and one
+    /// [`SignInLine`] per account, separated by hairlines.
+    Several { title: String, note: Option<String>, action: Option<PageAction<M>>, lines: Vec<SignInLine<M>> },
+    /// The account works again: its title and sentence, and the close button ("Close notice").
+    Back { title: String, text: String, close: M },
+}
+
+/// The bar of a mail account whose sign-in fails, over the mail list (issue #1030): on `raised`
+/// with a 1-px `line_strong` frame, a 3-px bar at the left in `error` (in `ok` for
+/// [`SignInBar::Back`]), radius `sm` and [`space::m()`] inside on every side (the bar is part of
+/// the frame). The `circle-alert` (`circle-check`) icon in `error_text` (`ok`) on the title line;
+/// the title in `BODY_STRONG`, the sentence in `BODY` `text_2`, the times in `META` `text_3`. The
+/// buttons are secondary – red stays the primary button's – and stand at the right of the words,
+/// or under them, wrapping, where the bar is too narrow for both. A failing bar has no close
+/// button: it goes once the account works again.
+///
+/// ```ignore
+/// widgets::sign_in_bar(SignInBar::One { title, text, meta, actions: vec![PageAction::new(tr("Retry"), Some(retry))] })
+/// ```
+pub fn sign_in_bar<'a, M: Clone + 'a>(bar: SignInBar<M>) -> Element<'a, M> {
+    let ok = matches!(bar, SignInBar::Back { .. });
+    let content: Element<'a, M> = match bar {
+        SignInBar::Back { title, text, close } => {
+            let words = column![
+                typo::text(typo::body_strong(), title).wrapping(Wrapping::WordOrGlyph),
+                typo::text(typo::body(), text).style(theme::text_2),
+            ]
+            .width(Fill);
+            let close = icon_button(Icon::X, tr("Close notice"), Some(close));
+            row![sign_in_mark(Icon::CircleCheck, true), words, close].spacing(space::m()).into()
+        }
+        SignInBar::One { title, text, meta, actions } => responsive(move |room| {
+            let words = column![
+                typo::text(typo::body_strong(), title.clone()).wrapping(Wrapping::WordOrGlyph),
+                typo::text(typo::body(), text.clone()).style(theme::text_2),
+                typo::text(typo::meta(), meta.clone()).style(theme::text_3),
+            ];
+            let wide = sign_in_is_wide(room.width, &actions);
+            let words = sign_in_words(words, &actions, wide);
+            row![sign_in_mark(Icon::CircleAlert, false), words].spacing(space::m()).into()
+        })
+        .height(Length::Shrink)
+        .into(),
+        SignInBar::Several { title, note, action, lines } => responsive(move |room| {
+            let all: Vec<PageAction<M>> = action.iter().cloned().collect();
+            let mut head = column![typo::text(typo::body_strong(), title.clone()).wrapping(Wrapping::WordOrGlyph)];
+            if let Some(note) = &note {
+                head = head.push(typo::text(typo::meta(), note.clone()).style(theme::text_2));
+            }
+            let mut words = sign_in_words(head, &all, sign_in_is_wide(room.width, &all));
+            // Every account's buttons beside its words or all under them, so the lines keep one axis.
+            let widest = lines.iter().map(|line| line.actions.as_slice()).max_by(|a, b| {
+                let width = |actions: &[PageAction<M>]| actions.iter().map(PageAction::width).sum::<f32>();
+                width(a).total_cmp(&width(b))
+            });
+            let wide = widest.is_none_or(|actions| sign_in_is_wide(room.width, actions));
+            for (index, line) in lines.iter().enumerate() {
+                let account = column![
+                    typo::text(typo::body_strong(), line.address.clone()).wrapping(Wrapping::WordOrGlyph),
+                    typo::text(typo::meta(), line.status.clone())
+                        .style(|t: &Theme| iced::widget::text::Style { color: Some(palette(t).error_text) }),
+                ];
+                // A hairline between two accounts; the first stands apart from the head by a gap.
+                let separator: Element<'a, M> = match index {
+                    0 => blank().height(space::s()).into(),
+                    _ => container(rule::horizontal(LINE).style(style::rule))
+                        .padding(Padding { top: space::s(), bottom: space::s(), ..Padding::ZERO })
+                        .into(),
+                };
+                words = words.push(separator).push(sign_in_words(account, &line.actions, wide));
+            }
+            row![sign_in_mark(Icon::CircleAlert, false), words.width(Fill)].spacing(space::m()).into()
+        })
+        .height(Length::Shrink)
+        .into(),
+    };
+    let stripe = container(blank().width(SIGN_IN_STRIPE).height(Fill)).height(Fill).style(move |t: &Theme| {
+        let p = palette(t);
+        container::Style {
+            background: Some(Background::Color(if ok { p.ok } else { p.error })),
+            border: iced::Border {
+                radius: border::Radius { top_left: radius::sm(), bottom_left: radius::sm(), ..Default::default() },
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        }
+    });
+    let body = container(content).width(Fill).padding(space::m());
+    container(stack![body, stripe])
+        .width(Fill)
+        .style(|t: &Theme| {
+            let p = palette(t);
+            container::Style {
+                background: Some(Background::Color(p.raised)),
+                text_color: Some(p.text),
+                border: border::rounded(radius::sm()).color(p.line_strong).width(LINE),
+                ..container::Style::default()
+            }
+        })
+        .into()
+}
+
+/// The icon of a [`sign_in_bar`] (16), centred on its title line: `circle-alert` in `error_text`, or
+/// with `ok` `circle-check` in `ok`.
+fn sign_in_mark<'a, M: 'a>(which: Icon, ok: bool) -> Element<'a, M> {
+    let glyph: Element<'a, M> = icon(which, icon::SIZE)
+        .style(move |t, _| {
+            let p = palette(t);
+            svg::Style { color: Some(if ok { p.ok } else { p.error_text }) }
+        })
+        .into();
+    container(glyph).center_y(typo::line_height(typo::body_strong())).into()
+}
+
+/// The words of a part of a [`sign_in_bar`] with its `actions`: beside them at the right when the
+/// bar is `wide`, else under them, left on the words' edge, wrapping one under the other where they
+/// do not fit in one row.
+fn sign_in_words<'a, M: Clone + 'a>(
+    words: iced::widget::Column<'a, M>,
+    actions: &[PageAction<M>],
+    wide: bool,
+) -> iced::widget::Column<'a, M> {
+    if actions.is_empty() {
+        return column![words.width(Fill)];
+    }
+    let buttons = row(actions.iter().cloned().map(PageAction::view)).spacing(space::s());
+    if wide {
+        column![row![words.width(Fill), buttons].spacing(space::m())]
+    } else {
+        let buttons = container(buttons.wrap().vertical_spacing(space::s()))
+            .padding(Padding { top: space::s(), ..Padding::ZERO });
+        column![words.width(Fill), buttons]
+    }
+}
+
+/// Whether a part of a [`sign_in_bar`] `width` wide keeps its buttons beside its words: the words
+/// keep at least the width of the properties column, as on a [`question_card`].
+fn sign_in_is_wide<M: Clone>(width: f32, actions: &[PageAction<M>]) -> bool {
+    question_is_wide(width - icon::SIZE - space::m() - space::m() * 2.0, actions)
+}
+
+/// [`account_select`] while a mail account's sign-in fails (issue #1030): the second line says so
+/// in `error_text` ("Sign-in failing for 1 account") in place of the domains.
+pub fn account_select_alert<'a, M: Clone + 'a>(
+    title: impl IntoFragment<'a>,
+    alert: impl IntoFragment<'a>,
+    anchor: &Anchor,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    account_field(title, alert, true, anchor, on_press)
+}
+
+/// The account field of the collapsed sidebar while a sign-in fails (issue #1030): `circle-alert` in
+/// `error_text` in place of the users icon, `tip` as tooltip and name ("All accounts · Sign-in
+/// failing for 1 account").
+pub fn icon_button_alert<'a, M: Clone + 'a>(tip: impl IntoFragment<'a>, on_press: Option<M>) -> Element<'a, M> {
+    let glyph: Element<'a, M> =
+        icon(Icon::CircleAlert, icon::SIZE).style(|t, _| svg::Style { color: Some(palette(t).error_text) }).into();
+    let b = button(center(glyph))
+        .width(size::control_sm())
+        .height(size::control_sm())
+        .padding(0)
+        .style(style::button::icon)
+        .on_press_maybe(on_press);
+    with_tooltip(b, tip)
+}
+
+/// [`menu_item`] with a third line under its detail when `alert` is there (issue #1030, the account
+/// menu of the mail window): `circle-alert` 12 and the words in `META`, both `error_text` ("Sign-in
+/// refused"). The entry grows by that line.
+pub fn menu_item_alert<'a, M: Clone + 'a>(item: MenuItem<'a, M>, alert: Option<String>) -> Element<'a, M> {
+    let Some(alert) = alert else { return menu_item(item) };
+    let error = |t: &Theme| iced::widget::text::Style { color: Some(palette(t).error_text) };
+    let glyph: Element<'a, M> =
+        icon(Icon::CircleAlert, GROUP_CHEVRON).style(|t, _| svg::Style { color: Some(palette(t).error_text) }).into();
+    let line = row![glyph, typo::text(typo::meta(), alert).style(error).wrapping(Wrapping::None)]
+        .spacing(ICON_GAP)
+        .align_y(Alignment::Center);
+    let label = column![menu_label(item.label)].width(Fill);
+    let label = match item.detail {
+        Some(detail) => label.push(detail_line(detail)),
+        None => label,
+    }
+    .push(container(line).height(typo::line_height(typo::meta())).clip(true));
+    let mut content = row![].spacing(space::s()).align_y(Alignment::Center);
+    if let Some(mark) = item.mark {
+        content = content.push(mark_view(mark, Scale::Row, Tone::Text));
+    }
+    content = content.push(label).push(trail_view(item.trail));
+    let height = menu_entry_height(true) + typo::line_height(typo::meta());
+    button(container(content).center_y(Fill))
+        .width(Fill)
+        .height(height)
+        .padding(style::ITEM_PADDING)
+        .style(style::button::menu_item(false))
+        .on_press(item.on_press)
+        .into()
+}
+
 /// A figure for [`stat_grid`]: what [`stat_tile`] takes, as data, so the grid can lay its tiles out
 /// again when its width changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8482,6 +8719,38 @@ mod tests {
         assert!(!question_is_wide(buttons + size::props() - 1.0, &actions));
         let _: Element<'_, ()> = question_card(Icon::Folder, "Which folder holds sent mail?", "", actions);
         let _: Element<'_, ()> = question_card(Icon::Folder, "Sync problem", "Login failed.", Vec::new());
+    }
+
+    /// Issue #1030: the bar of a failing sign-in keeps its buttons beside the words only while the words
+    /// keep the room of a question card beside the icon; every form of it builds.
+    #[test]
+    fn the_sign_in_bar_moves_its_buttons_under_the_words_when_narrow() {
+        let actions = vec![PageAction::new("Retry", Some(())), PageAction::new("Sign in again", Some(()))];
+        let buttons = actions[0].width() + actions[1].width() + space::s();
+        let beside = buttons + size::props() + icon::SIZE + space::m() * 3.0;
+        assert!(sign_in_is_wide(beside, &actions));
+        assert!(!sign_in_is_wide(beside - 1.0, &actions));
+        let one = SignInBar::One {
+            title: "Sign-in to anna@firma.de refused".into(),
+            text: "The mail server no longer accepts the saved password.".into(),
+            meta: "Since 08:12 · last fetched 08:05".into(),
+            actions: actions.clone(),
+        };
+        let line = SignInLine { address: "anna@firma.de".into(), status: "Sign-in refused".into(), actions };
+        let several = SignInBar::Several {
+            title: "No mail arrives for 2 accounts".into(),
+            note: Some("Choose “Always Allow”.".into()),
+            action: Some(PageAction::new("Retry all", Some(()))),
+            lines: vec![line.clone(), line],
+        };
+        let back = SignInBar::Back { title: "anna@firma.de is connected again".into(), text: String::new(), close: () };
+        for bar in [one, several, back] {
+            let _: Element<'_, ()> = sign_in_bar(bar);
+        }
+        let _: Element<'_, ()> = account_select_alert("All accounts", "Sign-in failing", &Anchor::default(), Some(()));
+        let _: Element<'_, ()> = icon_button_alert("All accounts · Sign-in failing", Some(()));
+        let item = MenuItem::new(Icon::Check, "firma.de", ()).detail("anna@firma.de");
+        let _: Element<'_, ()> = menu_item_alert(item, Some("Sign-in refused".into()));
     }
 
     /// Issue #299: a search that finds nothing says so; one that finds something shows its entries.
