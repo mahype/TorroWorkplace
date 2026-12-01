@@ -148,7 +148,8 @@ fn with_secrets(accounts: Vec<Account>, secret: impl Fn(&Account) -> Result<Opti
                 Stored::Unusable { account, problem: problem.into() }
             }
             Err(err) => {
-                eprintln!("torroworkplace: cannot read the secret of {}: {err}", account.id);
+                // The id and a code, never the keychain's words: they could name more (issue #1030).
+                eprintln!("torroworkplace: cannot read the secret of {}: keychain", account.id);
                 Stored::Unusable { account, problem: format!("Sign in again: the keychain could not be read ({err})") }
             }
         })
@@ -263,7 +264,8 @@ pub fn store(
 /// the password.
 ///
 /// A keychain that refuses the password (on macOS: access not allowed, locked) is answered with
-/// [`keychain_write_refused`], the text for the person; the keychain's own words go to the log.
+/// [`keychain_write_refused`], the text for the person. The log gets the account's id and a code, never
+/// the keychain's own words: they could name more than the log is for.
 pub fn store_taking_over(
     accounts_file: Option<&Path>,
     secrets: &dyn TokenStore,
@@ -272,8 +274,8 @@ pub fn store_taking_over(
     replaces: Option<&Account>,
 ) -> Result<(), String> {
     let file = accounts_file.ok_or("no home directory, so the account cannot be stored")?;
-    secrets.set(account, password).map_err(|err| {
-        eprintln!("torroworkplace: the keychain refused the password of {}: {err}", account.id);
+    secrets.set(account, password).map_err(|_| {
+        eprintln!("torroworkplace: the keychain refused the password of {}: keychain", account.id);
         keychain_write_refused()
     })?;
     let mut accounts = with_account(account::load_from(file).map_err(|err| err.to_string())?, account.clone());
@@ -282,9 +284,9 @@ pub fn store_taking_over(
     }
     account::save_to(file, &accounts).map_err(|err| err.to_string())?;
     if let Some(old) = replaces
-        && let Err(err) = secrets.delete(old)
+        && secrets.delete(old).is_err()
     {
-        eprintln!("torroworkplace: the password of the taken-over account {} stays in the keychain: {err}", old.id);
+        eprintln!("torroworkplace: the password of the taken-over account {} stays in the keychain: keychain", old.id);
     }
     Ok(())
 }
