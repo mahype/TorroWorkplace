@@ -3407,7 +3407,6 @@ impl SignIns {
     }
 }
 
-/// The address of a mail account, as the bar names it.
 /// Whether the mail account `account` runs (issue #1030, "connected again"): its mail is on and nothing
 /// is wrong with it, neither its sign-in nor anything else.
 fn runs_again(account: &torro_ipc::AccountInfo) -> bool {
@@ -3417,6 +3416,7 @@ fn runs_again(account: &torro_ipc::AccountInfo) -> bool {
         .is_some_and(|mail| mail.settings.services.mail && mail.mail.sign_in.is_none() && mail.mail.problem.is_none())
 }
 
+/// The address of a mail account, as the bar names it.
 fn sign_in_address(account: &torro_ipc::AccountInfo) -> String {
     account.mail.as_ref().map_or_else(|| account.label.clone(), |mail| mail.address.clone())
 }
@@ -11258,13 +11258,6 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         })
     }
 
-    /// Sends the next sync question of the open account's page (`mail.sync_status`, issue #422),
-    /// if one is due ([`settings_mail::sync_request`]); its answer comes back as
-    /// [`Message::MailSyncAnswered`] with the account. Like a backup it goes straight to the socket,
-    /// never through the host: the core holds it until something changes, and the host's asks go
-    /// one at a time (#397). A new question drops the one on its way (another account's page
-    /// opened). The demo answers only a question without `after`: its run never changes, and
-    /// answering every one would ask in a loop.
     /// Asks the core which mail accounts fail to sign in (`accounts.list_accounts`, issue #1030): only the
     /// mail window, one question at a time. The demo keeps its staged accounts.
     fn ask_sign_ins(&mut self) -> Task<Message> {
@@ -11328,6 +11321,13 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         )
     }
 
+    /// Sends the next sync question of the open account's page (`mail.sync_status`, issue #422),
+    /// if one is due ([`settings_mail::sync_request`]); its answer comes back as
+    /// [`Message::MailSyncAnswered`] with the account. Like a backup it goes straight to the socket,
+    /// never through the host: the core holds it until something changes, and the host's asks go
+    /// one at a time (#397). A new question drops the one on its way (another account's page
+    /// opened). The demo answers only a question without `after`: its run never changes, and
+    /// answering every one would ask in a loop.
     fn ask_mail_sync(&mut self) -> Task<Message> {
         let Some(request) = self.accounts_settings().and_then(settings_mail::sync_request) else { return Task::none() };
         let torro_ipc::Request::MailSyncStatus { account: Some(account), after } = &request else {

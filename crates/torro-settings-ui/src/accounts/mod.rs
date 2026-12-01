@@ -988,7 +988,7 @@ pub fn update(state: &mut State, message: Message, data: &dyn Seen) -> Action {
                 None => Action::None,
             }
         }
-        // Only a connected CalDAV account and a mail account have a password to change.
+        // Only a mail account whose sign-in fails has "Retry"; one try at a time.
         Message::RetrySignIn => {
             let Some(account) = selected(state, data).filter(|account| sign_in::problem_of(account).is_some()) else {
                 return Action::None;
@@ -1011,6 +1011,7 @@ pub fn update(state: &mut State, message: Message, data: &dyn Seen) -> Action {
             state.password_for = sign_in::Purpose::SignInAgain;
             Action::Focus(sign_in::FIELD)
         }
+        // Only a connected CalDAV account and a mail account have a password to change.
         Message::ChangePassword => {
             state.password_for = sign_in::Purpose::ChangePassword;
             state.password =
