@@ -3267,8 +3267,14 @@ struct SignIns {
     listed: bool,
     /// `accounts.list_accounts` is on its way.
     asking: bool,
-    /// The accounts whose "Retry" is on its way, with when it started (its arrows turn from then).
-    trying: Vec<(String, Instant)>,
+    /// The accounts whose "Retry" is on its way, with when it started (its arrows turn from then). Once
+    /// the core answered, the round of the list that brings what the try changed: the arrows turn until
+    /// it is here, so a list asked before the answer never offers "Retry" again in between.
+    trying: Vec<(String, Instant, Option<u64>)>,
+    /// How many lists were asked for; the one on its way is the last.
+    asked: u64,
+    /// A list must be asked again once the one on its way is here: it was asked before a try ended.
+    again: bool,
     /// The addresses that work again, while the bar "connected again" stands, with its round: only
     /// the timer of the same round ends it.
     back: Option<(Vec<String>, u64)>,
@@ -3285,7 +3291,7 @@ impl SignIns {
 
     /// When the "Retry" of the account `id` started, while it is on its way.
     fn trying(&self, id: &str) -> Option<Instant> {
-        self.trying.iter().find(|(held, _)| held == id).map(|(_, since)| *since)
+        self.trying.iter().find(|(held, ..)| held == id).map(|(_, since, _)| *since)
     }
 
     /// The short words of the failing sign-in of the account `id` ("Sign-in refused"); `None` while it
@@ -3358,7 +3364,7 @@ impl SignIns {
         }
         let id = format!("mail:{work}");
         match open {
-            Some(Open::SignInTrying) => staged.trying.push((id, Instant::now())),
+            Some(Open::SignInTrying) => staged.trying.push((id, Instant::now(), None)),
             Some(Open::SignInFailed) => {
                 if let Some(problem) = staged.accounts[0].mail.as_mut().and_then(|mail| mail.mail.sign_in.as_mut()) {
                     problem.last_attempt = Some(now - TimeDelta::minutes(2));
@@ -6989,13 +6995,21 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             Message::SpinTick => {}
             Message::SignInAccounts(answer) => {
                 self.sign_ins.asking = false;
+                // Also a list that failed ends the turning arrows: what the try changed is not coming.
+                let round = self.sign_ins.asked;
+                self.sign_ins.trying.retain(|(_, _, until)| until.is_none_or(|until| until > round));
+                let mut tasks = Vec::new();
                 if let Ok(torro_ipc::Response::Accounts { accounts }) = *answer
                     && let Some(round) = self.sign_ins.listed(accounts)
                 {
-                    return Task::perform(async { tokio::time::sleep(SIGN_IN_BACK_FOR).await }, move |()| {
+                    tasks.push(Task::perform(async { tokio::time::sleep(SIGN_IN_BACK_FOR).await }, move |()| {
                         Message::SignInBackEnded(round)
-                    });
+                    }));
                 }
+                if std::mem::take(&mut self.sign_ins.again) {
+                    tasks.push(self.ask_sign_ins());
+                }
+                return Task::batch(tasks);
             }
             Message::RetrySignIn(id) => return self.retry_sign_in(id),
             Message::RetryAllSignIns => {
@@ -7004,8 +7018,16 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             }
             Message::SignInRetried(id) => {
                 // A retry that failed shows in the account's line of times (`last_attempt`), one that
-                // worked as "connected again": both come with the list.
-                self.sign_ins.trying.retain(|(held, _)| held != &id);
+                // worked as "connected again": both come with the next list, and "Trying" stays until it
+                // is here. A list on its way was asked before the answer: one more is asked after it.
+                let next = self.sign_ins.asked + 1;
+                for (_, _, until) in self.sign_ins.trying.iter_mut().filter(|(held, ..)| held == &id) {
+                    *until = Some(next);
+                }
+                if self.sign_ins.asking {
+                    self.sign_ins.again = true;
+                    return Task::none();
+                }
                 return self.ask_sign_ins();
             }
             Message::SignInAgain(id) => {
@@ -11224,6 +11246,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
         let task = self.ask_core(torro_ipc::Request::Accounts, |answer| Message::SignInAccounts(Box::new(answer)));
         self.sign_ins.asking = matches!(self.suite, Source::Core(_));
+        self.sign_ins.asked += 1;
         task
     }
 
@@ -11235,7 +11258,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
         #[cfg(test)]
         self.sent.push(Sent::RetrySignIn(id.clone()));
-        self.sign_ins.trying.push((id.clone(), Instant::now()));
+        self.sign_ins.trying.push((id.clone(), Instant::now(), None));
         let request = torro_ipc::Request::RetryMailSignIn { id: id.clone() };
         self.ask_core(request, move |_| Message::SignInRetried(id))
     }
@@ -25145,8 +25168,17 @@ mod tests {
         assert_eq!(app.sent.iter().filter(|sent| **sent == Sent::RetrySignIn(id.clone())).count(), 1, "once");
         assert!(app.sign_ins.trying(&id).is_some());
         let _ = app.view();
+        // Answered: "Trying" stays until the list asked after the answer is here, also when one asked
+        // before it comes first, so "Retry" is not offered again in between.
+        app.sign_ins.asking = true;
         let _ = app.update(Message::SignInRetried(id.clone()));
-        assert!(app.sign_ins.trying(&id).is_none());
+        assert!(app.sign_ins.trying(&id).is_some(), "waits for the list");
+        let _ = app.update(listed(vec![work.clone()]));
+        assert!(app.sign_ins.trying(&id).is_some(), "a list asked before the answer");
+        let _ = app.update(Message::RetrySignIn(id.clone()));
+        assert_eq!(app.sent.iter().filter(|sent| **sent == Sent::RetrySignIn(id.clone())).count(), 1, "no second try");
+        let _ = app.update(listed(vec![work.clone()]));
+        assert!(app.sign_ins.trying(&id).is_none(), "the list after the answer");
 
         // Refused: "Sign in again" opens the dialog; Escape closes it.
         let _ = app.update(listed(vec![failing_work(SignInKind::Refused)]));
