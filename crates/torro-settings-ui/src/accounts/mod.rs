@@ -2031,9 +2031,9 @@ pub fn retry_request(id: &str) -> Request {
 /// ([`retry_listed`]): the page keeps the state from before the try until then, and "Retry" there would start
 /// a second sign-in. Returns what the notice says ([`sign_in::retry_notice`]), `None` when nothing need be
 /// said: a retry that worked shows with the reload, one the server refused or the keychain did not give shows
-/// in the account's line of times ("Tried again at"). Another refusal (the server could not be reached, a try
-/// already on its way, an account gone) or no answer at all is the notice: the core leaves the line of times
-/// as it was then.
+/// in the account's line of times ("Tried again at"). Another refusal (the server could not be reached, its
+/// certificate changed, a try already on its way, an account gone) or no answer at all is the notice: the core
+/// leaves the line of times as it was then.
 pub fn retried(state: &mut State, id: &str, result: &Result<Response, String>) -> Option<String> {
     if state.retrying.as_deref() == Some(id) {
         state.retry_answered = true;
@@ -5505,6 +5505,11 @@ mod tests {
         let busy = Ok(Response::Error { code: "busy".into(), message: "busy".into() });
         assert_eq!(retried(&mut state, WORK, &busy).as_deref(), Some("busy"));
         assert_eq!(retried(&mut state, WORK, &Err("gone".into())).as_deref(), Some("gone"));
+        // So is a sign-in failure the account's problem does not show (a changed certificate, a keychain
+        // the person did not open while no password is saved): the core answers `error` with its words.
+        let words = tr("The password cannot be read from the keychain.");
+        let declined = Ok(Response::Error { code: "error".into(), message: words.into() });
+        assert_eq!(retried(&mut state, WORK, &declined).as_deref(), Some(words));
     }
 
     #[test]

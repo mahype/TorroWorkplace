@@ -3977,8 +3977,9 @@ static RETRY_MAIL_SIGN_IN: Command = Command {
     description: "Tries the sign-in of a mail account (`mail:<address>` from list_accounts) once now, when its mail \
                   part shows `sign_in` (refused, unreadable or missing password): reads the stored password from \
                   the keychain again, where the system may ask the person, or signs in to the IMAP server exactly \
-                  once. Changes no password. Fails with `auth` while the problem stays, `offline`, or `busy` while \
-                  a try runs. Always waits for the person's approval.",
+                  once. Changes no password. Fails with `auth` while the problem stays, `error` when something \
+                  else stopped it (the server's certificate changed), `offline`, or `busy` while a try runs. \
+                  Always waits for the person's approval.",
 };
 
 // Read access: it shows what the separate TorroMail app stored (addresses, servers, user names),

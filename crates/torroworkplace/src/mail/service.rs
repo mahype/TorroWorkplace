@@ -250,6 +250,42 @@ impl fmt::Display for MailError {
 
 impl std::error::Error for MailError {}
 
+/// Why a "Retry" failed ([`MailService::retry_sign_in`], issue #1030): the error, and whether the
+/// account's sign-in problem shows how the try ended.
+#[derive(Debug)]
+pub struct RetryError {
+    pub error: MailError,
+    /// The try changed what `accounts.list_accounts` says about the account's sign-in: refused
+    /// again, still unreadable or still missing (`last_attempt`), or another sign-in problem in place
+    /// of the one before.
+    pub shown: bool,
+}
+
+impl RetryError {
+    /// The API error code: [`MailError::code`], but `error` in place of `auth` for a failure the
+    /// account does not show (the server's certificate changed, the person declined the keychain
+    /// while no password is saved). The windows leave an `auth` to the account's line of times, so
+    /// such a try would end without a word.
+    pub fn code(&self) -> &'static str {
+        match self.error.code() {
+            "auth" if !self.shown => "error",
+            code => code,
+        }
+    }
+
+    /// The answer to `accounts.retry_mail_sign_in`, with the core's words for the error.
+    pub fn response(&self) -> Response {
+        Response::Error { code: self.code().into(), message: self.error.message() }
+    }
+}
+
+impl From<MailError> for RetryError {
+    /// A failure before the try: nothing about the account changed.
+    fn from(error: MailError) -> Self {
+        RetryError { error, shown: false }
+    }
+}
+
 impl From<ImapError> for MailError {
     fn from(err: ImapError) -> MailError {
         match err {
@@ -809,6 +845,14 @@ impl Status {
     }
 }
 
+/// Whether a failed "Retry" shows in the account's sign-in problem (issue #1030, [`RetryError::shown`]):
+/// one is there after it, and it is another than `before` (its `last_attempt` is new, or it is another
+/// problem since another time). A try that left the problem as it was, or ended in a trouble that is no
+/// sign-in problem (a changed certificate), shows nowhere but in the answer.
+fn shows_try(before: Option<&SignInProblem>, after: Option<&SignInProblem>) -> bool {
+    after.is_some() && after != before
+}
+
 /// The flag changes of one account on their way to the server (issue #318), so a folder sync does
 /// not put back flags the server reported before such a change reached it. `mail.set_flags`
 /// changes the store first and the server after ("optimistic", [`super::write`]), the inbox marks
@@ -1158,6 +1202,11 @@ impl Mailbox {
     /// A "Retry" for the trouble `before` failed with `err` at `now` (issue #1030, [`Status::tried`]).
     fn note_attempt(&self, before: Option<Trouble>, err: &MailError, now: DateTime<Utc>) {
         self.status.lock().unwrap_or_else(PoisonError::into_inner).tried(before, err, now);
+    }
+
+    /// The account's sign-in problem as `accounts.list_accounts` shows it ([`Status::sign_in`]).
+    fn sign_in_problem(&self) -> Option<SignInProblem> {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner).sign_in()
     }
 
     /// A "Retry" worked (issue #1030): no "tried again" is left from a try before it.
@@ -2157,26 +2206,33 @@ impl MailService {
     /// `Ok` when the password could be read or the server took it; the mail is fetched in the
     /// background then. A failure keeps the account's trouble, also when the server cannot be reached;
     /// only one that met the trouble once more notes the time of the try
-    /// ([`SignInProblem::last_attempt`], [`Status::tried`]). Errors:
+    /// ([`SignInProblem::last_attempt`], [`Status::tried`]). Whether the account shows how the try
+    /// ended goes with the error ([`RetryError::shown`]). Errors:
     /// [`MailError::NotFound`] for an unknown account, one whose mail is off or one `reach` does not
     /// see; [`MailError::Busy`] while a try of the account runs; [`MailError::Keychain`],
     /// [`MailError::NoPassword`], [`MailError::Auth`] and the others of connecting.
-    pub async fn retry_sign_in(&self, id: &str, reach: Reach<'_>) -> Result<(), MailError> {
+    pub async fn retry_sign_in(&self, id: &str, reach: Reach<'_>) -> Result<(), RetryError> {
         let mailbox = self.mailbox_of(id).await?;
         if !mailbox.within(reach) {
-            return Err(MailError::NotFound);
+            return Err(MailError::NotFound.into());
         }
-        let Ok(_trying) = mailbox.trying.try_lock() else { return Err(MailError::Busy) };
+        let Ok(_trying) = mailbox.trying.try_lock() else { return Err(MailError::Busy.into()) };
         let before = mailbox.trouble();
+        let shown_before = mailbox.sign_in_problem();
         let tried = match mailbox.password_state() {
             Password::Known(password) => mailbox.sign_in_once(&password).await,
             Password::Missing | Password::Unreadable => self.read_password_asking(&mailbox).await,
         };
-        match &tried {
-            Ok(()) => mailbox.forget_attempt(),
-            Err(err) => mailbox.note_attempt(before, err, Utc::now()),
+        match tried {
+            Ok(()) => {
+                mailbox.forget_attempt();
+                Ok(())
+            }
+            Err(error) => {
+                mailbox.note_attempt(before, &error, Utc::now());
+                Err(RetryError { shown: shows_try(shown_before.as_ref(), mailbox.sign_in_problem().as_ref()), error })
+            }
         }
-        tried
     }
 
     /// Reads the password of `mailbox` where the keychain may ask (issue #1030), and lets every
@@ -4371,6 +4427,62 @@ pub(crate) mod tests {
         assert_eq!(status.sign_in().and_then(|p| p.last_attempt), None, "the server did not answer");
         status.tried(Some(Trouble::SignInRefused), &MailError::Auth, later);
         assert_eq!(status.sign_in().and_then(|p| p.last_attempt), Some(later), "refused again");
+    }
+
+    /// Issue #1030: a failed "Retry" answers `auth` only when the account shows how it ended (the
+    /// windows leave `auth` to its line of times); one that left the problem as it was, or took it away
+    /// for a trouble that is no sign-in problem, answers `error` with the core's words.
+    #[test]
+    fn a_failed_retry_answers_auth_only_when_the_account_shows_it() {
+        let now = Utc::now();
+        let refused = SignInProblem { kind: SignInKind::Refused, since: now, last_attempt: None };
+        let again = SignInProblem { last_attempt: Some(now), ..refused.clone() };
+        let other = SignInProblem { kind: SignInKind::Missing, since: now, last_attempt: None };
+        assert!(shows_try(Some(&refused), Some(&again)), "refused again");
+        assert!(shows_try(Some(&other), Some(&refused)), "another sign-in problem");
+        assert!(!shows_try(Some(&refused), Some(&refused)), "left as it was");
+        assert!(!shows_try(Some(&refused), None), "no sign-in problem any more");
+
+        // Refused before, and the server's certificate changed meanwhile.
+        let untrusted = RetryError { error: MailError::Untrusted(Fingerprint([0; 32])), shown: false };
+        assert_eq!(
+            untrusted.response(),
+            Response::Error {
+                code: "error".into(),
+                message: tr("The certificate of the mail server changed. Check it in Server settings.").into()
+            }
+        );
+        assert_eq!(RetryError { error: MailError::Auth, shown: true }.code(), "auth");
+        assert_eq!(RetryError::from(MailError::Busy).code(), "busy");
+        assert_eq!(RetryError::from(MailError::Offline("gone".into())).code(), "offline");
+    }
+
+    /// Issue #1030: no password saved, and the person declines the system's question: the problem
+    /// stays as it was, so the answer says it (`error`, the core's words), not the line of times.
+    #[tokio::test]
+    async fn a_declined_keychain_without_a_password_is_said_by_the_answer() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = FakeImap::start(PASSWORD).await;
+        let tokens = FlakyTokens::default();
+        let account = mail_account("anna@example.org", &server.endpoint);
+        store_accounts(dir.path(), &tokens.inner, &[(&account, PASSWORD)]);
+        tokens.inner.delete(&account).expect("password gone");
+        let service = service_with_tokens(dir.path(), Arc::new(tokens.clone()));
+        service.reload().await;
+        let before = sign_in_of(&info_of(&service, &account.id).await).expect("missing");
+        assert_eq!(before.kind, SignInKind::Missing);
+
+        tokens.asking_failing.store(1, Ordering::SeqCst);
+        let err = service.retry_sign_in(&account.id, Reach::Suite).await.expect_err("declined");
+        assert_eq!(
+            err.response(),
+            Response::Error {
+                code: "error".into(),
+                message: tr("The password cannot be read from the keychain.").into()
+            }
+        );
+        assert_eq!(sign_in_of(&info_of(&service, &account.id).await), Some(before), "left as it was");
+        assert_eq!(server.logins(), 0);
     }
 
     /// A keychain over `inner` whose quiet reads fail `failing` times first (as macOS while access is

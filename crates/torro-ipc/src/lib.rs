@@ -2433,8 +2433,11 @@ pub enum Request {
     /// once more (refused again, still unreadable or missing), not when the server could not be reached.
     /// Codes:
     /// `not-found` for an id that is no mail account with mail on (also one the client's rights do
-    /// not reach); `auth` when the password is still refused, cannot be read or is missing;
-    /// `offline` when the server cannot be reached; `busy` while a try of the account runs.
+    /// not reach); `auth` when the password is still refused, cannot be read or is missing, as the
+    /// account's problem shows (`last_attempt`, or another problem in its place); `error` with the
+    /// core's words for a sign-in failure the problem does not show (the server's certificate changed,
+    /// the person declined the keychain while no password is saved); `offline` when the server cannot
+    /// be reached; `busy` while a try of the account runs.
     #[serde(rename = "accounts.retry_mail_sign_in")]
     RetryMailSignIn {
         /// The mail account, `mail:<address>` as `accounts.list_accounts` names it.

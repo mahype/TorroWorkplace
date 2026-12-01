@@ -123,9 +123,10 @@ pub fn meta(problem: &SignInProblem, last_sync: Option<DateTime<Utc>>, trying: b
 }
 
 /// What a person reads about the answer to "Retry" (`accounts.retry_mail_sign_in`) where the account's line
-/// of times does not say it: the core's words for a server that could not be reached, a try already on its
-/// way or an account gone, and why no answer came. `None` for a retry that worked (the next list shows it)
-/// and for `auth`: refused again or still unreadable, which the line of times says ("Tried again at").
+/// of times does not say it: the core's words for a server that could not be reached, a changed certificate,
+/// a keychain the person did not open, a try already on its way or an account gone, and why no answer came.
+/// `None` for a retry that worked (the next list shows it) and for `auth`: the core answers it only when the
+/// account's problem shows the try (refused again, still unreadable: "Tried again at"; or another problem).
 pub fn retry_notice(answer: &Result<Response, String>) -> Option<String> {
     match answer {
         Ok(Response::Ok) => None,

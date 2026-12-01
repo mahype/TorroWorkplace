@@ -7041,9 +7041,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             Message::SignInRetried(id, answer) => {
                 // A retry refused again shows in the account's line of times (`last_attempt`), one that
                 // worked as "connected again": both come with the next list, and "Trying" stays until it
-                // is here. Any other answer (offline, busy, none at all) the core leaves out of the line
-                // of times: the bar says it in its place. A list on its way was asked before the answer:
-                // one more is asked after it.
+                // is here. Any other answer (offline, busy, a changed certificate, none at all) the core
+                // leaves out of the line of times: the bar says it in its place. A list on its way was asked
+                // before the answer: one more is asked after it.
                 if let Some(note) = sign_in_ui::retry_notice(&answer) {
                     self.sign_ins.notes.push((id.clone(), note));
                 }
@@ -25264,8 +25264,11 @@ mod tests {
         let unreachable = tr("Torro Workplace isn't responding. It may still be starting.");
         let offline = tr("The server cannot be reached.");
         let busy = tr("A sign-in of this account is being tried already.");
-        let answers: [(Result<torro_ipc::Response, String>, Option<&str>); 6] = [
+        // A sign-in failure the account does not show: the core answers `error` with its words.
+        let certificate = tr("The certificate of the mail server changed. Check it in Server settings.");
+        let answers: [(Result<torro_ipc::Response, String>, Option<&str>); 7] = [
             (error("offline", offline), Some(offline)),
+            (error("error", certificate), Some(certificate)),
             (error("busy", busy), Some(busy)),
             (error("not-found", "No such mail account."), Some("No such mail account.")),
             (Err(unreachable.to_string()), Some(unreachable)),
