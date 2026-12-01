@@ -920,7 +920,8 @@ pub(crate) struct Mailbox {
     password: StdMutex<Password>,
     /// Where the password is read again from (issue #1030).
     secrets: Arc<dyn TokenStore>,
-    /// One [`MailService::retry_sign_in`] at a time.
+    /// One sign-in try at a time: a [`MailService::retry_sign_in`], or the worker's quiet read with the
+    /// sign-in after it ([`Mailbox::read_after_wait`]).
     trying: Mutex<()>,
     /// `None` when the account's mail is switched off, or its store could not be opened (then
     /// `status` says why).
@@ -1187,14 +1188,46 @@ impl Mailbox {
             }
         };
         self.note_signed_in();
-        // A command holding the connection keeps its own; this one is simply closed then.
+        self.keep_command(session);
+        self.resume.notify_one();
+        Ok(())
+    }
+
+    /// `session`, signed in just now, becomes the command connection. A command holding the connection
+    /// keeps its own; this one is simply closed then.
+    fn keep_command(&self, session: Session) {
         if let Ok(mut slot) = self.command.try_lock()
             && slot.is_none()
         {
             *slot = Some(session);
         }
-        self.resume.notify_one();
-        Ok(())
+    }
+
+    /// The worker after a wait (issue #1030): a password the keychain did not give is read again quietly,
+    /// and one read so is signed in with once. Both while no "Retry" runs or starts ([`Mailbox::trying`]),
+    /// so a retry's sign-in stays the only one: a password the worker read while the retry waited for the
+    /// system's question would otherwise go to the server beside the retry's, and a refused one would be
+    /// refused twice. A retry on its way is waited for first, as [`Mailbox::after_retry`] does.
+    ///
+    /// The failure of that sign-in, for the worker to note as one of its own; `None` when nothing was
+    /// tried or the server took it (the session becomes the command connection then).
+    async fn read_after_wait(&self) -> Option<MailError> {
+        let _trying = self.trying.lock().await;
+        // "Retry" may have read it meanwhile ([`MailService::retry_sign_in`]).
+        if self.password_state() != Password::Unreadable {
+            return None;
+        }
+        self.read_quietly().await;
+        if !matches!(self.password_state(), Password::Known(_)) {
+            return None;
+        }
+        match self.connect().await {
+            Ok(session) => {
+                self.keep_command(session);
+                None
+            }
+            Err(err) => Some(err),
+        }
     }
 
     /// The server took the password (issue #1030): a sign-in trouble is over at once, not only
@@ -1315,10 +1348,16 @@ async fn run(mailbox: Arc<Mailbox>) {
     let mut wait = mailbox.timing.retry_first;
     // The worker's first run is the start's; every later one, also after a failure, the schedule's.
     let mut trigger = MailSyncTrigger::Start;
+    // The sign-in after a quiet read that failed ([`Mailbox::read_after_wait`]): handled as one of
+    // `watch`, without signing in once more.
+    let mut failed = None;
     loop {
-        let err = match watch(&mailbox, &mut wait, &mut trigger).await {
-            Ok(never) => match never {},
-            Err(err) => err,
+        let err = match failed.take() {
+            Some(err) => err,
+            None => match watch(&mailbox, &mut wait, &mut trigger).await {
+                Ok(never) => match never {},
+                Err(err) => err,
+            },
         };
         // The id, never a server text that could hold more: the log is not for contents.
         eprintln!("torroworkplace: mail sync of {} stopped: {}", mailbox.id(), err.code());
@@ -1335,12 +1374,8 @@ async fn run(mailbox: Arc<Mailbox>) {
             () = tokio::time::sleep(wait) => {}
             () = mailbox.resume.notified() => {}
         }
-        mailbox.after_retry().await;
         wait = (wait * 2).min(mailbox.timing.retry_max);
-        // "Retry" may have read it meanwhile ([`MailService::retry_sign_in`]).
-        if mailbox.password_state() == Password::Unreadable {
-            mailbox.read_quietly().await;
-        }
+        failed = mailbox.read_after_wait().await;
     }
 }
 
@@ -4348,11 +4383,15 @@ pub(crate) mod tests {
         asking_failing: Arc<std::sync::atomic::AtomicUsize>,
         asking: Arc<std::sync::atomic::AtomicUsize>,
         quiet: Arc<std::sync::atomic::AtomicUsize>,
+        /// How long a read that may ask takes, in milliseconds: the system's question open meanwhile.
+        asking_for: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl TokenStore for FlakyTokens {
         fn get(&self, account: &Account) -> Result<Option<Secret>, String> {
             self.asking.fetch_add(1, Ordering::SeqCst);
+            let open = self.asking_for.load(Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(u64::try_from(open).unwrap_or(0)));
             let failed =
                 self.asking_failing.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
             if failed.is_ok() {
@@ -4515,6 +4554,41 @@ pub(crate) mod tests {
         assert_eq!(server.logins(), 1, "exactly one sign-in");
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(server.logins(), 1, "the worker does not sign in after the refusal");
+    }
+
+    /// Issue #1030: while "Retry" waits for the system's question, the worker's wait may end and its quiet
+    /// read work (the person allowed access meanwhile). It neither reads nor signs in beside the retry:
+    /// a refused password goes to the server once, with the retry's sign-in.
+    #[tokio::test]
+    async fn the_worker_never_signs_in_beside_a_retry_waiting_for_the_keychain() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = FakeImap::start(PASSWORD).await;
+        let tokens = FlakyTokens::default();
+        let account = mail_account("anna@example.org", &server.endpoint);
+        store_accounts(dir.path(), &tokens.inner, &[(&account, "an old password")]);
+        tokens.failing.store(usize::MAX, Ordering::SeqCst);
+        let service = Arc::new(service_with_tokens(dir.path(), Arc::new(tokens.clone())));
+        service.reload().await;
+        assert_eq!(sign_in_of(&info_of(&service, &account.id).await).map(|p| p.kind), Some(SignInKind::Unreadable));
+
+        // The question stays open far longer than the worker's waits (at most 200 ms in the tests).
+        tokens.asking_for.store(800, Ordering::SeqCst);
+        let retry = tokio::spawn({
+            let (service, id) = (Arc::clone(&service), account.id.clone());
+            async move { service.retry_sign_in(&id, Reach::Suite).await }
+        });
+        eventually("the system asks", || async { tokens.asking.load(Ordering::SeqCst) == 1 }).await;
+        let quiet = tokens.quiet.load(Ordering::SeqCst);
+        // The person allows access while the question is open: a quiet read would work now.
+        tokens.failing.store(0, Ordering::SeqCst);
+        let err = retry.await.expect("the retry ran").expect_err("refused");
+        assert_eq!(err.code(), "auth");
+        assert_eq!(tokens.quiet.load(Ordering::SeqCst), quiet, "no quiet read while the retry ran");
+        assert_eq!(server.logins(), 1, "the retry's sign-in is the only one");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(server.logins(), 1, "and the worker does not sign in after it");
+        let problem = sign_in_of(&info_of(&service, &account.id).await).expect("refused now");
+        assert_eq!(problem.kind, SignInKind::Refused);
     }
 
     /// Issue #318: a sync leaves alone the flags of a message whose change is open, or began or

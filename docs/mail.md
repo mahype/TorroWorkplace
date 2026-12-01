@@ -410,7 +410,9 @@ darf das nicht still bleiben.
   den Schlüsselbund durch eine Sperre (`vault::with_keychain`), auch Client-Schlüssel und TorroMails Passwörter.
   Ein Lesefehler ersetzt nie ein laufendes Konto, es behält sein Passwort.
 - **Nicht lesbar:** Das Konto bekommt trotzdem einen Worker. Er liest das Passwort still nach, zuerst nach einer
-  Minute, dann doppelt so lange bis 15 Minuten, und ruft ohne Neustart ab, sobald es lesbar ist. Auf dem Mac
+  Minute, dann doppelt so lange bis 15 Minuten, und ruft ohne Neustart ab, sobald es lesbar ist. Das stille Lesen
+  und die erste Anmeldung danach laufen unter derselben Sperre wie „Retry“: Wartet ein Retry auf die Frage von
+  macOS, liest der Worker nicht daneben, und die Anmeldung des Retry bleibt die einzige. Auf dem Mac
   liegen alle Passwörter in einem Eintrag (`torro-vault`): Ein Lesefehler trifft alle Konten, ein „Immer
   erlauben“ heilt alle.
 - **Abgelehnt:** Wie bisher kein neuer Versuch von selbst, damit kein Server das Konto sperrt. Der Worker wartet,
