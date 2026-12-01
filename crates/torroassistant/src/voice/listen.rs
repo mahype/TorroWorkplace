@@ -245,17 +245,43 @@ pub(crate) const INTERRUPT_AFTER: usize = 4;
 const INTERRUPT_BEFORE: usize = EARLY_AFTER;
 
 /// The microphone of a conversation by voice, still open (issue #1023), and what the person began to say as they
-/// interrupted the answer (issue #835): the frames from just before their speech began, none without an
-/// interruption, so the sentence goes on without a word lost ([`Listener::converse`]).
+/// interrupted the answer (issue #835) or as its reading ended: the frames from just before their speech began, else
+/// none, so the sentence goes on without a word lost ([`Listener::converse`]).
 pub struct Carried {
     frames: Vec<Vec<i16>>,
-    stream: Box<dyn Stream>,
+    stream: Microphone,
     /// `frames` interrupted the answer: the reading they stopped may still count as running for a moment.
     interrupted: bool,
-    /// Since when nobody reads the microphone.
-    left: Instant,
-    /// How many readings had begun when it was left; `None` when something was read aloud then ([`Listener::resume`]).
+    /// The readings begun that what waits unread may be kept for ([`Listener::resume`]); `None` drops it in any case.
     quiet: Option<u64>,
+}
+
+/// How long a frame of the microphone lasts.
+const FRAME_TIME: Duration = Duration::from_millis(FRAME as u64 * 1000 / RATE as u64);
+
+/// An open microphone that knows how far behind it is read (issue #1023): what is not read yet waits in it.
+struct Microphone {
+    stream: Box<dyn Stream>,
+    /// About when the oldest frame not read yet was recorded: a frame's time on with each one read, never ahead of
+    /// now, and now once a frame had to be waited for.
+    next: Instant,
+}
+
+impl Microphone {
+    fn new(stream: Box<dyn Stream>) -> Microphone {
+        Microphone { stream, next: Instant::now() }
+    }
+}
+
+impl Stream for Microphone {
+    fn frame(&mut self) -> Result<Option<Vec<i16>>, VoiceError> {
+        let asked = Instant::now();
+        let frame = self.stream.frame()?;
+        let now = Instant::now();
+        let waited = now.duration_since(asked) >= FRAME_TIME / 2;
+        self.next = if waited { now } else { (self.next + FRAME_TIME).min(now) };
+        Ok(frame)
+    }
 }
 
 /// How many frames after a reading of something else are dropped too, without the echo cancellation (issue #1023):
@@ -393,7 +419,7 @@ impl<A: Assistant> Listener<'_, A> {
             self.quiet();
             return Ok(Ended::Nothing);
         }
-        let mut stream = self.recorder.open()?;
+        let mut stream = Microphone::new(self.recorder.open()?);
         let opened = Instant::now();
         (self.report)(VoiceState::Listening);
         let mut floor = NoiseFloor::default();
@@ -482,7 +508,7 @@ impl<A: Assistant> Listener<'_, A> {
                     return Ok(Ended::RecordingStopped);
                 }
             }
-            self.leave(stream, Vec::new(), false);
+            self.leave(stream, Vec::new(), false, Some(readings));
             return Ok(Ended::Nothing);
         }
         (self.report)(VoiceState::Recording);
@@ -535,7 +561,7 @@ impl<A: Assistant> Listener<'_, A> {
         }
         // The microphone stays open (issue #1023): what the person says while the sentence is recognised and
         // answered goes on in the conversation by voice the sentence starts.
-        self.leave(stream, Vec::new(), false);
+        self.leave(stream, Vec::new(), false, Some(readings));
         (self.report)(VoiceState::Recognizing);
         // Nothing said after the tone, but the person went on speaking past the wake word: a short
         // command said in one breath fits into the tone. What came up to the tone's end is
@@ -563,23 +589,28 @@ impl<A: Assistant> Listener<'_, A> {
 
     /// Keeps the microphone `stream` of the conversation by voice while nobody reads it (issue #1023), with the
     /// `frames` that go on in the next sentence: of an interruption (`interrupted`), or of speech begun as a reading
-    /// ended.
-    fn leave(&mut self, stream: Box<dyn Stream>, frames: Vec<Vec<i16>>, interrupted: bool) {
+    /// ended. `readings`: how many had begun when what still waits in it was last known to hold none of another, which
+    /// may be long ago while it is read behind; `None` for now, after the answer was read.
+    fn leave(&mut self, stream: Microphone, frames: Vec<Vec<i16>>, interrupted: bool, readings: Option<u64>) {
         let now = self.assistant.talk().ok();
-        let quiet = now.filter(|now| interrupted || !now.speaking).map(|now| now.readings);
-        self.carried = Some(Carried { frames, stream, interrupted, left: Instant::now(), quiet });
+        let quiet = now.filter(|now| interrupted || !now.speaking).map(|now| readings.unwrap_or(now.readings));
+        self.carried = Some(Carried { frames, stream, interrupted, quiet });
     }
 
     /// Takes up the microphone `carried` again, with what the core says `now` (issue #1023). Was something read aloud
-    /// while nobody read it, what it recorded meanwhile may be that voice, and so late no echo cancellation takes it
-    /// out: that is dropped, with the frames heard before. The microphone stays open.
+    /// since [`Carried::quiet`], what waits unread may be that voice, and so late no echo cancellation takes it out:
+    /// all recorded up to now is dropped, [`READ_TAIL`] frames more for its echo, and the frames heard before. The
+    /// microphone stays open.
     fn resume(&mut self, mut carried: Carried, now: &TalkNow) -> Result<Carried, VoiceError> {
         if carried.quiet == Some(now.readings) && (carried.interrupted || !now.speaking) {
             return Ok(carried);
         }
-        // As many frames wait in the microphone as passed since it was left.
-        let samples = carried.left.elapsed().as_millis() * u128::from(RATE) / 1000;
-        for _ in 0..samples.div_ceil(FRAME as u128) {
+        let until = Instant::now();
+        let mut tail = READ_TAIL;
+        while carried.stream.next < until || tail > 0 {
+            if carried.stream.next >= until {
+                tail -= 1;
+            }
             if carried.stream.frame()?.is_none() {
                 break;
             }
@@ -595,9 +626,9 @@ impl<A: Assistant> Listener<'_, A> {
     /// `carried` from the round before; only the first round of a conversation started in the window, or one
     /// after the microphone failed, opens it, with the tone. What was `carried` from an interruption (issue
     /// #835) begins the sentence. A sentence heard while something else was read aloud without the echo
-    /// cancellation is dropped, here from the look that finds the reading until [`READ_TAIL`] frames after it, else in
-    /// [`Listener::answer`]; so is what such a reading left in a microphone nobody read ([`Listener::resume`]). The
-    /// microphone stays open.
+    /// cancellation is dropped: here what is heard of it up to the look that finds it over, and [`READ_TAIL`] frames
+    /// more, else in [`Listener::answer`]. What waits unread when something was read aloud, with the echo cancellation
+    /// or without, is dropped too ([`Listener::resume`]). The microphone stays open.
     fn converse(&mut self, voice: &Voice, talk: Talk, carried: Option<Carried>) -> Result<Ended, VoiceError> {
         if talk.live {
             let chime = carried.is_none();
@@ -624,7 +655,7 @@ impl<A: Assistant> Listener<'_, A> {
                 (stream, VecDeque::from(frames), 0, interrupted, now)
             }
             None => {
-                let stream = self.recorder.open()?;
+                let stream = Microphone::new(self.recorder.open()?);
                 let tone = self.chime();
                 (stream, VecDeque::new(), tone, false, self.assistant.talk().unwrap_or_default())
             }
@@ -663,7 +694,7 @@ impl<A: Assistant> Listener<'_, A> {
                     Look::Stop(ended) => return Ok(ended),
                     // Ended or moved elsewhere: the next round decides, on the same microphone.
                     Look::Go(now) if now.talk.as_ref().map(|now| &now.conversation) != Some(&talk.conversation) => {
-                        self.leave(stream, Vec::new(), false);
+                        self.leave(stream, Vec::new(), false, Some(readings));
                         return Ok(Ended::Nothing);
                     }
                     Look::Go(now) => {
@@ -732,7 +763,7 @@ impl<A: Assistant> Listener<'_, A> {
             return Ok(Ended::Nothing);
         }
         // Open while the sentence is recognised and answered (issue #1023): nothing the person says is lost.
-        self.leave(stream, Vec::new(), false);
+        self.leave(stream, Vec::new(), false, Some(readings));
         (self.report)(VoiceState::Recognizing);
         let said = Said::Speech { before: 0 };
         let pause = (end.trailing_quiet(), end.saved());
@@ -754,7 +785,7 @@ impl<A: Assistant> Listener<'_, A> {
         let (mut stream, mut early_frames, tone) = match carried {
             Some(Carried { frames, stream, .. }) => (stream, VecDeque::from(frames), 0),
             None => {
-                let stream = self.recorder.open()?;
+                let stream = Microphone::new(self.recorder.open()?);
                 (stream, VecDeque::new(), if chime { self.chime() } else { 0 })
             }
         };
@@ -1178,7 +1209,7 @@ impl<A: Assistant> Listener<'_, A> {
                     match self.assistant.interrupt(conversation) {
                         Ok(()) => {
                             if let Some(stream) = stream.take() {
-                                self.leave(stream, recent.into(), true);
+                                self.leave(stream, recent.into(), true, None);
                             }
                             // No pause: the person speaks on.
                             return true;
@@ -1207,7 +1238,7 @@ impl<A: Assistant> Listener<'_, A> {
         // was taken from the microphone already: it begins the next sentence.
         if let Some(stream) = stream {
             let frames = if spoken > 0 && !refused { recent.into() } else { Vec::new() };
-            self.leave(stream, frames, false);
+            self.leave(stream, frames, false, None);
         }
         false
     }
@@ -1532,6 +1563,10 @@ mod tests {
     /// [`PAUSE`] (review of #1023).
     const OVERHEARD: &str = "overheard";
 
+    /// The "file" of two short sentences and, a second later, a third voice, then the silence of [`PAUSE`] (review of
+    /// #1023): blips of four loud frames and four silent ones, the third after eleven more silent frames.
+    const BEHIND: &str = "behind";
+
     /// The "file" of silence a real microphone's pace apart: 200 frames, each taking a millisecond, so a reading that
     /// ends at once is over before the microphone of a test runs out.
     const BEAT: &str = "beat";
@@ -1589,6 +1624,13 @@ mod tests {
             let said = fixture("utterance.wav").chunks(FRAME).map(<[i16]>::to_vec).collect::<Vec<_>>();
             let loud = said.into_iter().filter(|frame| loud(frame)).take(2);
             return quiet().chain(loud).chain(quiet()).collect();
+        }
+        if name == BEHIND {
+            let said = fixture("utterance.wav").chunks(FRAME).map(<[i16]>::to_vec).collect::<Vec<_>>();
+            let blip: Vec<_> = said.into_iter().filter(|frame| loud(frame)).take(4).collect();
+            let quiet = |most| (0..most).map(|_| vec![0; FRAME]);
+            let two = blip.clone().into_iter().chain(quiet(4)).chain(blip.clone()).chain(quiet(4));
+            return two.chain(quiet(11)).chain(blip).chain(quiet(frames)).collect();
         }
         if name == BEAT {
             return (0..200).map(|_| vec![TICK; FRAME]).collect();
@@ -2368,6 +2410,42 @@ mod tests {
             assert!(!run.sent.iter().any(|request| matches!(request, Request::InterruptAnswer { .. })));
             assert_eq!(run.opened, 1, "never closed");
         }
+    }
+
+    /// Takes a second for the first sentence and, with a reading that begins meanwhile, most of one for the second.
+    struct Behind {
+        calls: usize,
+        began: Arc<std::sync::atomic::AtomicU64>,
+    }
+
+    impl Transcriber for Behind {
+        fn transcribe(&mut self, _: &[i16]) -> Result<String, VoiceError> {
+            self.calls += 1;
+            match self.calls {
+                1 => std::thread::sleep(Duration::from_millis(1000)),
+                2 => {
+                    self.began.store(1, std::sync::atomic::Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(800));
+                }
+                _ => {}
+            }
+            Ok(format!("Sentence {}.", self.calls))
+        }
+    }
+
+    /// Review of #1023: the microphone is left with frames still waiting in it, as the second sentence came from those;
+    /// a reading that begins then is dropped with all that waits, not only as many frames as passed since.
+    #[test]
+    fn what_was_read_aloud_behind_a_backlog_is_not_sent() {
+        let began = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let voice = Voice { speak_answers: false, ..Voice::default() };
+        let core = Core { talk: talk_in(Some("a1")), began: Arc::clone(&began), ..Core::new(voice) };
+        let limits = Limits { pause: 3, ..Limits::default() };
+        let ahead = Ahead { vad: Some(Box::new(Loud)), limits, ..Ahead::default() };
+        let heard = Box::new(Behind { calls: 0, began });
+        let run = run_parts(core, &[BEHIND], None, heard, Duration::ZERO, ahead);
+        assert_eq!(messages(&run.sent).len(), 1, "the first sentence only: {:?}", run.sent);
+        assert_eq!(run.opened, 1, "never closed");
     }
 
     /// How often the listener asked whether an answer runs.
