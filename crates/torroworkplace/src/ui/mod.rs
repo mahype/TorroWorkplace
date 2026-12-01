@@ -488,6 +488,9 @@ pub struct Ui {
     /// The stored map data is to be asked for with the next reload (issue #355): when General opens and
     /// after "Clear", not with every tick, since the core counts the tiles on disk for it.
     maps_due: std::cell::Cell<bool>,
+    /// What loads the pages' data from the core ([`load`]): a test puts one here that answers without a
+    /// core, so the way a reload's answer goes can be followed through `update` ([`Message::RetryListed`]).
+    loader: fn(bool, bool, Option<MailDeciderCache>) -> Task<Message>,
     /// The first-run setup while it is open (task W.4): it takes the window instead of the
     /// sections.
     setup: Option<setup::State>,
@@ -697,6 +700,7 @@ impl Ui {
             catalog_at: None,
             // The first reload asks if the window opens on General (`ui --section general`).
             maps_due: std::cell::Cell::new(true),
+            loader: load,
             setup: None,
             target: None,
         };
@@ -1337,10 +1341,10 @@ impl Ui {
         let maps = self.section == Section::General && self.maps_due.replace(false);
         let rest = match (self.launch.demo, self.section) {
             (true, _) => Task::none(),
-            (false, _) if self.on_documents() => Task::batch([load(true, maps, None), load_catalog()]),
+            (false, _) if self.on_documents() => Task::batch([(self.loader)(true, maps, None), load_catalog()]),
             // MCP servers shows the web search providers among the built-in tools (task MA.7 with WEB.6).
-            (false, Section::Connections) => Task::batch([load(true, maps, ai_cache), load_catalog()]),
-            (false, _) => load(false, maps, ai_cache),
+            (false, Section::Connections) => Task::batch([(self.loader)(true, maps, ai_cache), load_catalog()]),
+            (false, _) => (self.loader)(false, maps, ai_cache),
         };
         Task::batch([rest, self.reload_app_catalog()])
     }
@@ -3680,24 +3684,50 @@ mod tests {
         assert!(ui.data.error.is_none(), "the next answer takes the line away");
     }
 
+    /// The messages `task` gives, as the runtime hands them to `update`.
+    fn messages(task: Task<Message>) -> Vec<Message> {
+        use iced::futures::StreamExt as _;
+        let Some(stream) = iced_test::runtime::task::into_stream(task) else { return Vec::new() };
+        let actions = iced::futures::executor::block_on(stream.collect::<Vec<_>>());
+        actions
+            .into_iter()
+            .filter_map(|action| match action {
+                iced_test::runtime::Action::Output(message) => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Issue #1030: "Retry" of a mail account turns until the load started after the core's answer is here;
-    /// a load started before it ends nothing, so a quick second click starts no second sign-in. The demo,
-    /// which loads nothing, ends it with the answer.
+    /// a load started before it ends nothing, so a quick second click starts no second sign-in. The answer's
+    /// own reload is followed through `update`, with a loader that needs no core. The demo, which loads
+    /// nothing, ends it with the answer.
     #[test]
     fn retry_turns_until_the_load_after_its_answer() {
         const WORK: &str = "mail:anna@work.example.net";
         let refused = || Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
         let mut ui = ui(Section::Accounts);
+        // Its list holds one account only, to tell it from the ones loaded before.
+        ui.loader = |_, _, _| {
+            let mut listed = launch::demo_data();
+            listed.accounts.truncate(1);
+            Task::done(Message::Loaded(Box::new(listed)))
+        };
+        // The app catalog is not due: the reload asks nothing but the stand-in.
+        ui.catalog_at = Some(Instant::now());
         let data = launch::demo_data();
         let _ = ui.update(Message::Loaded(Box::new(data.clone())));
         ui.accounts.retrying = Some(WORK.into());
-        let _ = ui.update(Message::SignInRetried(WORK.into(), refused()));
+        let reload = messages(ui.update(Message::SignInRetried(WORK.into(), refused())));
         assert_eq!(ui.accounts.retrying.as_deref(), Some(WORK), "turns on after the answer");
         let _ = ui.update(Message::Loaded(Box::new(data.clone())));
         assert_eq!(ui.accounts.retrying.as_deref(), Some(WORK), "a load started before the answer");
-        let _ = ui.update(Message::RetryListed(Box::new(data.clone())));
+        assert!(!reload.is_empty(), "the answer reloads");
+        for message in reload {
+            let _ = ui.update(message);
+        }
         assert_eq!(ui.accounts.retrying, None, "the load after the answer");
-        assert_eq!(ui.data.accounts, data.accounts, "and goes on as a load");
+        assert_eq!(ui.data.accounts.len(), 1, "and goes on as a load");
 
         let mut demo = started(&["--demo", "--section", "accounts"]);
         demo.accounts.retrying = Some(WORK.into());
