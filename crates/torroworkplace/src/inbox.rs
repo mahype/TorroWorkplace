@@ -4956,36 +4956,20 @@ fn account_matter(check: &AccountCheck, trouble: Trouble, since: DateTime<Utc>) 
     }
 }
 
-/// Title and text of a mail account at `address` whose sign-in fails with `trouble` (issue #1030), as
-/// the mail window's bar shows them: a refused, unreadable or missing password. `None` for any other
-/// trouble. The words for the keychain's prompt follow the system: macOS asks to allow access, the
-/// others to unlock.
+/// Title and text of a mail account at `address` whose sign-in fails with `trouble` (issue #1030): a
+/// refused, unreadable or missing password, in the words of the mail window's bar
+/// ([`torro_settings_ui::accounts::sign_in::title`] and `explanation`, the one source of both), so the
+/// hub's entry never says other than the bar. `None` for any other trouble.
 pub fn mail_sign_in_texts(address: &str, trouble: Trouble) -> Option<(String, String)> {
-    let address = [("address", &address as &dyn fmt::Display)];
-    Some(match trouble {
-        Trouble::SignInRefused => (
-            trf("Sign-in to {address} refused", &address),
-            tr("The mail server no longer accepts the saved password, so no new mail arrives. Usually the password \
-                was changed or an app password was revoked.")
-            .to_string(),
-        ),
-        Trouble::PasswordUnreadable => (
-            trf("Password for {address} can't be read", &address),
-            if cfg!(target_os = "macos") {
-                tr("Torro Workplace can't get the password from the keychain right now, so no new mail arrives. \
-                    Click “Retry” and choose “Always Allow” when macOS asks.")
-            } else {
-                tr("Torro Workplace can't get the password from the keychain right now, so no new mail arrives. \
-                    Click “Retry” and choose “Unlock” when the system asks.")
-            }
-            .to_string(),
-        ),
-        Trouble::PasswordMissing => (
-            trf("No password saved for {address}", &address),
-            tr("This device has no password for the account, so no new mail arrives.").to_string(),
-        ),
+    use torro_ipc::SignInKind;
+    use torro_settings_ui::accounts::sign_in;
+    let kind = match trouble {
+        Trouble::SignInRefused => SignInKind::Refused,
+        Trouble::PasswordUnreadable => SignInKind::Unreadable,
+        Trouble::PasswordMissing => SignInKind::Missing,
         Trouble::SignInNeeded | Trouble::SyncFailing => return None,
-    })
+    };
+    Some((sign_in::title(kind, address), sign_in::explanation(kind).to_string()))
 }
 
 /// Brings the core's entries whose thread key starts with `family` in line with `matters`, all
@@ -7717,6 +7701,17 @@ pub(crate) mod tests {
         assert!(!refused.untrusted, "written by the core");
         assert_eq!(mail(Trouble::PasswordUnreadable).title, trf("Password for {address} can't be read", &address));
         assert_eq!(mail(Trouble::PasswordMissing).title, trf("No password saved for {address}", &address));
+        // The words come from the bar's own source, title and sentence alike.
+        use torro_settings_ui::accounts::sign_in;
+        for (trouble, kind) in [
+            (Trouble::SignInRefused, torro_ipc::SignInKind::Refused),
+            (Trouble::PasswordUnreadable, torro_ipc::SignInKind::Unreadable),
+            (Trouble::PasswordMissing, torro_ipc::SignInKind::Missing),
+        ] {
+            let matter = mail(trouble);
+            assert_eq!(matter.title, sign_in::title(kind, "anna@example.org"));
+            assert_eq!(matter.body.as_deref(), Some(sign_in::explanation(kind)));
+        }
         let untrusted = mail(Trouble::SignInNeeded);
         assert_eq!(untrusted.title, trf("Sign in to {account} again", &[("account", &"anna@example.org")]));
         assert_eq!(untrusted.link, Some(Link::App { app: AppId::WORKPLACE.binary.into() }));
