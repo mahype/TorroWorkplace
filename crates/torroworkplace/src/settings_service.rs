@@ -1244,6 +1244,16 @@ fn apply_start_at_login(_enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Empties the service's log when it grew too large, once when the service starts (issue #1030). Only
+/// the LaunchAgent of macOS writes one.
+#[cfg(target_os = "macos")]
+pub fn trim_service_log() {
+    launch_agent::trim_log();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn trim_service_log() {}
+
 /// Rewrites this system's start-at-login entry to the running program when it is there and differs
 /// ([`SettingsStore::follow_login_item`], issue #411); `true` when it was rewritten.
 #[cfg(target_os = "linux")]
@@ -1519,6 +1529,11 @@ mod autostart {
 
 /// The LaunchAgent (macOS): `launchd` starts every agent in `~/Library/LaunchAgents` at login.
 ///
+/// What the service writes to stdout and stderr goes to its log (issue #1030),
+/// `~/Library/Logs/TorroWorkplace/torroworkplace.log`, where Console shows it: without it, a service
+/// started at login says nowhere why mail stopped. The folder is the person's alone (0700), the log
+/// holds ids and error codes, never passwords or mail ([`trim_log`] keeps it small).
+///
 /// Switching it off only deletes the file, without `launchctl bootout`: the running daemon is the
 /// one the user is talking to right now and should not be killed by a settings change, and
 /// `launchd` reads the file only at the next login, so a registration left over until then cannot
@@ -1533,6 +1548,48 @@ mod launch_agent {
 
     const LABEL: &str = "io.github.mahype.torro-workplace";
 
+    /// The log is emptied when the service starts and it is larger than this ([`trim_log`]).
+    const LOG_MAX: u64 = 5 * 1024 * 1024;
+
+    /// `~/Library/Logs/TorroWorkplace`, the folder of the service's log.
+    fn log_dir(home: &Path) -> PathBuf {
+        home.join("Library").join("Logs").join("TorroWorkplace")
+    }
+
+    /// `~/Library/Logs/TorroWorkplace/torroworkplace.log`: where `launchd` sends stdout and stderr.
+    pub fn log_path(home: &Path) -> PathBuf {
+        log_dir(home).join("torroworkplace.log")
+    }
+
+    /// The home whose `~/Library/LaunchAgents` holds the agent at `path`.
+    fn home_of(path: &Path) -> Option<&Path> {
+        path.parent()?.parent()?.parent()
+    }
+
+    /// Empties the service's log when it grew over [`LOG_MAX`], once when the service starts
+    /// (issue #1030): `launchd` appends to it, so it would only grow. Uses the real home directory;
+    /// a log that is not there is fine.
+    pub fn trim_log() {
+        let Some(home) = env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()) else { return };
+        if let Err(err) = trim_log_at(&log_path(&home), LOG_MAX) {
+            eprintln!("torroworkplace: cannot empty the log: {err}");
+        }
+    }
+
+    /// [`trim_log`] for the log at `path`; `true` when it was emptied.
+    fn trim_log_at(path: &Path, max: u64) -> io::Result<bool> {
+        match fs::metadata(path) {
+            Ok(meta) if meta.len() > max => {
+                // `launchd` writes at the end: once emptied, the next line starts at the top.
+                fs::OpenOptions::new().write(true).open(path)?.set_len(0)?;
+                Ok(true)
+            }
+            Ok(_) => Ok(false),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Creates the agent when `enabled`, removes it otherwise. Uses the real home directory and
     /// the running program, which inside an `.app` bundle is `Contents/MacOS/torroworkplace`.
     pub fn set_enabled(enabled: bool) -> Result<(), String> {
@@ -1542,12 +1599,13 @@ mod launch_agent {
             return remove_plist(&path);
         }
         let exe = env::current_exe().map_err(|err| format!("cannot find the executable: {err}"))?;
-        let content = plist(&exe)?;
+        let content = plist(&exe, home_of(&path).ok_or("no home directory, so no login item")?)?;
         write_plist(&path, &content).map_err(|err| format!("cannot write {}: {err}", path.display()))
     }
 
-    /// Rewrites the agent to the running program when it is there and differs (issue #411); `true`
-    /// when it did. Like [`set_enabled`] without `launchctl`: `launchd` reads the file at the next login.
+    /// Rewrites the agent to the running program when it is there and differs (issue #411), also an
+    /// agent from before the log (issue #1030); `true` when it did. Like [`set_enabled`] without
+    /// `launchctl`: `launchd` reads the file at the next login.
     pub fn follow() -> Result<bool, String> {
         let home = env::var_os("HOME").map(PathBuf::from);
         let Some(path) = plist_path(home.as_deref()) else { return Ok(false) };
@@ -1561,14 +1619,14 @@ mod launch_agent {
         let home = env::var_os("HOME").map(PathBuf::from);
         let path = plist_path(home.as_deref()).ok_or("no home directory, so no login item")?;
         let exe = env::current_exe().map_err(|err| format!("cannot find the executable: {err}"))?;
-        let wanted = plist(&exe)?;
+        let wanted = plist(&exe, home_of(&path).ok_or("no home directory, so no login item")?)?;
         let current = super::read_login_item(&path)?;
         Ok((super::login_item_state(current.as_deref(), &wanted), path))
     }
 
     /// [`follow`] for the agent at `path` and the program `exe`.
     fn follow_at(path: &Path, exe: &Path) -> Result<bool, String> {
-        let wanted = plist(exe)?;
+        let wanted = plist(exe, home_of(path).ok_or("no home directory, so no login item")?)?;
         if !super::login_item_outdated(fs::read_to_string(path).ok().as_deref(), &wanted) {
             return Ok(false);
         }
@@ -1582,12 +1640,16 @@ mod launch_agent {
         Some(home.join("Library").join("LaunchAgents").join(format!("{LABEL}.plist")))
     }
 
-    /// The property list: runs `<exe> daemon` at login. `ProcessType` Interactive keeps the
-    /// system from throttling the daemon like a background job. Fails for a path that is not
-    /// UTF-8, which a property list cannot hold.
-    fn plist(exe: &Path) -> Result<String, String> {
+    /// The property list: runs `<exe> daemon` at login, its stdout and stderr into the log in
+    /// `home` ([`log_path`], issue #1030). `ProcessType` Interactive keeps the system from
+    /// throttling the daemon like a background job. Fails for a path that is not UTF-8, which a
+    /// property list cannot hold.
+    fn plist(exe: &Path, home: &Path) -> Result<String, String> {
         let exe = exe.to_str().ok_or_else(|| format!("{} is not valid UTF-8", exe.display()))?;
         let exe = xml_escape(exe);
+        let log = log_path(home);
+        let log = log.to_str().ok_or_else(|| format!("{} is not valid UTF-8", log.display()))?;
+        let log = xml_escape(log);
         Ok(format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -1604,6 +1666,10 @@ mod launch_agent {
              \t<true/>\n\
              \t<key>ProcessType</key>\n\
              \t<string>Interactive</string>\n\
+             \t<key>StandardOutPath</key>\n\
+             \t<string>{log}</string>\n\
+             \t<key>StandardErrorPath</key>\n\
+             \t<string>{log}</string>\n\
              </dict>\n\
              </plist>\n"
         ))
@@ -1625,8 +1691,19 @@ mod launch_agent {
         out
     }
 
+    /// Writes the agent, and first the folder of its log (issue #1030), the person's alone: `launchd`
+    /// does not make it.
     fn write_plist(path: &Path, content: &str) -> io::Result<()> {
+        let home = home_of(path).ok_or_else(|| io::Error::other("the agent is not in a home directory"))?;
+        make_log_dir(&log_dir(home))?;
         super::replace_login_item(path, content)
+    }
+
+    /// Makes `dir` (and what is missing above it) and leaves it to its owner alone (0700).
+    fn make_log_dir(dir: &Path) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
     }
 
     /// Removing a file that is not there is fine: the goal is that it is gone.
@@ -1660,7 +1737,9 @@ mod launch_agent {
 
         #[test]
         fn plist_has_the_expected_content() {
-            let content = plist(Path::new("/Applications/Torro.app/Contents/MacOS/torroworkplace")).expect("plist");
+            let content =
+                plist(Path::new("/Applications/Torro.app/Contents/MacOS/torroworkplace"), Path::new("/Users/anna"))
+                    .expect("plist");
             let expected = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
                 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
                 <plist version=\"1.0\">\n\
@@ -1676,6 +1755,10 @@ mod launch_agent {
                 \t<true/>\n\
                 \t<key>ProcessType</key>\n\
                 \t<string>Interactive</string>\n\
+                \t<key>StandardOutPath</key>\n\
+                \t<string>/Users/anna/Library/Logs/TorroWorkplace/torroworkplace.log</string>\n\
+                \t<key>StandardErrorPath</key>\n\
+                \t<string>/Users/anna/Library/Logs/TorroWorkplace/torroworkplace.log</string>\n\
                 </dict>\n\
                 </plist>\n";
             assert_eq!(content, expected);
@@ -1683,7 +1766,8 @@ mod launch_agent {
 
         #[test]
         fn special_characters_in_the_path_are_escaped() {
-            let content = plist(Path::new("/Users/a&b/<x>/\"y\"/it's/torroworkplace")).expect("plist");
+            let content =
+                plist(Path::new("/Users/a&b/<x>/\"y\"/it's/torroworkplace"), Path::new("/Users/a&b")).expect("plist");
             assert!(
                 content.contains("<string>/Users/a&amp;b/&lt;x&gt;/&quot;y&quot;/it&apos;s/torroworkplace</string>"),
                 "{content}"
@@ -1692,7 +1776,12 @@ mod launch_agent {
 
         #[test]
         fn a_path_with_spaces_stays_one_argument() {
-            let content = plist(Path::new("/Users/Anna Meyer/Torro Apps/torroworkplace")).expect("plist");
+            let content =
+                plist(Path::new("/Users/Anna Meyer/Torro Apps/torroworkplace"), Path::new("/Users/Anna Meyer"))
+                    .expect("plist");
+            assert!(
+                content.contains("<string>/Users/Anna Meyer/Library/Logs/TorroWorkplace/torroworkplace.log</string>")
+            );
             assert!(content.contains("<string>/Users/Anna Meyer/Torro Apps/torroworkplace</string>"));
         }
 
@@ -1701,17 +1790,21 @@ mod launch_agent {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt;
             let path = Path::new(OsStr::from_bytes(b"/tmp/\xff/torroworkplace"));
-            assert!(plist(path).is_err());
+            assert!(plist(path, Path::new("/tmp")).is_err());
         }
 
         #[test]
         fn plist_is_created_and_removed() {
             let dir = tempfile::tempdir().expect("temp dir");
             let path = plist_path(Some(dir.path())).expect("path");
-            let content = plist(Path::new("/usr/local/bin/torroworkplace")).expect("plist");
+            let content = plist(Path::new("/usr/local/bin/torroworkplace"), dir.path()).expect("plist");
 
             write_plist(&path, &content).expect("create plist, with the missing directories");
             assert_eq!(fs::read_to_string(&path).expect("read plist"), content);
+            // Issue #1030: the folder of the log is there, the person's alone.
+            use std::os::unix::fs::PermissionsExt;
+            let logs = fs::metadata(log_dir(dir.path())).expect("the log's folder");
+            assert_eq!(logs.permissions().mode() & 0o777, 0o700);
 
             remove_plist(&path).expect("remove plist");
             assert!(!path.exists());
@@ -1731,12 +1824,36 @@ mod launch_agent {
             assert!(!follow_at(&path, running).expect("nothing to do"));
             assert!(!path.exists(), "a missing agent stays away");
 
-            let old =
-                plist(Path::new("/Applications/Torro Workplace.app/Contents/MacOS/torroworkplace")).expect("plist");
+            let old = plist(Path::new("/Applications/Torro Workplace.app/Contents/MacOS/torroworkplace"), dir.path())
+                .expect("plist");
             write_plist(&path, &old).expect("create plist");
             assert!(follow_at(&path, running).expect("rewritten"));
-            assert_eq!(fs::read_to_string(&path).expect("read plist"), plist(running).expect("plist"));
+            assert_eq!(fs::read_to_string(&path).expect("read plist"), plist(running, dir.path()).expect("plist"));
             assert!(!follow_at(&path, running).expect("already right"));
+        }
+
+        /// Issue #1030: an agent from before the log is rewritten, so the service logs from the next
+        /// login on; the log is emptied once it grew too large.
+        #[test]
+        fn an_agent_from_before_the_log_is_rewritten_and_the_log_kept_small() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = plist_path(Some(dir.path())).expect("path");
+            let running = Path::new("/Applications/Torro Workplace.app/Contents/MacOS/torroworkplace");
+            let wanted = plist(running, dir.path()).expect("plist");
+            let start = wanted.find("\t<key>StandardOutPath</key>").expect("the log's keys");
+            let end = wanted.find("</dict>").expect("the end");
+            let before = format!("{}{}", &wanted[..start], &wanted[end..]);
+            super::super::replace_login_item(&path, &before).expect("an old agent");
+            assert!(follow_at(&path, running).expect("rewritten"));
+            assert_eq!(fs::read_to_string(&path).expect("read plist"), wanted);
+
+            let log = log_path(dir.path());
+            assert!(!trim_log_at(&log, 10).expect("no log yet is fine"));
+            fs::write(&log, "0123456789").expect("a log");
+            assert!(!trim_log_at(&log, 10).expect("small enough"));
+            fs::write(&log, "0123456789+").expect("a larger log");
+            assert!(trim_log_at(&log, 10).expect("emptied"));
+            assert_eq!(fs::metadata(&log).expect("still there").len(), 0);
         }
     }
 }
