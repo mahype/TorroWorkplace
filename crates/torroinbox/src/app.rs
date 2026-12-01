@@ -2034,6 +2034,8 @@ pub enum Open {
     SignInTrying,
     /// … after a retry that failed again.
     SignInFailed,
+    /// … after a retry that could not reach the server: the core's words in the line of times.
+    SignInOffline,
     /// … with two accounts failing, one of each kind.
     SignInSeveral,
     /// … right after the account works again: the bar "connected again".
@@ -2081,7 +2083,7 @@ impl Open {
                 | Self::SaveShortened
         )
     }
-    const ALL: [(&'static str, Open); 158] = [
+    const ALL: [(&'static str, Open); 159] = [
         ("workflow-setup", Open::WorkflowSetup),
         ("workflow-template", Open::WorkflowTemplate),
         ("workflow-test", Open::WorkflowTest),
@@ -2235,6 +2237,7 @@ impl Open {
         ("sign-in-refused", Open::SignInRefused),
         ("sign-in-trying", Open::SignInTrying),
         ("sign-in-failed", Open::SignInFailed),
+        ("sign-in-offline", Open::SignInOffline),
         ("sign-in-several", Open::SignInSeveral),
         ("sign-in-back", Open::SignInBack),
         ("sign-in-dialog", Open::SignInDialog),
@@ -3275,6 +3278,11 @@ struct SignIns {
     asked: u64,
     /// A list must be asked again once the one on its way is here: it was asked before a try ended.
     again: bool,
+    /// What the answer to an account's "Retry" said where its line of times does not (issue #1030,
+    /// [`sign_in_ui::retry_notice`]): the server could not be reached, a try was on its way already, no
+    /// answer came. It stands in place of the line of times until the next try of the account, or until
+    /// the account no longer fails.
+    notes: Vec<(String, String)>,
     /// The addresses that work again, while the bar "connected again" stands, with its round: only
     /// the timer of the same round ends it.
     back: Option<(Vec<String>, u64)>,
@@ -3292,6 +3300,12 @@ impl SignIns {
     /// When the "Retry" of the account `id` started, while it is on its way.
     fn trying(&self, id: &str) -> Option<Instant> {
         self.trying.iter().find(|(held, ..)| held == id).map(|(_, since, _)| *since)
+    }
+
+    /// What the answer to the last "Retry" of the account `id` said, where the line of times does not
+    /// ([`SignIns::notes`]).
+    fn note(&self, id: &str) -> Option<&str> {
+        self.notes.iter().find(|(held, _)| held == id).map(|(_, note)| note.as_str())
     }
 
     /// The short words of the failing sign-in of the account `id` ("Sign-in refused"); `None` while it
@@ -3317,6 +3331,8 @@ impl SignIns {
         }
         let before: Vec<String> = self.failing().iter().map(|account| account.id.clone()).collect();
         self.accounts = accounts;
+        let failing: Vec<String> = self.failing().iter().map(|account| account.id.clone()).collect();
+        self.notes.retain(|(id, _)| failing.contains(id));
         let first = !std::mem::replace(&mut self.listed, true);
         if !self.failing().is_empty() {
             self.back = None;
@@ -3351,6 +3367,7 @@ impl SignIns {
                 Open::SignInRefused
                 | Open::SignInTrying
                 | Open::SignInFailed
+                | Open::SignInOffline
                 | Open::SignInDialog
                 | Open::SignInDialogError
                 | Open::SignInMenu,
@@ -3369,6 +3386,9 @@ impl SignIns {
                 if let Some(problem) = staged.accounts[0].mail.as_mut().and_then(|mail| mail.mail.sign_in.as_mut()) {
                     problem.last_attempt = Some(now - TimeDelta::minutes(2));
                 }
+            }
+            Some(Open::SignInOffline) => {
+                staged.notes.push((id, tr("The server cannot be reached.").to_string()));
             }
             Some(Open::SignInDialog) => staged.dialog = Some((id, SignInForm::default())),
             Some(Open::SignInDialogError) => {
@@ -4189,8 +4209,10 @@ pub enum Message {
     RetrySignIn(String),
     /// "Retry all" of the bar for several accounts.
     RetryAllSignIns,
-    /// The core answered [`Message::RetrySignIn`] of the account with this id; how is in the next list.
-    SignInRetried(String),
+    /// The core answered [`Message::RetrySignIn`] of the account with this id, as it gave the answer: a
+    /// refusal the line of times does not show is the bar's note ([`SignIns::notes`]); the rest is in the
+    /// next list.
+    SignInRetried(String, Box<Result<torro_ipc::Response, String>>),
     /// "Sign in again" of the account with this id: the dialog over the window.
     SignInAgain(String),
     /// What the dialog "Sign in again" reported.
@@ -7016,10 +7038,15 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 let ids: Vec<String> = self.sign_ins.failing().iter().map(|account| account.id.clone()).collect();
                 return Task::batch(ids.into_iter().map(|id| self.retry_sign_in(id)));
             }
-            Message::SignInRetried(id) => {
-                // A retry that failed shows in the account's line of times (`last_attempt`), one that
+            Message::SignInRetried(id, answer) => {
+                // A retry refused again shows in the account's line of times (`last_attempt`), one that
                 // worked as "connected again": both come with the next list, and "Trying" stays until it
-                // is here. A list on its way was asked before the answer: one more is asked after it.
+                // is here. Any other answer (offline, busy, none at all) the core leaves out of the line
+                // of times: the bar says it in its place. A list on its way was asked before the answer:
+                // one more is asked after it.
+                if let Some(note) = sign_in_ui::retry_notice(&answer) {
+                    self.sign_ins.notes.push((id.clone(), note));
+                }
                 let next = self.sign_ins.asked + 1;
                 for (_, _, until) in self.sign_ins.trying.iter_mut().filter(|(held, ..)| held == &id) {
                     *until = Some(next);
@@ -11258,9 +11285,10 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
         #[cfg(test)]
         self.sent.push(Sent::RetrySignIn(id.clone()));
+        self.sign_ins.notes.retain(|(held, _)| held != &id);
         self.sign_ins.trying.push((id.clone(), Instant::now(), None));
         let request = torro_ipc::Request::RetryMailSignIn { id: id.clone() };
-        self.ask_core(request, move |_| Message::SignInRetried(id))
+        self.ask_core(request, move |answer| Message::SignInRetried(id, Box::new(answer)))
     }
 
     /// What the dialog "Sign in again" reported: "Sign in" sends `accounts.connect_mail` with the typed
@@ -16610,10 +16638,14 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 let problem = sign_in_ui::problem_of(account)?;
                 let trying = self.sign_ins.trying(&account.id).is_some();
                 let last_sync = account.mail.as_ref().and_then(|mail| mail.mail.last_sync);
+                let meta = match self.sign_ins.note(&account.id) {
+                    Some(note) if !trying => note.to_string(),
+                    _ => sign_in_ui::meta(problem, last_sync, trying, now),
+                };
                 SignInBar::One {
                     title: sign_in_ui::title(problem.kind, &sign_in_address(account)),
                     text: sign_in_ui::explanation(problem.kind).to_string(),
-                    meta: sign_in_ui::meta(problem, last_sync, trying, now),
+                    meta,
                     actions: actions(account, problem.kind),
                 }
             }
@@ -16623,8 +16655,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                     .filter_map(|account| {
                         let problem = sign_in_ui::problem_of(account)?;
                         let trying = self.sign_ins.trying(&account.id).is_some();
-                        let status = match (trying, problem.last_attempt) {
-                            (false, None) => sign_in_ui::short_since(problem, now),
+                        let status = match (trying, self.sign_ins.note(&account.id), problem.last_attempt) {
+                            (false, Some(note), _) => note.to_string(),
+                            (false, None, None) => sign_in_ui::short_since(problem, now),
                             _ => sign_in_ui::meta(problem, None, trying, now),
                         };
                         let address = sign_in_address(account);
@@ -25171,7 +25204,9 @@ mod tests {
         // Answered: "Trying" stays until the list asked after the answer is here, also when one asked
         // before it comes first, so "Retry" is not offered again in between.
         app.sign_ins.asking = true;
-        let _ = app.update(Message::SignInRetried(id.clone()));
+        let refused = torro_ipc::Response::Error { code: "auth".into(), message: "Password was refused".into() };
+        let _ = app.update(Message::SignInRetried(id.clone(), Box::new(Ok(refused))));
+        assert_eq!(app.sign_ins.note(&id), None, "the line of times says it");
         assert!(app.sign_ins.trying(&id).is_some(), "waits for the list");
         let _ = app.update(listed(vec![work.clone()]));
         assert!(app.sign_ins.trying(&id).is_some(), "a list asked before the answer");
@@ -25213,6 +25248,45 @@ mod tests {
             mail.mail.problem = None;
         }
         account
+    }
+
+    /// Issue #1030: an answer to "Retry" that the line of times does not show (the server could not be
+    /// reached, a try was on its way already, no answer came) stands in the bar in its place until the next
+    /// try or until the account works; a refusal and a retry that worked leave none.
+    #[test]
+    fn an_answer_to_retry_the_line_of_times_does_not_show_stands_in_the_bar() {
+        let mut app = mail_window(Density::Compact, &[]);
+        let work = failing_work(SignInKind::Refused);
+        let id = work.id.clone();
+        let listed = |accounts| Message::SignInAccounts(Box::new(Ok(torro_ipc::Response::Accounts { accounts })));
+        let error =
+            |code: &str, message: &str| Ok(torro_ipc::Response::Error { code: code.into(), message: message.into() });
+        let unreachable = tr("Torro Workplace isn't responding. It may still be starting.");
+        let offline = tr("The server cannot be reached.");
+        let busy = tr("A sign-in of this account is being tried already.");
+        let answers: [(Result<torro_ipc::Response, String>, Option<&str>); 6] = [
+            (error("offline", offline), Some(offline)),
+            (error("busy", busy), Some(busy)),
+            (error("not-found", "No such mail account."), Some("No such mail account.")),
+            (Err(unreachable.to_string()), Some(unreachable)),
+            (error("auth", "Password was refused"), None),
+            (Ok(torro_ipc::Response::Ok), None),
+        ];
+        let _ = app.update(listed(vec![work.clone()]));
+        for (answer, note) in answers {
+            let _ = app.update(Message::RetrySignIn(id.clone()));
+            assert_eq!(app.sign_ins.note(&id), None, "a new try starts without one");
+            let _ = app.update(Message::SignInRetried(id.clone(), Box::new(answer)));
+            let _ = app.update(listed(vec![work.clone()]));
+            assert!(app.sign_ins.trying(&id).is_none());
+            assert_eq!(app.sign_ins.note(&id), note);
+            assert!(app.sign_in_bar().is_some());
+            let _ = app.view();
+        }
+        let _ = app.update(Message::RetrySignIn(id.clone()));
+        let _ = app.update(Message::SignInRetried(id.clone(), Box::new(error("offline", offline))));
+        let _ = app.update(listed(vec![working(work)]));
+        assert_eq!(app.sign_ins.note(&id), None, "gone with the trouble");
     }
 
     /// Issue #1030: "connected again" only for an account that is still listed, has its mail on and runs
@@ -25280,6 +25354,7 @@ mod tests {
             "sign-in-refused",
             "sign-in-trying",
             "sign-in-failed",
+            "sign-in-offline",
             "sign-in-several",
             "sign-in-back",
             "sign-in-dialog",

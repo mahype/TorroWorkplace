@@ -2023,21 +2023,16 @@ pub fn retry_request(id: &str) -> Request {
 }
 
 /// The answer to "Retry" of the mail account `id` ([`Action::RetrySignIn`], issue #1030), as the core
-/// gave it: the button stops turning. Returns what the notice says, `None` when nothing need be said: a
-/// retry that worked shows with the reload, one the server refused or the keychain did not give shows in
-/// the account's line of times ("Tried again at"). Another refusal (the server could not be reached, a try
-/// already on its way, an account gone) or no answer at all is the notice: the core leaves the line of
-/// times as it was then.
+/// gave it: the button stops turning. Returns what the notice says ([`sign_in::retry_notice`]), `None` when
+/// nothing need be said: a retry that worked shows with the reload, one the server refused or the keychain
+/// did not give shows in the account's line of times ("Tried again at"). Another refusal (the server could
+/// not be reached, a try already on its way, an account gone) or no answer at all is the notice: the core
+/// leaves the line of times as it was then.
 pub fn retried(state: &mut State, id: &str, result: &Result<Response, String>) -> Option<String> {
     if state.retrying.as_deref() == Some(id) {
         state.retrying = None;
     }
-    match result {
-        Ok(Response::Ok) => None,
-        Ok(Response::Error { code, .. }) if code == "auth" => None,
-        Ok(Response::Error { message, .. }) | Err(message) => Some(message.clone()),
-        Ok(_) => Some(tr("Torro Workplace did not answer as expected. Try again.").to_string()),
-    }
+    sign_in::retry_notice(result)
 }
 
 /// What went wrong with a request whose good answer `is_done` knows; `None` when it went through.

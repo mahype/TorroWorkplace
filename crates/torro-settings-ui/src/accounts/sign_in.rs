@@ -122,6 +122,19 @@ pub fn meta(problem: &SignInProblem, last_sync: Option<DateTime<Utc>>, trying: b
     }
 }
 
+/// What a person reads about the answer to "Retry" (`accounts.retry_mail_sign_in`) where the account's line
+/// of times does not say it: the core's words for a server that could not be reached, a try already on its
+/// way or an account gone, and why no answer came. `None` for a retry that worked (the next list shows it)
+/// and for `auth`: refused again or still unreadable, which the line of times says ("Tried again at").
+pub fn retry_notice(answer: &Result<Response, String>) -> Option<String> {
+    match answer {
+        Ok(Response::Ok) => None,
+        Ok(Response::Error { code, .. }) if code == "auth" => None,
+        Ok(Response::Error { message, .. }) | Err(message) => Some(message.clone()),
+        Ok(_) => Some(tr("Torro Workplace did not answer as expected. Try again.").to_string()),
+    }
+}
+
 /// "Sign-in failing for 1 account", "Sign-in failing for 2 accounts": the account field's second line.
 pub fn failing_count(count: usize) -> String {
     match count {
