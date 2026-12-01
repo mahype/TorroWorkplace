@@ -421,6 +421,14 @@ impl Account {
         with_secrets(|secrets| secrets.get(&self.id))
     }
 
+    /// [`Account::secret`] without a keychain prompt (issue #1030, [`vault::Vault::get_quietly`]):
+    /// for reading a password again in the background. Fails where the keychain would ask (on
+    /// macOS); on Linux and Windows the same as [`Account::secret`].
+    pub fn secret_quietly(&self) -> Result<Option<String>, AccountError> {
+        self.check_id()?;
+        with_secrets(|secrets| secrets.get_quietly(&self.id))
+    }
+
     pub fn set_secret(&self, secret: &str) -> Result<(), AccountError> {
         self.check_id()?;
         with_secrets(|secrets| secrets.set(&self.id, secret))
