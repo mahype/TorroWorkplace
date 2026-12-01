@@ -418,7 +418,8 @@ darf das nicht still bleiben.
 - **Retry** (`accounts.retry_mail_sign_in`): genau ein Versuch. Ohne lesbares Passwort ein Lesen, bei dem das
   System fragen darf, und mit dem gelesenen Passwort eine Anmeldung; sonst nur die Anmeldung am IMAP-Server. Jede
   Anmeldung, die der Server annimmt, beendet die Störung sofort, nicht erst nach dem ersten vollen Abruf. Scheitert
-  der Versuch, bleibt die Störung und `last_attempt` sagt, wann. Wird daraus eine andere Störung (gelesen, aber
+  der Versuch, bleibt die Störung; bestätigt er sie (wieder abgelehnt, weiter nicht lesbar), sagt `last_attempt`,
+  wann. Erreicht er den Server nicht, bleibt `last_attempt`, wie es war, und nur die Antwort sagt es. Wird daraus eine andere Störung (gelesen, aber
   abgelehnt), beginnt sie neu, ohne `last_attempt`. „Neu anmelden“ ist `accounts.connect_mail` und prüft wie die Einrichtung auch SMTP und CalDAV.
 - **Anzeige:** `accounts.list_accounts` meldet die Störung je Konto in `mail.mail.sign_in` (Art, seit wann,
   letzter Versuch). Der Hub-Eintrag des Kerns sagt dasselbe wie die Leiste im Mail-Fenster und öffnet das

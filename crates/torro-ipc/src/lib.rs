@@ -2429,7 +2429,9 @@ pub enum Request {
     /// to the IMAP server exactly once with the stored password; nothing more is tried on its own.
     /// Changes no password: a new one goes in with [`Request::ConnectMail`]. Answered with
     /// [`Response::Ok`] when the password can be read or the server took it (mail is fetched in the
-    /// background then); otherwise the problem stays and its `last_attempt` is set. Codes:
+    /// background then); otherwise the problem stays, and its `last_attempt` is set when the try met it
+    /// once more (refused again, still unreadable or missing), not when the server could not be reached.
+    /// Codes:
     /// `not-found` for an id that is no mail account with mail on (also one the client's rights do
     /// not reach); `auth` when the password is still refused, cannot be read or is missing;
     /// `offline` when the server cannot be reached; `busy` while a try of the account runs.
@@ -8397,8 +8399,8 @@ pub struct SignInProblem {
     pub kind: SignInKind,
     /// Since when it fails like this.
     pub since: DateTime<Utc>,
-    /// When the last [`Request::RetryMailSignIn`] failed; `None` when none was tried since the
-    /// account last synced.
+    /// When the last [`Request::RetryMailSignIn`] met this problem once more; `None` when none did since
+    /// the account last synced (a try that could not reach the server leaves it as it was).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_attempt: Option<DateTime<Utc>>,
 }

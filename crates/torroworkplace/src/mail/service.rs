@@ -785,11 +785,14 @@ impl Status {
         };
     }
 
-    /// A "Retry" that failed at `now` (issue #1030), when the account's trouble is still
-    /// `before`, the one it was tried for. A try that ended in another trouble is no "tried again"
-    /// of that one: it shows as new.
-    fn tried(&mut self, before: Option<Trouble>, now: DateTime<Utc>) {
-        if before.is_some() && self.trouble.map(|(trouble, _)| trouble) == before {
+    /// A "Retry" that failed with `err` at `now` (issue #1030), when the account's trouble is still
+    /// `before`, the one it was tried for, and `err` is that trouble once more: the server refused the
+    /// password again, the keychain did not give it again. A try that ended in another trouble is no
+    /// "tried again" of that one: it shows as new. A try that never got that far (the server could not
+    /// be reached, its certificate changed) says nothing about the trouble, so the line of times stays
+    /// as it was ("refused again" would be untrue); the answer to the click tells what happened.
+    fn tried(&mut self, before: Option<Trouble>, err: &MailError, now: DateTime<Utc>) {
+        if before.is_some() && self.trouble.map(|(trouble, _)| trouble) == before && Some(err.trouble()) == before {
             self.last_attempt = Some(now);
         }
     }
@@ -1151,9 +1154,9 @@ impl Mailbox {
         self.status.lock().unwrap_or_else(PoisonError::into_inner).trouble.map(|(trouble, _)| trouble)
     }
 
-    /// A "Retry" for the trouble `before` failed at `now` (issue #1030, [`Status::tried`]).
-    fn note_attempt(&self, before: Option<Trouble>, now: DateTime<Utc>) {
-        self.status.lock().unwrap_or_else(PoisonError::into_inner).tried(before, now);
+    /// A "Retry" for the trouble `before` failed with `err` at `now` (issue #1030, [`Status::tried`]).
+    fn note_attempt(&self, before: Option<Trouble>, err: &MailError, now: DateTime<Utc>) {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner).tried(before, err, now);
     }
 
     /// A "Retry" worked (issue #1030): no "tried again" is left from a try before it.
@@ -2117,8 +2120,9 @@ impl MailService {
     /// - With a password it signs in once ([`Mailbox::sign_in_once`]), past a refusal noted before.
     ///
     /// `Ok` when the password could be read or the server took it; the mail is fetched in the
-    /// background then. A failure notes the time of the try ([`SignInProblem::last_attempt`]) and
-    /// keeps the account's trouble, also when the server cannot be reached. Errors:
+    /// background then. A failure keeps the account's trouble, also when the server cannot be reached;
+    /// only one that met the trouble once more notes the time of the try
+    /// ([`SignInProblem::last_attempt`], [`Status::tried`]). Errors:
     /// [`MailError::NotFound`] for an unknown account, one whose mail is off or one `reach` does not
     /// see; [`MailError::Busy`] while a try of the account runs; [`MailError::Keychain`],
     /// [`MailError::NoPassword`], [`MailError::Auth`] and the others of connecting.
@@ -2135,7 +2139,7 @@ impl MailService {
         };
         match &tried {
             Ok(()) => mailbox.forget_attempt(),
-            Err(_) => mailbox.note_attempt(before, Utc::now()),
+            Err(err) => mailbox.note_attempt(before, err, Utc::now()),
         }
         tried
     }
@@ -4309,7 +4313,7 @@ pub(crate) mod tests {
         let later = now + chrono::Duration::minutes(5);
         let mut status = Status::default();
         status.failed(&MailError::Keychain, now);
-        status.tried(Some(Trouble::PasswordUnreadable), now);
+        status.tried(Some(Trouble::PasswordUnreadable), &MailError::Keychain, now);
         assert_eq!(
             status.sign_in().map(|p| (p.kind, p.since, p.last_attempt)),
             Some((SignInKind::Unreadable, now, Some(now)))
@@ -4321,10 +4325,17 @@ pub(crate) mod tests {
         let problem = status.sign_in().expect("refused now");
         assert_eq!((problem.kind, problem.since, problem.last_attempt), (SignInKind::Refused, later, None));
         // A try for the unreadable password that ended refused is no "tried again" of the refusal.
-        status.tried(Some(Trouble::PasswordUnreadable), later);
+        status.tried(Some(Trouble::PasswordUnreadable), &MailError::Auth, later);
         assert_eq!(status.sign_in().and_then(|p| p.last_attempt), None);
-        status.tried(None, later);
+        status.tried(None, &MailError::Auth, later);
         assert_eq!(status.last_attempt, None, "nothing was wrong before the try");
+
+        // A try that never reached the server says nothing about the refusal: no "refused again".
+        status.tried(Some(Trouble::SignInRefused), &MailError::Offline("gone".into()), later);
+        status.tried(Some(Trouble::SignInRefused), &MailError::Untrusted(Fingerprint([0; 32])), later);
+        assert_eq!(status.sign_in().and_then(|p| p.last_attempt), None, "the server did not answer");
+        status.tried(Some(Trouble::SignInRefused), &MailError::Auth, later);
+        assert_eq!(status.sign_in().and_then(|p| p.last_attempt), Some(later), "refused again");
     }
 
     /// A keychain over `inner` whose quiet reads fail `failing` times first (as macOS while access is
