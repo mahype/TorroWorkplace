@@ -6624,6 +6624,7 @@ impl Core {
             // The account's label as the core knows it, never a name the client sends along.
             Request::RemoveAccount { id: account }
             | Request::UpdateMailAccount { id: account, .. }
+            | Request::RetryMailSignIn { id: account }
             | Request::CreateTaskList { account, .. }
             | Request::MailBackupCreate { account, .. } => {
                 Facts { name: self.account_label(account).await, ..Facts::default() }
@@ -7354,6 +7355,13 @@ impl Core {
                 };
                 self.update_mail_account(&id, change).await
             }
+            // "Retry" at a mail account whose sign-in fails (issue #1030): one try, never more. A
+            // client reaches only accounts its rights name (`mail_out_of_reach`), and the service
+            // checks the reach again.
+            Request::RetryMailSignIn { id } => match self.mail.retry_sign_in(&id, reach).await {
+                Ok(()) => Response::Ok,
+                Err(err) => err.response(),
+            },
             _ => Response::Error { code: "unsupported".into(), message: tr("This command is not supported.").into() },
         }
     }
@@ -8128,7 +8136,9 @@ impl Core {
                 let _deciding = self.calendar_sign_ins.lock().await;
                 self.connect_mail(sign_in).await
             }
-            request @ (Request::ReconfigureMail { .. } | Request::UpdateMailAccount { .. }) => {
+            request @ (Request::ReconfigureMail { .. }
+            | Request::UpdateMailAccount { .. }
+            | Request::RetryMailSignIn { .. }) => {
                 // Boxed: the two changes of a mail account would grow this match's poll frame, which
                 // an approved request holds twice already (`run_approved`).
                 Box::pin(self.answer_mail_account(request, reach)).await
@@ -16640,11 +16650,12 @@ fn sees_local_notes(reach: Reach<'_>) -> bool {
 ///   access before the rights are checked.
 ///
 /// Changing or removing a mail account (`accounts.update_mail_account`, `accounts.remove_account`
-/// with a `mail:` id, task M2.7) names its account too: a client changes only accounts it reaches,
+/// with a `mail:` id, task M2.7) and retrying its sign-in (`accounts.retry_mail_sign_in`, issue
+/// #1030) names its account too: a client changes only accounts it reaches,
 /// as `accounts.list_accounts` shows it only those.
 fn mail_out_of_reach(rights: &torro_ipc::api::Rights, request: &Request) -> Option<Response> {
     let named = match request {
-        Request::UpdateMailAccount { id, .. } => Some(id.as_str()),
+        Request::UpdateMailAccount { id, .. } | Request::RetryMailSignIn { id } => Some(id.as_str()),
         // A task made of a mail reads the mail (task E8.7a), as does an event (issue #603).
         Request::CreateTodoFromMail { account, .. } | Request::CreateEventFromMail { account, .. } => {
             Some(account.as_str())
@@ -16818,7 +16829,7 @@ fn joined_info(mut mail: AccountInfo, calendars: AccountInfo) -> AccountInfo {
     if let Some(view) = &mut mail.mail {
         view.calendars = Some(match &calendars.state {
             AccountState::Connected { last_sync, problem, .. } => {
-                torro_ipc::ServiceState { last_sync: *last_sync, problem: problem.clone() }
+                torro_ipc::ServiceState { last_sync: *last_sync, problem: problem.clone(), ..Default::default() }
             }
             _ => torro_ipc::ServiceState::default(),
         });
@@ -28272,6 +28283,53 @@ done"#,
         nowhere(dir.path(), MAIL_PASSWORD, &[&answer, &listed]);
     }
 
+    /// Issue #1030: a refused password shows at the mail part of the account (`sign_in`). "Retry" is
+    /// exactly one sign-in and still `auth`; signing in again with the password the server takes ends
+    /// the problem without a restart, and the account fetches mail.
+    #[tokio::test]
+    async fn a_refused_password_shows_and_is_fixed_by_signing_in_again() {
+        use crate::mail::service::tests::{eventually, mail_account, store_accounts};
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = FakeImap::start(MAIL_PASSWORD).await;
+        server.add("INBOX", &crate::mail::sync::fake::mail("After signing in again", 0, None), &[]);
+        let secrets = MemoryTokens::default();
+        let (core, _) = mail_core(dir.path(), &secrets, MAIL_PASSWORD);
+        let app_key = crate::clients::tests::app_key(dir.path());
+        let account = mail_account("anna@example.org", &server.endpoint);
+        store_accounts(dir.path(), &secrets, &[(&account, "a revoked app password")]);
+        core.mail.reload().await;
+
+        let sign_in = || async {
+            let Response::Accounts { accounts } = core.handle(Request::Accounts).await else { return None };
+            let anna = accounts.into_iter().find(|listed| listed.id == ANNA_MAIL)?;
+            anna.mail?.mail.sign_in
+        };
+        eventually("the refusal shows", || async {
+            sign_in().await.is_some_and(|problem| problem.kind == torro_ipc::SignInKind::Refused)
+        })
+        .await;
+        let logins = server.logins();
+
+        let retried = ask(&core, Some(&app_key), Request::RetryMailSignIn { id: ANNA_MAIL.into() }).await;
+        assert_eq!(code(&retried), "auth", "{retried:?}");
+        assert_eq!(server.logins(), logins + 1, "exactly one sign-in");
+        let problem = sign_in().await.expect("still refused");
+        assert_eq!(problem.kind, torro_ipc::SignInKind::Refused);
+        assert!(problem.last_attempt.is_some(), "the try is noted");
+        let unknown = ask(&core, Some(&app_key), Request::RetryMailSignIn { id: "mail:nobody@example.org".into() });
+        assert_eq!(code(&unknown.await), "not-found");
+
+        let again = ask(&core, Some(&app_key), anna_signs_in(&server.endpoint, MAIL_PASSWORD, None)).await;
+        assert!(matches!(again, Response::MailConnected { .. }), "{again:?}");
+        eventually("the mail comes", || async {
+            let Ok(store) = core.mail.store(ANNA_MAIL).await else { return false };
+            store.run(|store| Ok(store.search(&Default::default(), 10, 0)?.len())).await.is_ok_and(|n| n == 1)
+        })
+        .await;
+        assert_eq!(sign_in().await, None, "the problem is gone");
+        nowhere(dir.path(), "a revoked app password", &[&retried]);
+    }
+
     /// Issue #284 (M11.1): a trusted certificate without the form of a SHA-256 fingerprint is
     /// `error` before any server is asked; one in small letters without `:` is taken.
     #[tokio::test]
@@ -31103,14 +31161,15 @@ done"#,
             caldav: None,
             settings: MailSettings::default(),
             open_roles: Vec::new(),
-            mail: torro_ipc::ServiceState { last_sync: Some(now), problem: None },
+            mail: torro_ipc::ServiceState { last_sync: Some(now), problem: None, ..Default::default() },
             calendars: None,
             trusted_certificates: Vec::new(),
         };
         let viewed = AccountInfo { mail: Some(view), ..part(Some(now), None, vec![]) };
         let joined = joined_info(viewed, part(Some(earlier), Some("offline"), vec![])).mail.expect("the view stays");
-        assert_eq!(joined.mail, torro_ipc::ServiceState { last_sync: Some(now), problem: None });
-        let calendars = torro_ipc::ServiceState { last_sync: Some(earlier), problem: Some("offline".into()) };
+        assert_eq!(joined.mail, torro_ipc::ServiceState { last_sync: Some(now), problem: None, ..Default::default() });
+        let calendars =
+            torro_ipc::ServiceState { last_sync: Some(earlier), problem: Some("offline".into()), ..Default::default() };
         assert_eq!(joined.calendars, Some(calendars));
     }
 

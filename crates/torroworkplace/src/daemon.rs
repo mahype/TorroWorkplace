@@ -1291,6 +1291,7 @@ fn describe(request: &Request) -> String {
         Request::ConnectMail { .. } => "connect mail".into(),
         Request::ReconfigureMail { .. } => "check or change mail connection".into(),
         Request::UpdateMailAccount { .. } => "update mail account".into(),
+        Request::RetryMailSignIn { .. } => "retry mail sign-in".into(),
         Request::TorroMailAccounts => "torromail accounts".into(),
         Request::ImportTorroMailAccount { .. } => "import torromail account".into(),
         // Never the address or the key (task KI.1a).

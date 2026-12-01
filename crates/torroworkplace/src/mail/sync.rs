@@ -504,6 +504,7 @@ fn connection_lost(err: &MailError) -> bool {
         err,
         MailError::NotFound
             | MailError::NoPassword
+            | MailError::Keychain
             | MailError::Auth
             | MailError::Offline(_)
             | MailError::NotPublic

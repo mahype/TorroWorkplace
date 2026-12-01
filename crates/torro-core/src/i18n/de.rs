@@ -2338,6 +2338,8 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("Connect the Nextcloud at {server}", "Nextcloud unter {server} verbinden"),
     ("Connect a GitHub account", "Ein GitHub-Konto verbinden"),
     ("Remove the account {account}", "Konto {account} entfernen"),
+    // Retrying the sign-in of a mail account (issue #1030)
+    ("Try the sign-in of the mail account {account} again", "Anmeldung beim Mailkonto {account} erneut versuchen"),
     ("Sync all accounts", "Alle Konten synchronisieren"),
     ("Change the setting {key} to {value}", "Einstellung {key} auf {value} ändern"),
     ("Replace all settings", "Alle Einstellungen ersetzen"),
@@ -3116,6 +3118,37 @@ pub(super) static TABLE: &[(&str, &str)] = &[
         "Outlook.com und Microsoft 365 bieten kein CalDAV, deshalb kann Torro Workplace ihre Kalender nicht zeigen.",
     ),
     ("Password was refused", "Passwort wurde abgelehnt"),
+    // A mail account whose sign-in fails (issue #1030): the core's errors and the hub's entry, as the
+    // mail window's bar says it.
+    ("A sign-in of this account is being tried already.", "Für dieses Konto läuft schon ein Anmeldeversuch."),
+    ("No password saved for {address}", "Kein Passwort für {address} gespeichert"),
+    ("Password for {address} can't be read", "Passwort für {address} nicht lesbar"),
+    ("Sign-in to {address} refused", "Anmeldung bei {address} abgelehnt"),
+    (
+        "The mail server no longer accepts the saved password, so no new mail arrives. Usually the password was changed or an app password was revoked.",
+        "Der Mailserver nimmt das gespeicherte Passwort nicht mehr an. Deshalb kommen keine neuen Mails an. Meist wurde das Passwort geändert oder ein App-Passwort zurückgezogen.",
+    ),
+    ("The password cannot be read from the keychain.", "Das Passwort lässt sich nicht aus dem Schlüsselbund lesen."),
+    (
+        "The password could not be saved in the keychain. Choose “Always Allow” when macOS asks, and try again.",
+        "Das Passwort ließ sich nicht im Schlüsselbund speichern. Wähle in der Abfrage von macOS „Immer erlauben“ und versuche es noch einmal.",
+    ),
+    (
+        "The password could not be saved in the keychain. Choose “Unlock” when the system asks, and try again.",
+        "Das Passwort ließ sich nicht im Schlüsselbund speichern. Wähle in der Abfrage des Systems „Entsperren“ und versuche es noch einmal.",
+    ),
+    (
+        "This device has no password for the account, so no new mail arrives.",
+        "Auf diesem Gerät ist kein Passwort für das Konto gespeichert. Deshalb kommen keine neuen Mails an.",
+    ),
+    (
+        "Torro Workplace can't get the password from the keychain right now, so no new mail arrives. Click “Retry” and choose “Always Allow” when macOS asks.",
+        "Torro Workplace kommt gerade nicht an das Passwort im Schlüsselbund. Deshalb kommen keine neuen Mails an. Klicke auf „Erneut versuchen“ und wähle in der Abfrage von macOS „Immer erlauben“.",
+    ),
+    (
+        "Torro Workplace can't get the password from the keychain right now, so no new mail arrives. Click “Retry” and choose “Unlock” when the system asks.",
+        "Torro Workplace kommt gerade nicht an das Passwort im Schlüsselbund. Deshalb kommen keine neuen Mails an. Klicke auf „Erneut versuchen“ und wähle in der Abfrage des Systems „Entsperren“.",
+    ),
     ("The server cannot be reached.", "Der Server ist nicht erreichbar."),
     // Problem of the demo accounts in the settings (issue #546)
     ("The server did not answer", "Der Server hat nicht geantwortet"),

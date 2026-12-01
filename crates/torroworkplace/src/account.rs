@@ -261,6 +261,9 @@ pub fn store(
 ///
 /// `accounts_file` is `None` without a home directory; then nothing is stored. Errors never hold
 /// the password.
+///
+/// A keychain that refuses the password (on macOS: access not allowed, locked) is answered with
+/// [`keychain_write_refused`], the text for the person; the keychain's own words go to the log.
 pub fn store_taking_over(
     accounts_file: Option<&Path>,
     secrets: &dyn TokenStore,
@@ -269,7 +272,10 @@ pub fn store_taking_over(
     replaces: Option<&Account>,
 ) -> Result<(), String> {
     let file = accounts_file.ok_or("no home directory, so the account cannot be stored")?;
-    secrets.set(account, password)?;
+    secrets.set(account, password).map_err(|err| {
+        eprintln!("torroworkplace: the keychain refused the password of {}: {err}", account.id);
+        keychain_write_refused()
+    })?;
     let mut accounts = with_account(account::load_from(file).map_err(|err| err.to_string())?, account.clone());
     if let Some(old) = replaces {
         accounts.retain(|stored| stored.id != old.id);
@@ -281,6 +287,17 @@ pub fn store_taking_over(
         eprintln!("torroworkplace: the password of the taken-over account {} stays in the keychain: {err}", old.id);
     }
     Ok(())
+}
+
+/// What the person reads when the keychain refuses to store a password (issue #1030): what to choose
+/// when the system asks, then try again. macOS asks to allow access, the others to unlock.
+pub fn keychain_write_refused() -> String {
+    let text = if cfg!(target_os = "macos") {
+        "The password could not be saved in the keychain. Choose “Always Allow” when macOS asks, and try again."
+    } else {
+        "The password could not be saved in the keychain. Choose “Unlock” when the system asks, and try again."
+    };
+    torro_core::i18n::tr(text).to_string()
 }
 
 /// Removes the account `id` from the list at `accounts_file` and its secret from `secrets`, the
@@ -717,6 +734,12 @@ pub mod github {
     pub trait TokenStore: Send + Sync {
         /// The token of `account`; `None` when none is stored.
         fn get(&self, account: &Account) -> Result<Option<Secret>, String>;
+        /// [`TokenStore::get`] without a keychain prompt (issue #1030): fails where the keychain
+        /// would ask the person, for reading again in the background. Stores that never ask read
+        /// as [`TokenStore::get`] does.
+        fn get_quietly(&self, account: &Account) -> Result<Option<Secret>, String> {
+            self.get(account)
+        }
         /// Stores `token` for `account`, replacing what was there.
         fn set(&self, account: &Account, token: &Secret) -> Result<(), String>;
         /// Removes the token of `account`; a missing entry is fine.
@@ -729,6 +752,10 @@ pub mod github {
     impl TokenStore for SystemTokens {
         fn get(&self, account: &Account) -> Result<Option<Secret>, String> {
             account.secret().map(|secret| secret.map(Secret::new)).map_err(|err| err.to_string())
+        }
+
+        fn get_quietly(&self, account: &Account) -> Result<Option<Secret>, String> {
+            account.secret_quietly().map(|secret| secret.map(Secret::new)).map_err(|err| err.to_string())
         }
 
         fn set(&self, account: &Account, token: &Secret) -> Result<(), String> {
