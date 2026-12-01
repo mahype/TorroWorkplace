@@ -1809,8 +1809,10 @@ impl MailService {
         let mut entries = self.entries.write().await;
         let mut kept: Vec<Entry> = Vec::new();
         for (account, config, secret) in stored {
-            if let Err(err) = &secret {
-                eprintln!("torroworkplace: cannot read the password of {}: {err}", account.id);
+            // The id and the code, never the keychain's words: they could name more, and a quiet read
+            // that fails comes with every reload.
+            if secret.is_err() {
+                eprintln!("torroworkplace: cannot read the password of {}: {}", account.id, MailError::Keychain.code());
             }
             let password = match Password::read(secret) {
                 // A read that failed keeps the password the account has (issue #1030).

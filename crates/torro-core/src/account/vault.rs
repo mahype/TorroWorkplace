@@ -20,8 +20,14 @@
 //! the person (on macOS the "allow access" prompt), so a service can read a password again in the
 //! background as often as it needs. When the keychain would have to ask, the read fails and nothing
 //! is kept: the next read, quiet or not, goes to the keychain again.
+//!
+//! **One access at a time** ([`with_keychain`]): on macOS the quiet read switches the keychain's
+//! prompts off for the whole process. Every access of this process to the system keychain therefore
+//! goes through one lock, so no other read or write runs while they are off and fails with "User
+//! interaction is not allowed".
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +37,23 @@ pub const VAULT_ENTRY: &str = "torro-vault";
 
 /// The version of [`Contents`] this code writes and reads.
 const VERSION: u32 = 1;
+
+/// The one access to the system keychain at a time ([`with_keychain`]).
+static KEYCHAIN: Mutex<()> = Mutex::new(());
+
+/// Runs `access`, one call of the system keychain (`keyring`, `security_framework`), while no other
+/// access of this process runs: a quiet read on macOS switches the keychain's prompts off for the
+/// whole process for as long as it runs ([`SystemKeychain`]), and another access meanwhile would fail
+/// instead of asking. Every keychain access of the process goes through here, the account secrets'
+/// ([`SystemKeychain`]) as the client keys' and TorroMail's passwords.
+///
+/// Not reentrant: `access` must not call it again, nor take a lock that is held around a call of it
+/// (such as the account secrets' lock, which the vault holds while it reads); it only talks to the
+/// keychain.
+pub fn with_keychain<T>(access: impl FnOnce() -> T) -> T {
+    let _one = KEYCHAIN.lock().unwrap_or_else(PoisonError::into_inner);
+    access()
+}
 
 /// The entries of one keychain service, by keychain account. Errors never contain a secret.
 pub trait Keychain: Send {
@@ -205,38 +228,46 @@ impl SystemKeychain {
     fn entry(&self, account: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(self.service, account).map_err(|err| err.to_string())
     }
-}
 
-impl Keychain for SystemKeychain {
-    fn get(&self, account: &str) -> Result<Option<String>, String> {
+    /// The entry `account`, read without taking the lock: for callers that hold it ([`with_keychain`]).
+    fn read(&self, account: &str) -> Result<Option<String>, String> {
         match self.entry(account)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(err) => Err(err.to_string()),
         }
     }
+}
+
+/// Each call is one access of the keychain at a time ([`with_keychain`]).
+impl Keychain for SystemKeychain {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        with_keychain(|| self.read(account))
+    }
 
     /// On macOS with the keychain's prompts switched off for this one read
     /// (`SecKeychainSetUserInteractionAllowed`): a read that would ask fails at once. The switch
-    /// holds for the whole process, so it is on only while this read runs, and the callers hold the
-    /// lock of the account secrets ([`super::with_secrets`]) meanwhile. Elsewhere [`Keychain::get`]:
-    /// the Secret Service on Linux may still ask to unlock.
+    /// holds for the whole process, so it is on only while this read runs, inside the one lock of
+    /// every keychain access ([`with_keychain`]): no other read or write of the process runs
+    /// meanwhile. Elsewhere [`Keychain::get`]: the Secret Service on Linux may still ask to unlock.
     #[cfg(target_os = "macos")]
     fn get_quietly(&self, account: &str) -> Result<Option<String>, String> {
         use security_framework::os::macos::keychain::SecKeychain;
-        let _quiet = SecKeychain::disable_user_interaction().map_err(|err| err.to_string())?;
-        self.get(account)
+        with_keychain(|| {
+            let _quiet = SecKeychain::disable_user_interaction().map_err(|err| err.to_string())?;
+            self.read(account)
+        })
     }
 
     fn set(&self, account: &str, value: &str) -> Result<(), String> {
-        self.entry(account)?.set_password(value).map_err(|err| err.to_string())
+        with_keychain(|| self.entry(account)?.set_password(value).map_err(|err| err.to_string()))
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        match self.entry(account)?.delete_credential() {
+        with_keychain(|| match self.entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(err) => Err(err.to_string()),
-        }
+        })
     }
 }
 
@@ -245,6 +276,38 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
+
+    /// Issue #1030: keychain accesses of the process never overlap, so none runs while a quiet read
+    /// has the prompts switched off; the lock is free again after each, also after one that panicked.
+    #[test]
+    fn keychain_accesses_run_one_at_a_time() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let inside = Arc::new(AtomicBool::new(false));
+        let overlaps = Arc::new(AtomicUsize::new(0));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (inside, overlaps) = (Arc::clone(&inside), Arc::clone(&overlaps));
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        with_keychain(|| {
+                            if inside.swap(true, Ordering::SeqCst) {
+                                overlaps.fetch_add(1, Ordering::SeqCst);
+                            }
+                            std::thread::yield_now();
+                            inside.store(false, Ordering::SeqCst);
+                        });
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().expect("the thread ran");
+        }
+        assert_eq!(overlaps.load(Ordering::SeqCst), 0);
+        let panicked = std::thread::spawn(|| with_keychain(|| panic!("a keychain call failed hard"))).join();
+        assert!(panicked.is_err());
+        assert_eq!(with_keychain(|| 7), 7, "usable after a panic");
+    }
 
     /// A keychain in memory that counts reads and can be told to refuse writes, or to refuse reads
     /// that may not ask (as macOS does while access is not allowed yet).
