@@ -3295,21 +3295,38 @@ impl SignIns {
         sign_in_ui::problem_of(account).map(|problem| sign_in_ui::short(problem.kind).to_string())
     }
 
-    /// Takes the core's list `accounts` (its mail accounts): when every failing one works again, the
-    /// bar "connected again" comes for them, and `Some` with its round for the timer that ends it.
+    /// Takes the core's list `accounts` (its mail accounts): when none fails any more, the bar
+    /// "connected again" comes for the ones that failed and now run, and `Some` with its round for the
+    /// timer that ends it.
+    ///
+    /// Only an account that is still listed, has its mail on and no problem at all runs again. One that
+    /// was removed, switched off or fails otherwise now (offline, say) leaves the bar without a word. A
+    /// list without mail accounts after one with them is a core that just started and has not read its
+    /// accounts yet: it changes nothing.
     fn listed(&mut self, accounts: Vec<torro_ipc::AccountInfo>) -> Option<u64> {
-        let before: Vec<String> = self.failing().iter().map(|account| sign_in_address(account)).collect();
-        self.accounts = accounts.into_iter().filter(|account| account.mail.is_some()).collect();
+        let accounts: Vec<torro_ipc::AccountInfo> =
+            accounts.into_iter().filter(|account| account.mail.is_some()).collect();
+        if accounts.is_empty() && !self.accounts.is_empty() {
+            return None;
+        }
+        let before: Vec<String> = self.failing().iter().map(|account| account.id.clone()).collect();
+        self.accounts = accounts;
         let first = !std::mem::replace(&mut self.listed, true);
         if !self.failing().is_empty() {
             self.back = None;
             return None;
         }
-        if first || before.is_empty() {
+        let back: Vec<String> = before
+            .iter()
+            .filter_map(|id| self.accounts.iter().find(|account| &account.id == id))
+            .filter(|account| runs_again(account))
+            .map(sign_in_address)
+            .collect();
+        if first || back.is_empty() {
             return None;
         }
         self.back_round += 1;
-        self.back = Some((before, self.back_round));
+        self.back = Some((back, self.back_round));
         Some(self.back_round)
     }
 
@@ -3365,6 +3382,15 @@ impl SignIns {
 }
 
 /// The address of a mail account, as the bar names it.
+/// Whether the mail account `account` runs (issue #1030, "connected again"): its mail is on and nothing
+/// is wrong with it, neither its sign-in nor anything else.
+fn runs_again(account: &torro_ipc::AccountInfo) -> bool {
+    account
+        .mail
+        .as_ref()
+        .is_some_and(|mail| mail.settings.services.mail && mail.mail.sign_in.is_none() && mail.mail.problem.is_none())
+}
+
 fn sign_in_address(account: &torro_ipc::AccountInfo) -> String {
     account.mail.as_ref().map_or_else(|| account.label.clone(), |mail| mail.address.clone())
 }
@@ -25134,10 +25160,7 @@ mod tests {
         assert!(app.sign_ins.dialog.is_none());
 
         // It works again: "connected again", ended only by the timer of its own round.
-        let mut healthy = failing_work(SignInKind::Refused);
-        if let Some(mail) = healthy.mail.as_mut() {
-            mail.mail.sign_in = None;
-        }
+        let healthy = working(failing_work(SignInKind::Refused));
         let _ = app.update(listed(vec![healthy.clone()]));
         let round = app.sign_ins.back.as_ref().map(|(addresses, round)| (addresses.clone(), *round));
         assert_eq!(round.as_ref().map(|(addresses, _)| addresses.clone()), Some(vec!["anna@work.example.org".into()]));
@@ -25149,6 +25172,72 @@ mod tests {
         assert!(app.sign_ins.back.is_none() && app.sign_in_bar().is_none());
         let _ = app.update(listed(vec![healthy]));
         assert!(app.sign_ins.back.is_none(), "nothing failed before: no notice");
+    }
+
+    /// `account` as the core lists it once it runs again: no sign-in problem, no problem at all.
+    fn working(mut account: torro_ipc::AccountInfo) -> torro_ipc::AccountInfo {
+        if let Some(mail) = account.mail.as_mut() {
+            mail.mail.sign_in = None;
+            mail.mail.problem = None;
+        }
+        account
+    }
+
+    /// Issue #1030: "connected again" only for an account that is still listed, has its mail on and runs
+    /// without any problem; a removed, switched off or otherwise failing one goes without a word, and a
+    /// core that lists no accounts yet (it just started) changes nothing.
+    #[test]
+    fn connected_again_only_for_accounts_that_run() {
+        let listed = |accounts| Message::SignInAccounts(Box::new(Ok(torro_ipc::Response::Accounts { accounts })));
+        let other = torro_settings_ui::accounts::demo::failing_mail_account(
+            "bob@example.org",
+            "imap.example.org",
+            SignInKind::Refused,
+            Utc::now(),
+        );
+        let fresh = |accounts: Vec<torro_ipc::AccountInfo>| {
+            let mut app = mail_window(Density::Compact, &[]);
+            let _ = app.update(listed(accounts));
+            assert!(app.sign_in_bar().is_some());
+            app
+        };
+
+        // Removed: the bar goes, no notice.
+        let mut app = fresh(vec![failing_work(SignInKind::Refused), working(other.clone())]);
+        let _ = app.update(listed(vec![working(other.clone())]));
+        assert!(app.sign_ins.back.is_none() && app.sign_in_bar().is_none(), "removed");
+
+        // Mail switched off.
+        let mut app = fresh(vec![failing_work(SignInKind::Refused)]);
+        let mut off = working(failing_work(SignInKind::Refused));
+        if let Some(mail) = off.mail.as_mut() {
+            mail.settings.services.mail = false;
+        }
+        let _ = app.update(listed(vec![off]));
+        assert!(app.sign_ins.back.is_none() && app.sign_in_bar().is_none(), "switched off");
+
+        // An unreadable password read, but the server cannot be reached: another problem, not "connected".
+        let mut app = fresh(vec![failing_work(SignInKind::Unreadable)]);
+        let mut offline = failing_work(SignInKind::Unreadable);
+        if let Some(mail) = offline.mail.as_mut() {
+            mail.mail.sign_in = None;
+            mail.mail.problem = Some("The server cannot be reached.".into());
+        }
+        let _ = app.update(listed(vec![offline]));
+        assert!(app.sign_ins.back.is_none() && app.sign_in_bar().is_none(), "fails otherwise");
+
+        // The core started anew and lists nothing yet: the bar stays as it was.
+        let mut app = fresh(vec![failing_work(SignInKind::Refused)]);
+        let _ = app.update(listed(Vec::new()));
+        assert!(app.sign_ins.back.is_none() && app.sign_in_bar().is_some(), "kept over a restart");
+        let _ = app.update(listed(vec![failing_work(SignInKind::Refused)]));
+        assert!(app.sign_in_bar().is_some() && app.sign_ins.back.is_none());
+
+        // Of two failing accounts one runs again and one is removed: the notice names only the one.
+        let mut app = fresh(vec![failing_work(SignInKind::Refused), other.clone()]);
+        let _ = app.update(listed(vec![working(failing_work(SignInKind::Refused))]));
+        let back = app.sign_ins.back.as_ref().map(|(addresses, _)| addresses.clone());
+        assert_eq!(back, Some(vec!["anna@work.example.org".to_string()]));
     }
 
     /// Issue #1030: every demo state of a failing sign-in builds, and only the hub-less mail window shows it.
