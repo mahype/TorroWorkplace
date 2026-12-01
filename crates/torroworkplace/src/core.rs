@@ -24199,7 +24199,8 @@ done"#,
         assert_eq!(core.handle_within(Request::Sync, Reach::Client(&rights)).await, Response::Ok);
         assert_eq!(bad.logins(), logins);
 
-        // The refused password becomes an entry of the suite in the inbox (task E2.1).
+        // The refused password becomes an entry of the suite in the inbox (task E2.1), worded as the
+        // mail window's bar (issue #1030).
         crate::inbox::tend_suite(&core.inbox, &core.approvals, &core.pim, &core.github, &core.mail, Utc::now()).await;
         let suite = Request::ListItems {
             lane: None,
@@ -24214,7 +24215,7 @@ done"#,
         let Response::Items { items } = core.handle(suite).await else { panic!("items") };
         let titles: Vec<(torro_inbox::Kind, &str)> =
             items.iter().map(|item| (item.kind, item.title.as_str())).collect();
-        let refused = trf("Sign-in to {account} was refused", &[("account", &"bernd@example.org")]);
+        let refused = trf("Sign-in to {address} refused", &[("address", &"bernd@example.org")]);
         assert_eq!(titles, [(torro_inbox::Kind::AccountProblem, refused.as_str())]);
     }
 

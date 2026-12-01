@@ -4303,11 +4303,12 @@ pub(crate) mod tests {
         let checks = service.account_checks(Utc::now()).await.expect("loaded");
         assert!(matches!(checks[0].health, Health::Problem { trouble: Trouble::PasswordUnreadable, .. }), "{checks:?}");
 
+        // The mail is stored before the sync that fetched it is noted: wait for both.
         eventually("the mail after the keychain gave the password", || async {
             subjects(&service, &account.id).await == ["Waiting for the keychain"]
+                && sign_in_of(&info_of(&service, &account.id).await).is_none()
         })
         .await;
-        assert_eq!(sign_in_of(&info_of(&service, &account.id).await), None);
         assert!(tokens.quiet.load(Ordering::SeqCst) >= 2, "read again quietly");
         assert_eq!(tokens.asking.load(Ordering::SeqCst), 0, "no read that may ask");
 
