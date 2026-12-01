@@ -4312,7 +4312,9 @@ pub(crate) mod tests {
         assert!(tokens.quiet.load(Ordering::SeqCst) >= 2, "read again quietly");
         assert_eq!(tokens.asking.load(Ordering::SeqCst), 0, "no read that may ask");
 
-        // A quiet read that fails later keeps the account as it runs.
+        // A quiet read that fails later keeps the account as it runs. Both its connections first:
+        // the sync's and the one waiting in IDLE.
+        eventually("the inbox watched", || async { idling(&server) }).await;
         let logins = server.logins();
         tokens.failing.store(1, Ordering::SeqCst);
         service.reload().await;
