@@ -4643,6 +4643,82 @@ pub(crate) mod tests {
         assert_eq!(server.logins(), logins + 1, "nothing more on its own");
     }
 
+    /// Issue #1030: "Retry" reaches only accounts the client's rights name (an agent's key): another one
+    /// is `not-found`, and nothing is read. A second click while the first try waits for the system's
+    /// question is `busy` and asks nothing more.
+    #[tokio::test]
+    async fn retry_is_not_found_out_of_reach_and_busy_while_a_try_runs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = FakeImap::start(PASSWORD).await;
+        let tokens = FlakyTokens::default();
+        let account = mail_account("anna@example.org", &server.endpoint);
+        store_accounts(dir.path(), &tokens.inner, &[(&account, PASSWORD)]);
+        tokens.failing.store(usize::MAX, Ordering::SeqCst);
+        let service = Arc::new(service_with_tokens(dir.path(), Arc::new(tokens.clone())));
+        service.reload().await;
+
+        let mut rights = torro_ipc::api::RightsTemplate::FullAccess.rights();
+        rights.mail_accounts = torro_ipc::api::Selection::Only(vec!["mail:bernd@example.com".into()]);
+        let err = service.retry_sign_in(&account.id, Reach::Client(&rights)).await.expect_err("out of reach");
+        assert_eq!(err.code(), "not-found");
+        assert_eq!(tokens.asking.load(Ordering::SeqCst), 0, "nothing read for it");
+        let problem = sign_in_of(&info_of(&service, &account.id).await).expect("still unreadable");
+        assert_eq!(problem.last_attempt, None, "no try noted");
+
+        // The system's question stays open while the second click comes.
+        tokens.asking_for.store(800, Ordering::SeqCst);
+        let first = tokio::spawn({
+            let (service, id) = (Arc::clone(&service), account.id.clone());
+            async move { service.retry_sign_in(&id, Reach::Suite).await }
+        });
+        eventually("the system asks", || async { tokens.asking.load(Ordering::SeqCst) == 1 }).await;
+        let err = service.retry_sign_in(&account.id, Reach::Suite).await.expect_err("a try runs");
+        assert_eq!(
+            err.response(),
+            Response::Error {
+                code: "busy".into(),
+                message: tr("A sign-in of this account is being tried already.").into()
+            }
+        );
+        first.await.expect("the first try ran").expect("read where it may ask");
+        assert_eq!(tokens.asking.load(Ordering::SeqCst), 1, "one read that may ask, for the first click");
+    }
+
+    /// Issue #1030: once "Retry" read the password, every other account waiting for the keychain goes on
+    /// at once (on macOS they share one entry and "Always Allow"), not only after its wait of up to 15
+    /// minutes. The waits here are a minute: only the wake-up lets the other account fetch in time.
+    #[tokio::test]
+    async fn a_password_read_by_retry_wakes_the_other_accounts_waiting_for_the_keychain() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (server, other_server) = (FakeImap::start(PASSWORD).await, FakeImap::start(PASSWORD).await);
+        other_server.add("INBOX", &fake::mail("After the other account's retry", 0, None), &[]);
+        let tokens = FlakyTokens::default();
+        let account = mail_account("anna@example.org", &server.endpoint);
+        let other = mail_account("bob@example.org", &other_server.endpoint);
+        store_accounts(dir.path(), &tokens.inner, &[(&account, PASSWORD), (&other, PASSWORD)]);
+        tokens.failing.store(usize::MAX, Ordering::SeqCst);
+        let dirs = MailDirs::new(&dir.path().join("data"), &dir.path().join("cache"));
+        let timing = Timing { retry_first: Duration::from_secs(60), retry_max: Duration::from_secs(60), ..TEST_TIMING };
+        let connector = test_connector(PASSWORD, Arc::default());
+        let service =
+            MailService::new(Some(accounts_file(dir.path())), Arc::new(tokens.clone()), Some(dirs), connector, timing);
+        service.reload().await;
+        for id in [&account.id, &other.id] {
+            let problem = sign_in_of(&info_of(&service, id).await).expect("unreadable");
+            assert_eq!(problem.kind, SignInKind::Unreadable);
+        }
+
+        // The person chooses "Always Allow": from now on quiet reads work too.
+        tokens.failing.store(0, Ordering::SeqCst);
+        service.retry_sign_in(&account.id, Reach::Suite).await.expect("read where it may ask");
+        eventually("the other account fetched", || async {
+            subjects(&service, &other.id).await == ["After the other account's retry"]
+                && sign_in_of(&info_of(&service, &other.id).await).is_none()
+        })
+        .await;
+        assert_eq!(tokens.asking.load(Ordering::SeqCst), 1, "the other account read quietly");
+    }
+
     /// Issue #1030: a password read by "Retry" that the server refuses is a refusal from then on,
     /// new and not "tried again"; the one sign-in of the click is the only one.
     #[tokio::test]
