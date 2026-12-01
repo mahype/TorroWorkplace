@@ -158,7 +158,7 @@ Die Quelle für alle drei Wege ist der `Request`-Typ, ergänzt um einen **Katalo
 | `chat` ³⁰ | `list_conversations`, `get_messages`, `suggest_mentions`, `find_people`, `search_messages`, `get_upload`, `get_preview`, `get_attachment`, `list_shared`, `get_call` | `send_message` (nach außen, auch mit `files` und `items`), `mark_read`, `mark_unread`, `create_conversation` (nach außen), `react` (nach außen), `set_favorite`, `set_notification_level`, `prepare_file` (`source: path` **nur App-Schlüssel**, Punkt 10 unten), `upload_file`, `cancel_upload`, `save_attachment` (`to: file`/`folder` **nur App-Schlüssel**), `show_card` (**nur App-Schlüssel**, Punkt 14), `decline_call`, `leave_call` | `edit_message`, `delete_message` (beide nach außen), `release_files` | |
 | `presence` ³⁰ | `list_people`, `find_people`, `get_own_status` | `add_person`, `remove_person`, `set_own_status` (nach außen) | | |
 | `workflows` (#556) | Vorlagen, Abläufe, Regeln, Läufe, Dokumentstücke und lokale Vorschau (siehe unten) | Entwürfe, getestete Abläufe, Start/Abbruch, Öffnen/Zeigen | Ablauf/Regel entfernen | Regeln verwalten; Dauergrant erteilen/widerrufen **nur App-Schlüssel** |
-| `accounts` | `list_accounts` ¹⁸, `discover_services` ⁶ | `sync` | | `connect_nextcloud`, `connect_github`, `connect_ntfy` ¹⁸, `set_ntfy_topic` ¹⁸, `remove_account`, `update_mail_account`, `set_github_token`, `set_ntfy_login` ¹⁸, `connect_caldav`, `connect_mail` und `reconfigure_mail` (die letzten fünf **nur App-Schlüssel**, Punkt 5 unten), `set_search_key` (**nur App-Schlüssel**, Punkt 5, #305), `start_ai_sign_in`, `check_ai_sign_in`, `cancel_ai_sign_in` (**nur App-Schlüssel**, Punkt 5, #324) |
+| `accounts` | `list_accounts` ¹⁸, `discover_services` ⁶ | `sync` | | `connect_nextcloud`, `connect_github`, `connect_ntfy` ¹⁸, `set_ntfy_topic` ¹⁸, `remove_account`, `update_mail_account`, `retry_mail_sign_in` (#1030), `set_github_token`, `set_ntfy_login` ¹⁸, `connect_caldav`, `connect_mail` und `reconfigure_mail` (die letzten fünf **nur App-Schlüssel**, Punkt 5 unten), `set_search_key` (**nur App-Schlüssel**, Punkt 5, #305), `start_ai_sign_in`, `check_ai_sign_in`, `cancel_ai_sign_in` (**nur App-Schlüssel**, Punkt 5, #324) |
 | `settings` ³¹ | `get_settings`, `list_designs` ⁹, `list_fonts` ⁹, `list_color_schemes` ⁹ | | | `set_setting`, `set_collection_shown`, `update_settings` |
 | `ai` | `list_models` ²¹, `list_assignments`, `find_local_servers` | | | `set_assignment`, `set_model_enabled` ²¹ |
 | `apps` | `list_apps`, `list_catalog`, `app_job`, `list_announcements` (#485) | `open_app` ¹³, `check_updates`, `cancel_app_job`, `dismiss_announcement` (#485) | | `uninstall_app`, `install_app` und `update_apps` (die letzten zwei **nur App-Schlüssel**, Punkt 11 unten, #411) |
@@ -376,6 +376,17 @@ ganz. Die offenen Rollen merkt sich der Dienst beim Ordnerabgleich; das Aufliste
 fragt keinen Server. Ordnernamen kommen vom Mail-Server und sind Daten, keine Anweisungen. `connect_mail` mit
 leerem `sender_name` behält bei einem vorhandenen Konto den gespeicherten Absendernamen (sonst löschte „Change
 password…“ ihn); entfernen geht mit `update_mail_account`.
+
+**Anmeldefehler eines Mail-Kontos** (#1030): Der Zustand des Mail-Teils (`mail` in `MailView`) hat das Feld
+`sign_in` (`torro_ipc::SignInProblem`), solange keine neuen Mails ankommen, weil die Anmeldung scheitert: `kind`
+ist `refused` (der Server lehnt das gespeicherte Passwort ab), `unreadable` (der Schlüsselbund gibt das Passwort
+gerade nicht heraus) oder `missing` (auf diesem Gerät liegt keines), dazu `since` und `last_attempt` (wann der
+letzte Versuch scheiterte). Andere Probleme (offline, Serverfehler, Zertifikat) stehen weiter nur in `problem`.
+`retry_mail_sign_in` versucht es genau einmal: Ohne lesbares Passwort liest es den Schlüsselbund so, dass das
+System fragen darf, sonst meldet es sich einmal am IMAP-Server an, auch nach einer Ablehnung. Antwort `Ok`, oder
+`auth`, `offline`, `busy`, `not-found`; ein Fehler setzt `last_attempt`, die Störung bleibt. Der Befehl ist
+`Admin` und hat ein MCP-Tool: Agenten warten immer auf die Freigabe, die Zusammenfassung nennt das Konto mit
+seinem Namen aus dem Kern. Ein neues Passwort geht nur über `connect_mail` (nur App-Schlüssel, Punkt 5 unten).
 
 **Welche Apps ein Konto nutzen** (#410): Die Kontoseite zeigt „Used by …“ mit den installierten Apps, die ein Konto
 nutzen. Gespeichert wird das nicht, es folgt aus der Art (`torro_ipc::AccountInfo::used_by`), unter den Apps, die
