@@ -225,7 +225,7 @@ use torro_gui::theme::{self, Appearance, palette, size, space};
 use torro_gui::ui_state::{self, UiState};
 use torro_gui::widgets::{
     self, Align, Anchor, CascadeChange, CascadeEvent, CascadeKey, DROPDOWN_SEARCH, Dropdown, DropdownEvent, Mark,
-    MenuItem, MenuSection, Placement, RailEvent, RailGroup, ToastAction, Trail,
+    MenuItem, MenuSection, PageAction, Placement, RailEvent, RailGroup, SignInBar, SignInLine, ToastAction, Trail,
 };
 use torro_gui::zoom::{self, Zoom};
 use torro_gui::{datetime, style, typo};
@@ -245,9 +245,10 @@ use torro_ipc::mail::{
     Delivery, ExportFormat, MoveRole, MoveTarget, PileFilter, SaveRecord, SaveTo, UnsubscribeTarget, UnsubscribeVia,
 };
 use torro_ipc::mail::{MailHighlight, MailSort};
-use torro_ipc::{EventSuggestion, TaskSuggestion};
+use torro_ipc::{EventSuggestion, SignInKind, TaskSuggestion};
 use torro_mail::{CategoryGroup, Flag, Folder, InvitationAnswer, MailPile, Message as Mail, MessageSummary, Role};
 use torro_settings_ui::accounts::Group;
+use torro_settings_ui::accounts::sign_in::{self as sign_in_ui, SignInForm};
 use torro_settings_ui::{
     Backend as SettingsBackend, Host, Outcome, Page, Section, host, inbox as settings_inbox, mail as settings_mail,
 };
@@ -1264,6 +1265,10 @@ pub enum Sent {
     Chat(talk::Ask),
     /// `mail.sync_status` for this account, after this version (issue #422).
     SyncStatus(String, Option<u64>),
+    /// `accounts.retry_mail_sign_in` for this account (issue #1030).
+    RetrySignIn(String),
+    /// `accounts.connect_mail` from the dialog "Sign in again" of this account (issue #1030).
+    SignIn(String),
     /// `approvals.decide_approval`: the approval, allowed or not.
     Decide(String, bool),
     /// The task lists were asked for (the dialog of "Make task" opened).
@@ -2021,6 +2026,24 @@ pub enum Open {
     /// The Notification Hub's and the App Feed's settings at Sources on the tab Mail (issue #546);
     /// the mail window has no such page and opens as it would without it.
     SourcesMail,
+    /// Issue #1030: the mail window with the bar of an account whose password can't be read.
+    SignInUnreadable,
+    /// … of an account whose sign-in was refused, with "Sign in again".
+    SignInRefused,
+    /// … while its "Retry" is on its way.
+    SignInTrying,
+    /// … after a retry that failed again.
+    SignInFailed,
+    /// … with two accounts failing, one of each kind.
+    SignInSeveral,
+    /// … right after the account works again: the bar "connected again".
+    SignInBack,
+    /// … with the dialog "Sign in again" open.
+    SignInDialog,
+    /// … with that dialog after the server refused the typed password.
+    SignInDialogError,
+    /// … with the account menu open, the failing account marked.
+    SignInMenu,
     WorkflowSetup,
     WorkflowTemplate,
     WorkflowTest,
@@ -2058,7 +2081,7 @@ impl Open {
                 | Self::SaveShortened
         )
     }
-    const ALL: [(&'static str, Open); 149] = [
+    const ALL: [(&'static str, Open); 158] = [
         ("workflow-setup", Open::WorkflowSetup),
         ("workflow-template", Open::WorkflowTemplate),
         ("workflow-test", Open::WorkflowTest),
@@ -2208,6 +2231,15 @@ impl Open {
         ("trash", Open::Trash),
         ("drafts", Open::Drafts),
         ("sources-mail", Open::SourcesMail),
+        ("sign-in-unreadable", Open::SignInUnreadable),
+        ("sign-in-refused", Open::SignInRefused),
+        ("sign-in-trying", Open::SignInTrying),
+        ("sign-in-failed", Open::SignInFailed),
+        ("sign-in-several", Open::SignInSeveral),
+        ("sign-in-back", Open::SignInBack),
+        ("sign-in-dialog", Open::SignInDialog),
+        ("sign-in-dialog-error", Open::SignInDialogError),
+        ("sign-in-menu", Open::SignInMenu),
     ];
 
     /// The demo page of the backup states, which open the mail window's settings at the first
@@ -3221,6 +3253,122 @@ fn shows_entries(message: &Message) -> bool {
     )
 }
 
+/// How long the bar "connected again" stays (issue #1030, draft 2): long enough to read, then it goes.
+const SIGN_IN_BACK_FOR: Duration = Duration::from_secs(6);
+
+/// The mail accounts whose sign-in fails, as the mail window shows them (issue #1030): the bar over the
+/// list, the account field, the account menu and the dialog "Sign in again". Read from
+/// `accounts.list_accounts` at every tick and after every answer; what runs is the window's own.
+#[derive(Debug, Default)]
+struct SignIns {
+    /// The mail accounts as the core last listed them; empty until it answered.
+    accounts: Vec<torro_ipc::AccountInfo>,
+    /// Whether the core listed them once: only a change after that is a "connected again".
+    listed: bool,
+    /// `accounts.list_accounts` is on its way.
+    asking: bool,
+    /// The accounts whose "Retry" is on its way, with when it started (its arrows turn from then).
+    trying: Vec<(String, Instant)>,
+    /// The addresses that work again, while the bar "connected again" stands, with its round: only
+    /// the timer of the same round ends it.
+    back: Option<(Vec<String>, u64)>,
+    back_round: u64,
+    /// The dialog "Sign in again": the account's id and the form.
+    dialog: Option<(String, SignInForm)>,
+}
+
+impl SignIns {
+    /// The accounts whose sign-in fails, in the core's order.
+    fn failing(&self) -> Vec<&torro_ipc::AccountInfo> {
+        self.accounts.iter().filter(|account| sign_in_ui::problem_of(account).is_some()).collect()
+    }
+
+    /// When the "Retry" of the account `id` started, while it is on its way.
+    fn trying(&self, id: &str) -> Option<Instant> {
+        self.trying.iter().find(|(held, _)| held == id).map(|(_, since)| *since)
+    }
+
+    /// The short words of the failing sign-in of the account `id` ("Sign-in refused"); `None` while it
+    /// signs in.
+    fn short(&self, id: &str) -> Option<String> {
+        let account = self.accounts.iter().find(|account| account.id == id)?;
+        sign_in_ui::problem_of(account).map(|problem| sign_in_ui::short(problem.kind).to_string())
+    }
+
+    /// Takes the core's list `accounts` (its mail accounts): when every failing one works again, the
+    /// bar "connected again" comes for them, and `Some` with its round for the timer that ends it.
+    fn listed(&mut self, accounts: Vec<torro_ipc::AccountInfo>) -> Option<u64> {
+        let before: Vec<String> = self.failing().iter().map(|account| sign_in_address(account)).collect();
+        self.accounts = accounts.into_iter().filter(|account| account.mail.is_some()).collect();
+        let first = !std::mem::replace(&mut self.listed, true);
+        if !self.failing().is_empty() {
+            self.back = None;
+            return None;
+        }
+        if first || before.is_empty() {
+            return None;
+        }
+        self.back_round += 1;
+        self.back = Some((before, self.back_round));
+        Some(self.back_round)
+    }
+
+    /// The demo's accounts for the sign-in states of `--demo --open` (issue #1030); none for another state.
+    fn staged(open: Option<Open>, now: DateTime<Utc>) -> SignIns {
+        use torro_settings_ui::accounts::demo::failing_mail_account;
+        let failing = |address: &str, kind| {
+            let server = format!("imap.{}", address.split_once('@').map_or(address, |(_, domain)| domain));
+            failing_mail_account(address, &server, kind, now)
+        };
+        let work = "anna@work.example.org";
+        let mut staged = SignIns { listed: true, ..SignIns::default() };
+        match open {
+            Some(Open::SignInUnreadable) => staged.accounts = vec![failing(work, SignInKind::Unreadable)],
+            Some(
+                Open::SignInRefused
+                | Open::SignInTrying
+                | Open::SignInFailed
+                | Open::SignInDialog
+                | Open::SignInDialogError
+                | Open::SignInMenu,
+            ) => staged.accounts = vec![failing(work, SignInKind::Refused)],
+            Some(Open::SignInSeveral) => {
+                staged.accounts =
+                    vec![failing(work, SignInKind::Unreadable), failing("anna@example.org", SignInKind::Refused)]
+            }
+            Some(Open::SignInBack) => staged.back = Some((vec![work.to_string()], 0)),
+            _ => return SignIns::default(),
+        }
+        let id = format!("mail:{work}");
+        match open {
+            Some(Open::SignInTrying) => staged.trying.push((id, Instant::now())),
+            Some(Open::SignInFailed) => {
+                if let Some(problem) = staged.accounts[0].mail.as_mut().and_then(|mail| mail.mail.sign_in.as_mut()) {
+                    problem.last_attempt = Some(now - TimeDelta::minutes(2));
+                }
+            }
+            Some(Open::SignInDialog) => staged.dialog = Some((id, SignInForm::default())),
+            Some(Open::SignInDialogError) => {
+                let mut form = SignInForm::default();
+                form.update(&sign_in_ui::Event::Edited(torro_core::account::Secret::new("old-password")));
+                if let Some(account) = staged.accounts.first() {
+                    let _ = form.submit(account);
+                }
+                let refused = torro_ipc::Response::Error { code: "auth".into(), message: String::new() };
+                let _ = form.answered(&Ok(refused));
+                staged.dialog = Some((id, form));
+            }
+            _ => {}
+        }
+        staged
+    }
+}
+
+/// The address of a mail account, as the bar names it.
+fn sign_in_address(account: &torro_ipc::AccountInfo) -> String {
+    account.mail.as_ref().map_or_else(|| account.label.clone(), |mail| mail.address.clone())
+}
+
 pub struct App<S> {
     inbox: Arc<S>,
     /// The suite behind the window: appearance, zoom, opening other apps (none with `--demo`).
@@ -3497,6 +3645,8 @@ pub struct App<S> {
     /// Selected mail account ids in combined views; `None` means all accounts.
     mail_accounts: Option<Vec<String>>,
     accounts_chosen: bool,
+    /// The mail accounts whose sign-in fails (issue #1030), only in the mail window.
+    sign_ins: SignIns,
     /// Folder ids pinned under "Folders", shared between mail windows.
     pinned_folders: Vec<String>,
     pins_chosen: bool,
@@ -4001,6 +4151,24 @@ pub enum Message {
     MailSyncAnswered(String, Box<Result<torro_ipc::Response, String>>),
     /// The arrows of "Syncing…" turn a step further: only a redraw, sent while they turn.
     SpinTick,
+    /// The core's list of accounts (`accounts.list_accounts`, issue #1030): which mail accounts fail to sign in.
+    SignInAccounts(Box<Result<torro_ipc::Response, String>>),
+    /// "Retry" of the failing sign-in of the account with this id (`accounts.retry_mail_sign_in`).
+    RetrySignIn(String),
+    /// "Retry all" of the bar for several accounts.
+    RetryAllSignIns,
+    /// The core answered [`Message::RetrySignIn`] of the account with this id; how is in the next list.
+    SignInRetried(String),
+    /// "Sign in again" of the account with this id: the dialog over the window.
+    SignInAgain(String),
+    /// What the dialog "Sign in again" reported.
+    SignInForm(sign_in_ui::Event),
+    /// The core's answer to the dialog's `accounts.connect_mail`.
+    SignInConnected(Box<Result<torro_ipc::Response, String>>),
+    /// The bar "connected again" of this round has stood long enough.
+    SignInBackEnded(u64),
+    /// "Close notice" of the bar "connected again".
+    CloseSignInBack,
     /// What the system's chooser of a backup page returned: a path, or `None` when it was cancelled.
     BackupChosen(settings_mail::BackupChooser, Option<std::path::PathBuf>),
     /// What the system's folder chooser of Settings › Attachments returned (task M12.7): the folder
@@ -5187,6 +5355,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             found: Found::default(),
             highlights: Vec::new(),
             folds: Vec::new(),
+            sign_ins: SignIns::staged(open, Utc::now() + offset),
             mail_accounts: (open == Some(Open::MailAccountsSelected)).then(|| {
                 torro_inbox::demo::MAIL_ACCOUNTS
                     .iter()
@@ -5254,7 +5423,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             system_mode: Mode::None,
             menu: match open {
                 Some(Open::Menu | Open::CategoryMenu) => Some(Menu::Nav),
-                Some(Open::MailAccounts) => Some(Menu::MailAccounts),
+                Some(Open::MailAccounts | Open::SignInMenu) => Some(Menu::MailAccounts),
                 // The filter menu is the mail window's search field's; the other windows show none here.
                 Some(Open::ArchiveMenu) if mail_window => Some(Menu::SearchFilters),
                 _ => None,
@@ -5425,6 +5594,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 || !self.selected_mail.is_empty()
                 || self.focus_reply.is_some()
                 || self.mail_overview_closes()
+                || self.sign_ins.dialog.is_some()
             {
                 subscriptions.push(widgets::escape().map(|()| Message::Escape));
             }
@@ -5479,7 +5649,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
         // The arrows of "Syncing…" turn only while an account's sync really runs (issue #422);
         // otherwise nothing moves and nothing redraws.
-        if self.sync_spinning() || self.save_spinning() {
+        // The same for "Trying" of a failing sign-in (issue #1030); the demo's stands still.
+        let sign_in_spinning = !self.launch.demo && !self.sign_ins.trying.is_empty();
+        if self.sync_spinning() || self.save_spinning() || sign_in_spinning {
             subscriptions.push(iced::time::every(SPIN_TICK).map(|_| Message::SpinTick));
         }
         if self.split.dragging {
@@ -6372,7 +6544,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 if self.mail_overview.asked.is_none() {
                     self.mail_overview.stale = true;
                 }
-                return self.load();
+                return Task::batch([self.load(), self.ask_sign_ins()]);
             }
             Message::Tick => {
                 self.now = Utc::now() + self.offset;
@@ -6430,6 +6602,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                     workflow_poll,
                     document_poll,
                     settings.unwrap_or_else(Task::none),
+                    self.ask_sign_ins(),
                 ]);
             }
             Message::SystemMode(mode) => self.system_mode = mode,
@@ -6560,7 +6733,10 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             }
             Message::CloseMenu => self.close_menus(),
             Message::Escape => {
-                if self.workflow_documents.menu_open() {
+                if self.sign_ins.dialog.is_some() {
+                    // The dialog "Sign in again" lies over everything (issue #1030).
+                    return self.sign_in_form(sign_in_ui::Event::Close);
+                } else if self.workflow_documents.menu_open() {
                     self.workflow_documents.close_menu();
                 } else if self.dropdown_open() {
                     // An open dropdown lies over everything, the dialog it belongs to included
@@ -6785,6 +6961,51 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             }
             // Nothing to change: the update alone makes the window draw the arrows at their new turn.
             Message::SpinTick => {}
+            Message::SignInAccounts(answer) => {
+                self.sign_ins.asking = false;
+                if let Ok(torro_ipc::Response::Accounts { accounts }) = *answer
+                    && let Some(round) = self.sign_ins.listed(accounts)
+                {
+                    return Task::perform(async { tokio::time::sleep(SIGN_IN_BACK_FOR).await }, move |()| {
+                        Message::SignInBackEnded(round)
+                    });
+                }
+            }
+            Message::RetrySignIn(id) => return self.retry_sign_in(id),
+            Message::RetryAllSignIns => {
+                let ids: Vec<String> = self.sign_ins.failing().iter().map(|account| account.id.clone()).collect();
+                return Task::batch(ids.into_iter().map(|id| self.retry_sign_in(id)));
+            }
+            Message::SignInRetried(id) => {
+                // A retry that failed shows in the account's line of times (`last_attempt`), one that
+                // worked as "connected again": both come with the list.
+                self.sign_ins.trying.retain(|(held, _)| held != &id);
+                return self.ask_sign_ins();
+            }
+            Message::SignInAgain(id) => {
+                let can =
+                    self.sign_ins.accounts.iter().find(|account| account.id == id).and_then(sign_in_ui::problem_of);
+                if can.is_some_and(|problem| sign_in_ui::signs_in_again(problem.kind)) {
+                    self.close_menus();
+                    self.sign_ins.dialog = Some((id, SignInForm::default()));
+                    return operation::focus(sign_in_ui::FIELD);
+                }
+            }
+            Message::SignInForm(event) => return self.sign_in_form(event),
+            Message::SignInConnected(answer) => {
+                if let Some((_, form)) = self.sign_ins.dialog.as_mut()
+                    && form.answered(&answer)
+                {
+                    self.sign_ins.dialog = None;
+                }
+                return self.ask_sign_ins();
+            }
+            Message::SignInBackEnded(round) => {
+                if self.sign_ins.back.as_ref().is_some_and(|(_, held)| *held == round) {
+                    self.sign_ins.back = None;
+                }
+            }
+            Message::CloseSignInBack => self.sign_ins.back = None,
             Message::OpenControlCentre => {
                 self.close_menus();
                 connect::open_control_centre();
@@ -10969,6 +11190,67 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     /// one at a time (#397). A new question drops the one on its way (another account's page
     /// opened). The demo answers only a question without `after`: its run never changes, and
     /// answering every one would ask in a loop.
+    /// Asks the core which mail accounts fail to sign in (`accounts.list_accounts`, issue #1030): only the
+    /// mail window, one question at a time. The demo keeps its staged accounts.
+    fn ask_sign_ins(&mut self) -> Task<Message> {
+        if self.launch.kind != Kind::Mail || self.sign_ins.asking {
+            return Task::none();
+        }
+        let task = self.ask_core(torro_ipc::Request::Accounts, |answer| Message::SignInAccounts(Box::new(answer)));
+        self.sign_ins.asking = matches!(self.suite, Source::Core(_));
+        task
+    }
+
+    /// "Retry" of the failing sign-in of the account `id` (`accounts.retry_mail_sign_in`): its button turns
+    /// until the core answers; a second click while it runs does nothing.
+    fn retry_sign_in(&mut self, id: String) -> Task<Message> {
+        if self.sign_ins.trying(&id).is_some() {
+            return Task::none();
+        }
+        #[cfg(test)]
+        self.sent.push(Sent::RetrySignIn(id.clone()));
+        self.sign_ins.trying.push((id.clone(), Instant::now()));
+        let request = torro_ipc::Request::RetryMailSignIn { id: id.clone() };
+        self.ask_core(request, move |_| Message::SignInRetried(id))
+    }
+
+    /// What the dialog "Sign in again" reported: "Sign in" sends `accounts.connect_mail` with the typed
+    /// password, "Cancel" and a click beside it close it, the rest changes the form.
+    fn sign_in_form(&mut self, event: sign_in_ui::Event) -> Task<Message> {
+        let Some((id, form)) = self.sign_ins.dialog.as_mut() else { return Task::none() };
+        match event {
+            sign_in_ui::Event::Close => self.sign_ins.dialog = None,
+            sign_in_ui::Event::Submit => {
+                let Some(account) = self.sign_ins.accounts.iter().find(|account| &account.id == id) else {
+                    return Task::none();
+                };
+                let Some(request) = form.submit(account) else { return Task::none() };
+                #[cfg(test)]
+                self.sent.push(Sent::SignIn(id.clone()));
+                return self.ask_core(request, |answer| Message::SignInConnected(Box::new(answer)));
+            }
+            event => form.update(&event),
+        }
+        Task::none()
+    }
+
+    /// One request to the core whose answer `answered` takes as it came, a refusal with its code
+    /// (`Ok(Response::Error)`); the connection error as a fixed text. The demo sends nothing: its states
+    /// are staged and stay as they are shown.
+    fn ask_core(
+        &self,
+        request: torro_ipc::Request,
+        answered: impl FnOnce(Result<torro_ipc::Response, String>) -> Message + Send + 'static,
+    ) -> Task<Message> {
+        let Source::Core(client) = &self.suite else { return Task::none() };
+        let socket = client.socket.clone();
+        let unreachable = || tr("Torro Workplace isn't responding. It may still be starting.").to_string();
+        Task::perform(
+            async move { torro_ipc::client::call(&socket, &request).await.map_err(|_| unreachable()) },
+            answered,
+        )
+    }
+
     fn ask_mail_sync(&mut self) -> Task<Message> {
         let Some(request) = self.accounts_settings().and_then(settings_mail::sync_request) else { return Task::none() };
         let torro_ipc::Request::MailSyncStatus { account: Some(account), after } = &request else {
@@ -14988,6 +15270,12 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     /// and "Delete" (danger), a click beside it cancels, as the other questions of the suite do;
     /// empty while it is not asked.
     fn question_layer(&self) -> Element<'_, Message> {
+        // Issue #1030: "Sign in again" of a mail account whose password was refused or is missing.
+        if let Some((id, form)) = &self.sign_ins.dialog
+            && let Some(account) = self.sign_ins.accounts.iter().find(|account| &account.id == id)
+        {
+            return sign_in_ui::view(form, account, sign_in_ui::Purpose::SignInAgain).map(Message::SignInForm);
+        }
         // Task E12.9: a link of a mail the model called a fraud. The question names where it
         // goes, in plain text – the link's own words are the very thing not to trust.
         if self.menu == Some(Menu::PhishingLink) {
@@ -16136,6 +16424,13 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         if self.shows_search() {
             content = content.extend(self.search_bar(filters));
         }
+        // A mail account that fails to sign in (issue #1030): over every list of mail, also when the account is
+        // hidden by the account filter; it does not scroll with the list.
+        if self.view.is_mail()
+            && let Some(bar) = self.sign_in_bar()
+        {
+            content = content.push(container(bar).width(Fill).padding(space::m()));
+        }
         // Another folder's messages are still held until this one's come: show loading – or, when
         // they could not be loaded, why, with "Retry" (issue #396), not a loading without end.
         let listing = self.view.listing();
@@ -16229,6 +16524,78 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             (SizeClass::Wide, Some(cap)) => list.max_width(cap).into(),
             _ => list.into(),
         }
+    }
+
+    /// The bar of the mail accounts whose sign-in fails (issue #1030, draft 3.1, 3.2): one account with its
+    /// words, its line of times and "Retry" (and "Sign in again" for a refused or missing password); several
+    /// in one bar with "Retry all" and a line each; "connected again" for a while once all work again.
+    /// `None` outside the mail window and while every account signs in.
+    fn sign_in_bar(&self) -> Option<Element<'_, Message>> {
+        if self.launch.kind != Kind::Mail {
+            return None;
+        }
+        let failing = self.sign_ins.failing();
+        if failing.is_empty() {
+            let (addresses, _) = self.sign_ins.back.as_ref()?;
+            let title = match addresses.as_slice() {
+                [one] => trf("{address} is connected again", &[("address", one)]),
+                _ => tr("All accounts are connected again").to_string(),
+            };
+            let text = tr("New mail is fetched again.").to_string();
+            return Some(widgets::sign_in_bar(SignInBar::Back { title, text, close: Message::CloseSignInBack }));
+        }
+        let now = self.now;
+        let actions = |account: &torro_ipc::AccountInfo, kind: SignInKind| {
+            let retry = match self.sign_ins.trying(&account.id) {
+                Some(since) => PageAction::new(tr("Trying"), None).spinning(widgets::spin_angle(since, Instant::now())),
+                None => PageAction::new(tr("Retry"), Some(Message::RetrySignIn(account.id.clone()))),
+            };
+            let mut actions = vec![retry];
+            if sign_in_ui::signs_in_again(kind) {
+                actions.push(PageAction::new(tr("Sign in again"), Some(Message::SignInAgain(account.id.clone()))));
+            }
+            actions
+        };
+        let bar = match failing.as_slice() {
+            [account] => {
+                let problem = sign_in_ui::problem_of(account)?;
+                let trying = self.sign_ins.trying(&account.id).is_some();
+                let last_sync = account.mail.as_ref().and_then(|mail| mail.mail.last_sync);
+                SignInBar::One {
+                    title: sign_in_ui::title(problem.kind, &sign_in_address(account)),
+                    text: sign_in_ui::explanation(problem.kind).to_string(),
+                    meta: sign_in_ui::meta(problem, last_sync, trying, now),
+                    actions: actions(account, problem.kind),
+                }
+            }
+            several => {
+                let lines = several
+                    .iter()
+                    .filter_map(|account| {
+                        let problem = sign_in_ui::problem_of(account)?;
+                        let trying = self.sign_ins.trying(&account.id).is_some();
+                        let status = match (trying, problem.last_attempt) {
+                            (false, None) => sign_in_ui::short_since(problem, now),
+                            _ => sign_in_ui::meta(problem, None, trying, now),
+                        };
+                        let address = sign_in_address(account);
+                        Some(SignInLine { address, status, actions: actions(account, problem.kind) })
+                    })
+                    .collect();
+                let unreadable = several
+                    .iter()
+                    .filter_map(|account| sign_in_ui::problem_of(account))
+                    .any(|problem| matches!(problem.kind, SignInKind::Unreadable | SignInKind::Missing));
+                let all_trying = several.iter().all(|account| self.sign_ins.trying(&account.id).is_some());
+                SignInBar::Several {
+                    title: trf("No mail arrives for {count} accounts", &[("count", &several.len())]),
+                    note: unreadable.then(|| sign_in_ui::keychain_note().to_string()),
+                    action: Some(PageAction::new(tr("Retry all"), (!all_trying).then_some(Message::RetryAllSignIns))),
+                    lines,
+                }
+            }
+        };
+        Some(widgets::sign_in_bar(bar))
     }
 
     /// What the rows of entries need (`list::Rows`): the cursor, the time, the mail accounts in the
@@ -16798,7 +17165,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 style::button::ghost,
                 Some(Message::OnlyMailAccount(group.account.clone())),
             );
-            let line = row![widgets::menu_item(item), number(count_of(&group.account)), only];
+            // A failing sign-in as a third line (issue #1030); tick, number and "Only this" stay.
+            let entry = widgets::menu_item_alert(item, self.sign_ins.short(&group.account));
+            let line = row![entry, number(count_of(&group.account)), only];
             list = list.push(line.spacing(space::s()).align_y(Alignment::Center));
         }
         let manage = MenuItem::new(shell::SETTINGS_ICON, tr("Manage accounts…"), Message::ManageMailAccounts);
@@ -16834,11 +17203,22 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             return vec![compose];
         }
         let (title, detail) = self.account_field_text();
-        let field: Element<'a, Message> = match mode {
-            SidebarMode::Expanded => {
+        // A failing sign-in (issue #1030) takes the second line, in the rail the icon, whatever accounts are
+        // shown: hiding an account does not mend it.
+        let failing = self.sign_ins.failing().len();
+        let alert = (failing > 0).then(|| sign_in_ui::failing_count(failing));
+        let field: Element<'a, Message> = match (mode, alert) {
+            (SidebarMode::Expanded, Some(alert)) => {
+                widgets::account_select_alert(title, alert, accounts, Some(Message::ToggleMailAccounts))
+            }
+            (SidebarMode::Expanded, None) => {
                 widgets::account_select(title, detail, accounts, Some(Message::ToggleMailAccounts))
             }
-            SidebarMode::Rail => {
+            (SidebarMode::Rail, Some(alert)) => {
+                let field = widgets::icon_button_alert(format!("{title} · {alert}"), Some(Message::ToggleMailAccounts));
+                container(widgets::anchored(accounts, field)).center_x(Fill).into()
+            }
+            (SidebarMode::Rail, None) => {
                 let words = if detail.is_empty() { title } else { format!("{title} · {detail}") };
                 let field = widgets::icon_button(Icon::Users, words, Some(Message::ToggleMailAccounts));
                 container(widgets::anchored(accounts, field)).center_x(Fill).into()
@@ -24695,6 +25075,103 @@ mod tests {
             ui.simulate(iced_test::simulator::click());
             assert!(ui.into_messages().next().is_none(), "compose remains disabled without an account");
         }
+    }
+
+    /// The demo's work account failing as `kind` (issue #1030), as the core would list it.
+    fn failing_work(kind: SignInKind) -> torro_ipc::AccountInfo {
+        let now = Utc::now();
+        torro_settings_ui::accounts::demo::failing_mail_account(
+            "anna@work.example.org",
+            "imap.work.example.org",
+            kind,
+            now,
+        )
+    }
+
+    /// Issue #1030: a failing sign-in shows in the bar, the account field and the menu, also with the account
+    /// hidden; "Retry" turns once until the core answers, "Sign in again" opens the dialog only for a refused
+    /// password, and when the account works again the bar says so until its own timer ends it.
+    #[test]
+    fn a_failing_sign_in_shows_over_the_list_and_goes_once_the_account_works_again() {
+        let mut app = mail_window(Density::Compact, &[]);
+        assert_eq!(app.launch.kind, Kind::Mail);
+        assert!(app.sign_in_bar().is_none(), "nothing fails");
+        let work = failing_work(SignInKind::Unreadable);
+        let id = work.id.clone();
+        let listed = |accounts| Message::SignInAccounts(Box::new(Ok(torro_ipc::Response::Accounts { accounts })));
+        let _ = app.update(listed(vec![work.clone()]));
+        assert!(app.sign_in_bar().is_some() && app.sign_ins.back.is_none());
+        assert_eq!(app.sign_ins.short(&id).as_deref(), Some(tr("Password can't be read")));
+        // Hidden by the account filter, it still says so.
+        let _ = app.update(Message::OnlyMailAccount(torro_inbox::demo::MAIL_ACCOUNTS[1].to_owned()));
+        assert!(app.sign_in_bar().is_some());
+        for mode in [SidebarMode::Expanded, SidebarMode::Rail] {
+            assert_eq!(app.mail_sidebar_foot(mode, &Anchor::new()).len(), 2);
+        }
+        let _ = app.update(Message::ToggleMailAccounts);
+        let _ = app.view();
+        let _ = app.update(Message::CloseMenu);
+
+        let _ = app.update(Message::SignInAgain(id.clone()));
+        assert!(app.sign_ins.dialog.is_none(), "no password field for an unreadable password");
+        let _ = app.update(Message::RetrySignIn(id.clone()));
+        let _ = app.update(Message::RetrySignIn(id.clone()));
+        assert_eq!(app.sent.iter().filter(|sent| **sent == Sent::RetrySignIn(id.clone())).count(), 1, "once");
+        assert!(app.sign_ins.trying(&id).is_some());
+        let _ = app.view();
+        let _ = app.update(Message::SignInRetried(id.clone()));
+        assert!(app.sign_ins.trying(&id).is_none());
+
+        // Refused: "Sign in again" opens the dialog; Escape closes it.
+        let _ = app.update(listed(vec![failing_work(SignInKind::Refused)]));
+        let _ = app.update(Message::SignInAgain(id.clone()));
+        assert!(app.sign_ins.dialog.is_some());
+        let _ = app.view();
+        let _ = app.update(Message::SignInForm(sign_in_ui::Event::Edited(torro_core::account::Secret::new("new"))));
+        let _ = app.update(Message::SignInForm(sign_in_ui::Event::Submit));
+        assert!(app.sent.contains(&Sent::SignIn(id.clone())));
+        let _ = app.update(Message::Escape);
+        assert!(app.sign_ins.dialog.is_none());
+
+        // It works again: "connected again", ended only by the timer of its own round.
+        let mut healthy = failing_work(SignInKind::Refused);
+        if let Some(mail) = healthy.mail.as_mut() {
+            mail.mail.sign_in = None;
+        }
+        let _ = app.update(listed(vec![healthy.clone()]));
+        let round = app.sign_ins.back.as_ref().map(|(addresses, round)| (addresses.clone(), *round));
+        assert_eq!(round.as_ref().map(|(addresses, _)| addresses.clone()), Some(vec!["anna@work.example.org".into()]));
+        assert!(app.sign_in_bar().is_some());
+        let round = round.map_or(0, |(_, round)| round);
+        let _ = app.update(Message::SignInBackEnded(round + 1));
+        assert!(app.sign_ins.back.is_some(), "another round's timer leaves it");
+        let _ = app.update(Message::SignInBackEnded(round));
+        assert!(app.sign_ins.back.is_none() && app.sign_in_bar().is_none());
+        let _ = app.update(listed(vec![healthy]));
+        assert!(app.sign_ins.back.is_none(), "nothing failed before: no notice");
+    }
+
+    /// Issue #1030: every demo state of a failing sign-in builds, and only the hub-less mail window shows it.
+    #[test]
+    fn the_sign_in_states_build() {
+        for open in [
+            "sign-in-unreadable",
+            "sign-in-refused",
+            "sign-in-trying",
+            "sign-in-failed",
+            "sign-in-several",
+            "sign-in-back",
+            "sign-in-dialog",
+            "sign-in-dialog-error",
+            "sign-in-menu",
+        ] {
+            let app = mail_window(Density::Compact, &["--open", open]);
+            assert!(app.sign_in_bar().is_some(), "{open}");
+            let _ = app.view();
+        }
+        let dialog = mail_window(Density::Compact, &["--open", "sign-in-dialog-error"]);
+        let error = dialog.sign_ins.dialog.as_ref().and_then(|(_, form)| form.error());
+        assert_eq!(error, Some(tr("The server refused this password. Check it and try again.")));
     }
 
     /// Issue #566: only up to two accounts name their domains; folders do not inflate the count.
