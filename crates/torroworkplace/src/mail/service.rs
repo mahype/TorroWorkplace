@@ -1140,6 +1140,12 @@ impl Mailbox {
         self.status.lock().unwrap_or_else(PoisonError::into_inner).failed(err, Utc::now());
     }
 
+    /// Waits until a "Retry" that runs is done ([`Mailbox::trying`]): its one sign-in is the only
+    /// one, and the worker goes on with what it found (a refusal stops the worker before it signs in).
+    async fn after_retry(&self) {
+        drop(self.trying.lock().await);
+    }
+
     /// The account's trouble now, without since when.
     fn trouble(&self) -> Option<Trouble> {
         self.status.lock().unwrap_or_else(PoisonError::into_inner).trouble.map(|(trouble, _)| trouble)
@@ -1159,16 +1165,25 @@ impl Mailbox {
     /// refusal noted before: exactly one login at the server. When it is taken, the refusal is gone,
     /// the session becomes the command connection and the worker goes on at once. When it fails,
     /// the account's trouble stays as it was, also when the server cannot be reached.
+    ///
+    /// A password that was unreadable or missing before is no trouble any more once it is read: a
+    /// refusal turns it into [`Trouble::SignInRefused`], any other failure into what the worker
+    /// would note, and the worker goes on with it.
     async fn sign_in_once(&self, password: &Secret) -> Result<(), MailError> {
-        let session = self.connector.connect(&self.config, &self.account.login_name, password).await?;
-        {
-            let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
-            if matches!(status.trouble, Some((Trouble::SignInRefused, _))) {
-                status.trouble = None;
-                status.problem = None;
-                status.last_attempt = None;
+        let session = match self.connector.connect(&self.config, &self.account.login_name, password).await {
+            Ok(session) => session,
+            Err(err) => {
+                let outdated = matches!(self.trouble(), Some(Trouble::PasswordUnreadable | Trouble::PasswordMissing));
+                if matches!(err, MailError::Auth) || outdated {
+                    self.note_failure(&err);
+                }
+                if outdated && !matches!(err, MailError::Auth) {
+                    self.resume.notify_one();
+                }
+                return Err(err);
             }
-        }
+        };
+        self.note_signed_in();
         // A command holding the connection keeps its own; this one is simply closed then.
         if let Ok(mut slot) = self.command.try_lock()
             && slot.is_none()
@@ -1177,6 +1192,21 @@ impl Mailbox {
         }
         self.resume.notify_one();
         Ok(())
+    }
+
+    /// The server took the password (issue #1030): a sign-in trouble is over at once, not only
+    /// after the first sync of all folders, so the mail window does not offer "Retry" again in
+    /// between.
+    fn note_signed_in(&self) {
+        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(
+            status.trouble,
+            Some((Trouble::SignInRefused | Trouble::PasswordUnreadable | Trouble::PasswordMissing, _))
+        ) {
+            status.trouble = None;
+            status.problem = None;
+            status.last_attempt = None;
+        }
     }
 
     /// The password was refused earlier; nothing is tried before the account is connected anew.
@@ -1191,8 +1221,10 @@ impl Mailbox {
         }
         let password = self.password()?;
         let session = self.connector.connect(&self.config, &self.account.login_name, &password).await;
-        if let Err(err @ MailError::Auth) = &session {
-            self.note_failure(err);
+        match &session {
+            Ok(_) => self.note_signed_in(),
+            Err(err @ MailError::Auth) => self.note_failure(err),
+            Err(_) => {}
         }
         session
     }
@@ -1292,6 +1324,7 @@ async fn run(mailbox: Arc<Mailbox>) {
             // Signing in again would only be refused again, and servers lock accounts after a
             // few refusals: wait for the person, who retries or connects the account anew.
             mailbox.resume.notified().await;
+            mailbox.after_retry().await;
             wait = mailbox.timing.retry_first;
             continue;
         }
@@ -1299,6 +1332,7 @@ async fn run(mailbox: Arc<Mailbox>) {
             () = tokio::time::sleep(wait) => {}
             () = mailbox.resume.notified() => {}
         }
+        mailbox.after_retry().await;
         wait = (wait * 2).min(mailbox.timing.retry_max);
         // "Retry" may have read it meanwhile ([`MailService::retry_sign_in`]).
         if mailbox.password_state() == Password::Unreadable {
@@ -2074,9 +2108,10 @@ impl MailService {
     /// sign-in, never more, so no server locks the account for repeated tries.
     ///
     /// - Without a password (unreadable or missing) the keychain is read once, where the system may
-    ///   ask the person (on macOS: "Always Allow"). Read, the account and every other one waiting for
-    ///   the keychain go on at once (on macOS they share one entry); an account that had none starts
-    ///   anew ([`MailService::restart`]).
+    ///   ask the person (on macOS: "Always Allow"). Read, every other account waiting for the
+    ///   keychain goes on at once (on macOS they share one entry); this one signs in once, so its
+    ///   trouble is over with the answer, and an account that had none starts anew
+    ///   ([`MailService::restart`]).
     /// - With a password it signs in once ([`Mailbox::sign_in_once`]), past a refusal noted before.
     ///
     /// `Ok` when the password could be read or the server took it; the mail is fetched in the
@@ -2121,18 +2156,21 @@ impl MailService {
             }
         };
         let had_none = mailbox.password_state() == Password::Missing;
-        mailbox.set_password(Password::Known(secret));
-        mailbox.resume.notify_one();
+        mailbox.set_password(Password::Known(secret.clone()));
         for entry in self.entries.read().await.iter() {
-            if entry.mailbox.password_state() == Password::Unreadable {
+            if entry.mailbox.id() != mailbox.id() && entry.mailbox.password_state() == Password::Unreadable {
                 entry.mailbox.resume.notify_one();
             }
         }
-        // An account without a password has no worker: it starts anew, with the password read.
+        // An account without a password has no worker: it starts anew, with the password read and
+        // a fresh state.
         if had_none {
             self.restart(mailbox.id()).await;
+            return Ok(());
         }
-        Ok(())
+        // Signed in once here, so the trouble is over when the answer comes ([`Mailbox::sign_in_once`]);
+        // the worker waits for this try and goes on after it.
+        mailbox.sign_in_once(&secret).await
     }
 
     /// Changes the stored mail account `id` with `edit` (`accounts.update_mail_account`, task
@@ -4413,8 +4451,10 @@ pub(crate) mod tests {
 
         service.retry_sign_in(&account.id, Reach::Suite).await.expect("read where it may ask");
         assert_eq!(tokens.asking.load(Ordering::SeqCst), 2, "one read that may ask per click");
-        // No "tried again" from the try before stays after one that worked.
-        assert_eq!(sign_in_of(&info_of(&service, &account.id).await).and_then(|p| p.last_attempt), None);
+        // Signed in with the answer: the trouble is over at once, not only after the first sync of
+        // all folders, and no "tried again" from the try before stays.
+        assert_eq!(sign_in_of(&info_of(&service, &account.id).await), None);
+        assert!(server.logins() >= 1, "signed in before the answer");
         eventually("synced after the click", || synced(&service, &account.id)).await;
         assert_eq!(sign_in_of(&info_of(&service, &account.id).await), None);
 
@@ -4437,6 +4477,31 @@ pub(crate) mod tests {
         assert!(problem.last_attempt.is_some_and(|at| at >= problem.since));
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(server.logins(), logins + 1, "nothing more on its own");
+    }
+
+    /// Issue #1030: a password read by "Retry" that the server refuses is a refusal from then on,
+    /// new and not "tried again"; the one sign-in of the click is the only one.
+    #[tokio::test]
+    async fn a_password_read_by_retry_and_refused_becomes_a_new_refusal() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = FakeImap::start(PASSWORD).await;
+        let tokens = FlakyTokens::default();
+        let account = mail_account("anna@example.org", &server.endpoint);
+        store_accounts(dir.path(), &tokens.inner, &[(&account, "an old password")]);
+        tokens.failing.store(usize::MAX, Ordering::SeqCst);
+        let service = service_with_tokens(dir.path(), Arc::new(tokens.clone()));
+        service.reload().await;
+        let before = sign_in_of(&info_of(&service, &account.id).await).expect("unreadable");
+        assert_eq!(before.kind, SignInKind::Unreadable);
+
+        let err = service.retry_sign_in(&account.id, Reach::Suite).await.expect_err("refused");
+        assert_eq!(err.code(), "auth");
+        let problem = sign_in_of(&info_of(&service, &account.id).await).expect("refused now");
+        assert_eq!((problem.kind, problem.last_attempt), (SignInKind::Refused, None));
+        assert!(problem.since >= before.since);
+        assert_eq!(server.logins(), 1, "exactly one sign-in");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(server.logins(), 1, "the worker does not sign in after the refusal");
     }
 
     /// Issue #318: a sync leaves alone the flags of a message whose change is open, or began or
