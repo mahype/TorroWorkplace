@@ -77,6 +77,13 @@ pub enum Open {
     MailDetail,
     /// The detail page of the second demo mail account: mail only, with a problem.
     MailDetailProblem,
+    /// The page of the second demo mail account whose sign-in was refused (issue #1030): the long words,
+    /// "Retry" and "Sign in again" in its status.
+    MailDetailRefused,
+    /// The same page with its password unreadable in the keychain: "Retry" only.
+    MailDetailUnreadable,
+    /// That page of the refused account with the dialog "Sign in again" open.
+    MailSignInAgain,
     /// "Change password" of the first demo mail account.
     MailPassword,
     /// "Server settings" of the first demo mail account.
@@ -253,7 +260,7 @@ impl Open {
 }
 
 impl Open {
-    pub const ALL: [(&'static str, Open); 151] = [
+    pub const ALL: [(&'static str, Open); 154] = [
         ("setup-ai-form", Open::AiSetup("form")),
         ("setup-ai-download", Open::AiSetup("download")),
         ("setup-ai-warning", Open::AiSetup("warning")),
@@ -320,6 +327,9 @@ impl Open {
         ("ntfy-login", Open::NtfyLogin),
         ("mail-detail", Open::MailDetail),
         ("mail-detail-problem", Open::MailDetailProblem),
+        ("mail-detail-refused", Open::MailDetailRefused),
+        ("mail-detail-unreadable", Open::MailDetailUnreadable),
+        ("mail-sign-in-again", Open::MailSignInAgain),
         ("mail-password", Open::MailPassword),
         ("mail-servers", Open::MailServers),
         ("menu", Open::Menu),

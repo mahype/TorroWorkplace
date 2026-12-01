@@ -853,6 +853,23 @@ impl Ui {
                 }
                 messages
             }
+            Open::MailDetailRefused | Open::MailDetailUnreadable | Open::MailSignInAgain => {
+                // Issue #1030: the second demo mail account fails to sign in instead of not reaching its server.
+                let kind = match open {
+                    Open::MailDetailUnreadable => torro_ipc::SignInKind::Unreadable,
+                    _ => torro_ipc::SignInKind::Refused,
+                };
+                accounts::demo::fail_work_sign_in(&mut self.data.accounts, kind);
+                let mail = accounts::listed(&self.data.accounts).filter(|account| account.kind == "mail").nth(1);
+                let mut messages = vec![Message::Select(Section::Accounts)];
+                if let Some(account) = mail {
+                    messages.push(Message::Accounts(accounts::Message::Open(account.id.clone())));
+                    if open == Open::MailSignInAgain {
+                        messages.push(Message::Accounts(accounts::Message::SignInAgain));
+                    }
+                }
+                messages
+            }
             Open::MailDetail | Open::MailDetailProblem | Open::MailPassword | Open::MailServers => {
                 // The first demo mail account is the healthy one with calendars, the second the
                 // one with a problem.
