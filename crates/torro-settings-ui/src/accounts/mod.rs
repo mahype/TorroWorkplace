@@ -269,8 +269,11 @@ pub struct State {
     pub password: Option<sign_in::SignInForm>,
     /// What [`State::password`] was opened for: its title and button.
     pub password_for: sign_in::Purpose,
-    /// The account whose "Retry" of a failing sign-in is on its way (issue #1030): its button turns.
+    /// The account whose "Retry" of a failing sign-in is on its way (issue #1030): its button turns, until
+    /// a list of the accounts asked after the core's answer is here ([`retry_listed`]).
     pub retrying: Option<String>,
+    /// The core answered [`State::retrying`]: the next list asked after it ends the turning.
+    retry_answered: bool,
     /// The "Server settings" dialog of the open mail account.
     pub servers: Option<ServerSettings>,
     /// The topic dialog of the open ntfy account (task E5.14): a new topic, or one to rename or
@@ -994,6 +997,7 @@ pub fn update(state: &mut State, message: Message, data: &dyn Seen) -> Action {
                 return Action::None;
             }
             state.retrying = Some(account.id.clone());
+            state.retry_answered = false;
             Action::RetrySignIn(account.id.clone())
         }
         Message::SignInAgain => {
@@ -2023,16 +2027,27 @@ pub fn retry_request(id: &str) -> Request {
 }
 
 /// The answer to "Retry" of the mail account `id` ([`Action::RetrySignIn`], issue #1030), as the core
-/// gave it: the button stops turning. Returns what the notice says ([`sign_in::retry_notice`]), `None` when
-/// nothing need be said: a retry that worked shows with the reload, one the server refused or the keychain
-/// did not give shows in the account's line of times ("Tried again at"). Another refusal (the server could
-/// not be reached, a try already on its way, an account gone) or no answer at all is the notice: the core
-/// leaves the line of times as it was then.
+/// gave it. The button turns on until the caller hands over a list of the accounts it asked after this answer
+/// ([`retry_listed`]): the page keeps the state from before the try until then, and "Retry" there would start
+/// a second sign-in. Returns what the notice says ([`sign_in::retry_notice`]), `None` when nothing need be
+/// said: a retry that worked shows with the reload, one the server refused or the keychain did not give shows
+/// in the account's line of times ("Tried again at"). Another refusal (the server could not be reached, a try
+/// already on its way, an account gone) or no answer at all is the notice: the core leaves the line of times
+/// as it was then.
 pub fn retried(state: &mut State, id: &str, result: &Result<Response, String>) -> Option<String> {
     if state.retrying.as_deref() == Some(id) {
-        state.retrying = None;
+        state.retry_answered = true;
     }
     sign_in::retry_notice(result)
+}
+
+/// A list of the accounts asked after the answer to "Retry" ([`retried`]) is here, or the asking failed: the
+/// button stops turning and offers "Retry" again with what the try changed. Before the answer it changes
+/// nothing: a list asked earlier does not know the try's outcome.
+pub fn retry_listed(state: &mut State) {
+    if std::mem::take(&mut state.retry_answered) {
+        state.retrying = None;
+    }
 }
 
 /// What went wrong with a request whose good answer `is_done` knows; `None` when it went through.
@@ -5426,7 +5441,12 @@ mod tests {
             assert_eq!(retry_request(WORK), Request::RetryMailSignIn { id: WORK.into() });
             assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::None), "once while it runs");
             draw(&state, &data);
+            retry_listed(&mut state);
+            assert!(state.retrying.is_some(), "a list asked before the answer ends nothing");
             assert_eq!(retried(&mut state, WORK, &Ok(Response::Ok)), None, "its answer needs no notice");
+            assert!(state.retrying.is_some(), "turns until the list after the answer");
+            assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::None), "no second try");
+            retry_listed(&mut state);
             assert!(state.retrying.is_none());
             // A server that did not answer leaves the line of times as it was: the notice says it.
             let offline =
@@ -5461,6 +5481,7 @@ mod tests {
         // The retry's refusal comes first: the dialog still waits for its own answer.
         let refused = Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
         assert_eq!(retried(&mut state, WORK, &refused), None, "shows in the line of times");
+        retry_listed(&mut state);
         assert!(state.retrying.is_none());
         assert!(state.password.as_ref().is_some_and(|form| form.sending()), "the dialog still waits");
         // Its own answer closes it.

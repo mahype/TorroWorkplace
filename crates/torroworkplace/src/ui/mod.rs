@@ -376,7 +376,8 @@ pub enum Action {
     AskAi(Vec<(accounts::Asked, Request)>),
     /// "Retry" of the failing sign-in of the mail account with this id (issue #1030): send
     /// `accounts.retry_mail_sign_in` and hand the answer, as the core gave it, back to
-    /// [`accounts::retried`] only ([`Message::SignInRetried`]), then reload. The demo answers from
+    /// [`accounts::retried`] only ([`Message::SignInRetried`]), then reload; the button turns until that
+    /// load is here ([`Message::RetryListed`]). The demo answers from
     /// [`launch::demo_answer`].
     RetrySignIn(String),
     /// Ask the core to check GitHub for new releases (`apps.check_updates`, issue #411) and hand the
@@ -540,6 +541,10 @@ pub enum Message {
     /// The answer to an [`Action::RetrySignIn`] of the mail account with this id; `Err` only when no answer
     /// came.
     SignInRetried(String, Result<Response, String>),
+    /// The data of the load started after the answer to "Retry" (issue #1030): it ends the turning of the
+    /// button ([`accounts::retry_listed`]), then goes on as [`Message::Loaded`]. A load started before the
+    /// answer does not know the try's outcome, so its data leaves the button turning.
+    RetryListed(Box<Data>),
     /// The catalog of MCP servers (`extensions.list_catalog`), asked for only while the section MCP servers is
     /// open ([`Ui::reload`]): the core looks for programs on disk for it each time.
     Catalog(connections::Listing<torro_ipc::extensions::CatalogEntry>),
@@ -1684,7 +1689,19 @@ impl Ui {
             // notice, any other one is the notice.
             Message::SignInRetried(id, result) => {
                 self.notice = accounts::retried(&mut self.accounts, &id, &result);
-                return self.reload();
+                // The demo loads nothing: what it answered is all there is.
+                if self.launch.demo {
+                    accounts::retry_listed(&mut self.accounts);
+                    return self.reload();
+                }
+                return self.reload().map(|message| match message {
+                    Message::Loaded(data) => Message::RetryListed(data),
+                    other => other,
+                });
+            }
+            Message::RetryListed(data) => {
+                accounts::retry_listed(&mut self.accounts);
+                return self.update(Message::Loaded(data));
             }
             Message::Catalog(catalog) => {
                 self.data.catalog = catalog;
@@ -3661,6 +3678,31 @@ mod tests {
         let _ = ui.view();
         let _ = ui.update(Message::Loaded(Box::new(data)));
         assert!(ui.data.error.is_none(), "the next answer takes the line away");
+    }
+
+    /// Issue #1030: "Retry" of a mail account turns until the load started after the core's answer is here;
+    /// a load started before it ends nothing, so a quick second click starts no second sign-in. The demo,
+    /// which loads nothing, ends it with the answer.
+    #[test]
+    fn retry_turns_until_the_load_after_its_answer() {
+        const WORK: &str = "mail:anna@work.example.net";
+        let refused = || Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
+        let mut ui = ui(Section::Accounts);
+        let data = launch::demo_data();
+        let _ = ui.update(Message::Loaded(Box::new(data.clone())));
+        ui.accounts.retrying = Some(WORK.into());
+        let _ = ui.update(Message::SignInRetried(WORK.into(), refused()));
+        assert_eq!(ui.accounts.retrying.as_deref(), Some(WORK), "turns on after the answer");
+        let _ = ui.update(Message::Loaded(Box::new(data.clone())));
+        assert_eq!(ui.accounts.retrying.as_deref(), Some(WORK), "a load started before the answer");
+        let _ = ui.update(Message::RetryListed(Box::new(data.clone())));
+        assert_eq!(ui.accounts.retrying, None, "the load after the answer");
+        assert_eq!(ui.data.accounts, data.accounts, "and goes on as a load");
+
+        let mut demo = started(&["--demo", "--section", "accounts"]);
+        demo.accounts.retrying = Some(WORK.into());
+        let _ = demo.update(Message::SignInRetried(WORK.into(), refused()));
+        assert_eq!(demo.accounts.retrying, None);
     }
 
     #[test]

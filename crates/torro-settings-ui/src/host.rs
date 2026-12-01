@@ -474,6 +474,9 @@ pub struct Host {
     /// How many [`Message::Loaded`] and [`Message::Sent`] the host handed back and has not seen
     /// again: their data is a copy of its own, which may be older by now than what it holds.
     echoes: usize,
+    /// The load started after the core answered "Retry" of a mail account (issue #1030): its list of
+    /// the accounts, or a later one's, ends the turning of the button ([`accounts::retry_listed`]).
+    retry_listed_from: Option<u64>,
     /// The state of the suite's pages while the host shows them ([`SUITE_SECTIONS`]); `None` with the
     /// main application, where the two links lead to it instead.
     suite: Option<suite::State>,
@@ -567,6 +570,7 @@ impl Host {
             announced: false,
             change: None,
             echoes: 0,
+            retry_listed_from: None,
             suite: suite.then(suite::State::default),
             // Before the core's first answer the main application counts as installed, so the app
             // passes `false`: that is a guess, which the first answer may overturn (issue #419).
@@ -1004,6 +1008,15 @@ impl Host {
         if let Some(at) = self.flight.iter().position(|(held, sent)| *held == request && *sent == generation) {
             self.flight.remove(at);
         }
+        // The list of accounts asked after the answer to "Retry" (also one that failed: what the try changed
+        // is not coming then); one asked before it does not know the try's outcome (issue #1030).
+        if request == Request::Accounts
+            && self.retry_listed_from.is_some_and(|from| generation >= from)
+            && let Some(state) = self.accounts.as_mut()
+        {
+            self.retry_listed_from = None;
+            accounts::retry_listed(state);
+        }
         let newer = self.applied.iter().any(|(held, put)| *held == request && *put > generation);
         // API and MCP opens its editor only on a list of clients that came back well.
         if request == Request::ListClients
@@ -1240,7 +1253,9 @@ impl Host {
                 }
                 // A retry that worked changed the account.
                 self.change = Some(true);
-                Outcome::Work(self.reload())
+                let load = self.reload();
+                self.retry_listed_from = Some(self.generation);
+                Outcome::Work(load)
             }
             Message::AiAnswered(asked, result) => {
                 let changes = asked.changes();
@@ -2026,6 +2041,44 @@ mod tests {
         let (loading, _) = Host::new(Arc::new(Demo::new()), sections(), vec![Request::Settings]);
         let _: Frame<'_, Message> = loading.view(SizeClass::Wide, page(), |m| m);
         assert!(!loading.loaded());
+    }
+
+    /// Issue #1030: "Retry" of a mail account turns until the host has a list of the accounts it asked
+    /// after the core's answer; a list asked before it ends nothing, so a quick second click starts no
+    /// second sign-in.
+    #[test]
+    fn retry_turns_until_the_list_asked_after_its_answer() {
+        const WORK: &str = "mail:anna@work.example.net";
+        let backend = Arc::new(Demo::new());
+        let (host, _) = Host::with_memory(backend, sections(), vec![Request::Settings], Memory::default(), true);
+        let mut host = host.with_accounts(AppId::CALENDAR, &[Group::Nextcloud, Group::Mail], true);
+        let mut accounts = crate::accounts::demo::demo_data().accounts;
+        crate::accounts::demo::fail_work_sign_in(&mut accounts, torro_ipc::SignInKind::Refused);
+        host.update::<()>(Message::Loaded(Box::new(Data { accounts: accounts.clone(), ..Data::default() })));
+        assert!(host.open("accounts"));
+        let account = |message| Message::Accounts(Box::new(message));
+        let _: Outcome<()> = host.update(account(accounts::Message::Open(WORK.into())));
+        let _: Outcome<()> = host.update(account(accounts::Message::RetrySignIn));
+        let retrying = |host: &Host| host.accounts.as_ref().and_then(|state| state.retrying.clone());
+        assert_eq!(retrying(&host).as_deref(), Some(WORK));
+
+        let list = |generation| Message::Part {
+            generation,
+            request: Box::new(Request::Accounts),
+            result: Box::new(Ok(Response::Accounts { accounts: accounts.clone() })),
+        };
+        let before = host.generation;
+        let refused = Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
+        let _: Outcome<()> = host.update(Message::SignInRetried(WORK.into(), Box::new(refused)));
+        assert_eq!(retrying(&host).as_deref(), Some(WORK), "turns on after the answer");
+        let _: Outcome<()> = host.update(list(before));
+        assert_eq!(retrying(&host).as_deref(), Some(WORK), "a list asked before the answer");
+        let _: Outcome<()> = host.update(account(accounts::Message::RetrySignIn));
+        assert_eq!(retrying(&host).as_deref(), Some(WORK));
+        let after = host.retry_listed_from.expect("the load after the answer");
+        let _: Outcome<()> = host.update(list(after));
+        assert_eq!(retrying(&host), None, "the list after the answer");
+        assert_eq!(host.retry_listed_from, None);
     }
 
     /// Issue #410: Accounts and AI follow the app's own sections, before the suite's; the host
