@@ -384,7 +384,10 @@ gerade nicht heraus) oder `missing` (auf diesem Gerät liegt keines), dazu `sinc
 letzte Versuch scheiterte). Andere Probleme (offline, Serverfehler, Zertifikat) stehen weiter nur in `problem`.
 `retry_mail_sign_in` versucht es genau einmal: Ohne lesbares Passwort liest es den Schlüsselbund so, dass das
 System fragen darf, sonst meldet es sich einmal am IMAP-Server an, auch nach einer Ablehnung. Antwort `Ok`, oder
-`auth`, `error`, `offline`, `busy`, `not-found`; die Störung bleibt. `auth` nur, wenn `sign_in` den Versuch zeigt
+`auth`, `error`, `offline`, `busy`, `not-found`; die Störung bleibt. `busy` nur, solange ein anderer Klick auf
+dasselbe Konto läuft; meldet sich gerade der Dienst selbst an, wartet der Versuch darauf. Vom Lesen des Passworts
+bis zur Antwort des Servers meldet sich nichts anderes mit dem Passwort an (Abruf, Befehle, SMTP), so erreicht ein
+abgelehntes Passwort den Server nur einmal. `auth` nur, wenn `sign_in` den Versuch zeigt
 (neues `last_attempt` oder eine andere Störung); ein Anmeldefehler, den es nicht zeigt (geändertes Zertifikat,
 abgelehnte Schlüsselbund-Abfrage ohne gespeichertes Passwort), antwortet `error` mit den Worten des Kerns. Nur ein Fehler, der die Störung bestätigt (wieder
 abgelehnt, weiter nicht lesbar oder fehlend), setzt `last_attempt`; `offline` und andere lassen es, wie es war,
