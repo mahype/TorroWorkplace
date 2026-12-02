@@ -4485,6 +4485,34 @@ pub(crate) mod tests {
         assert_eq!(RetryError::from(MailError::Offline("gone".into())).code(), "offline");
     }
 
+    /// Issue #1030: no password was saved when the account started, so it has no worker; "Retry" finds one
+    /// in the keychain now. The account starts anew with it and fetches, without another click.
+    #[tokio::test]
+    async fn a_password_found_by_retry_starts_an_account_that_had_none() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = FakeImap::start(PASSWORD).await;
+        server.add("INBOX", &fake::mail("After the password was found", 0, None), &[]);
+        let tokens = FlakyTokens::default();
+        let account = mail_account("anna@example.org", &server.endpoint);
+        store_accounts(dir.path(), &tokens.inner, &[(&account, PASSWORD)]);
+        tokens.inner.delete(&account).expect("password gone");
+        let service = service_with_tokens(dir.path(), Arc::new(tokens.clone()));
+        service.reload().await;
+        assert_eq!(sign_in_of(&info_of(&service, &account.id).await).map(|p| p.kind), Some(SignInKind::Missing));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(server.logins(), 0, "nothing runs without a password");
+
+        tokens.inner.set(&account, &Secret::new(PASSWORD)).expect("saved meanwhile");
+        service.retry_sign_in(&account.id, Reach::Suite).await.expect("read where it may ask");
+        assert_eq!(tokens.asking.load(Ordering::SeqCst), 1, "one read that may ask");
+        eventually("the mail of the started account", || async {
+            subjects(&service, &account.id).await == ["After the password was found"]
+                && sign_in_of(&info_of(&service, &account.id).await).is_none()
+        })
+        .await;
+        assert!(server.logins() >= 1);
+    }
+
     /// Issue #1030: no password saved, and the person declines the system's question: the problem
     /// stays as it was, so the answer says it (`error`, the core's words), not the line of times.
     #[tokio::test]
