@@ -1274,6 +1274,8 @@ pub(crate) mod fake {
         gmail: Arc<AtomicBool>,
         /// While `true`, partial body fetches (`BODY.PEEK[]<…>`) wait for an answer.
         chunk_gate: watch::Sender<bool>,
+        /// While `true`, every `LOGIN` waits before it is answered (and counted in `logins`).
+        login_gate: watch::Sender<bool>,
         /// Used and allowed KiB of the storage quota; while set, `QUOTA` is announced.
         quota: Arc<Mutex<Option<(u64, u64)>>>,
     }
@@ -1321,6 +1323,7 @@ pub(crate) mod fake {
                 mirror: Arc::new(Mutex::new(None)),
                 gmail: Arc::new(AtomicBool::new(false)),
                 chunk_gate: watch::Sender::new(false),
+                login_gate: watch::Sender::new(false),
                 quota: Arc::new(Mutex::new(None)),
             };
             let accepting = server.clone();
@@ -1420,6 +1423,12 @@ pub(crate) mod fake {
         /// While `held`, every partial body fetch waits; `false` lets them go on.
         pub(crate) fn hold_backup_chunks(&self, held: bool) {
             self.chunk_gate.send_replace(held);
+        }
+
+        /// While `held`, every sign-in waits for its answer; `false` lets them go on. A held `LOGIN`
+        /// shows in [`FakeImap::lines`] at once and in [`FakeImap::logins`] once answered.
+        pub(crate) fn hold_logins(&self, held: bool) {
+            self.login_gate.send_replace(held);
         }
 
         /// From the next sign-in on, announces `QUOTA` and reports `used` of `limit` KiB of storage;
@@ -1653,7 +1662,15 @@ pub(crate) mod fake {
                 let command = rest.split(' ').next().unwrap_or_default().to_ascii_uppercase();
                 self.world().lines.push(if command == "LOGIN" { format!("{tag} LOGIN …") } else { text.clone() });
                 let answer: Vec<u8> = match command.as_str() {
-                    "LOGIN" => self.login(&tag, &rest).into(),
+                    "LOGIN" => {
+                        let mut gate = self.login_gate.subscribe();
+                        while *gate.borrow_and_update() {
+                            if gate.changed().await.is_err() {
+                                break;
+                            }
+                        }
+                        self.login(&tag, &rest).into()
+                    }
                     "CAPABILITY" => format!("* CAPABILITY {}\r\n{tag} OK done", self.capabilities()).into(),
                     "NOOP" => format!("{tag} OK done").into(),
                     "LOGOUT" => {
