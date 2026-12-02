@@ -185,6 +185,16 @@ impl MailError {
         }
     }
 
+    /// The word for the core's log: the API code ([`MailError::code`]), but `keychain` for a password
+    /// the keychain did not give, which the API counts as `auth` and the log must not mix up with a
+    /// password the server refused (issue #1030).
+    pub(crate) fn log_code(&self) -> &'static str {
+        match self {
+            MailError::Keychain => "keychain",
+            other => other.code(),
+        }
+    }
+
     /// What happened, for people, in their language where the core has the words.
     pub fn message(&self) -> String {
         match self {
@@ -1428,7 +1438,7 @@ async fn run(mailbox: Arc<Mailbox>) {
             },
         };
         // The id, never a server text that could hold more: the log is not for contents.
-        eprintln!("torroworkplace: mail sync of {} stopped: {}", mailbox.id(), err.code());
+        eprintln!("torroworkplace: mail sync of {} stopped: {}", mailbox.id(), err.log_code());
         mailbox.note_failure(&err);
         if matches!(err, MailError::Auth | MailError::NoPassword) {
             // Signing in again would only be refused again, and servers lock accounts after a
@@ -1469,7 +1479,7 @@ async fn index(mailbox: Arc<Mailbox>) {
             Ok(_) => wait = mailbox.timing.retry_first,
             Err(err) => {
                 // The id and the code, never a server text: the log is not for contents.
-                eprintln!("torroworkplace: mail indexing of {} paused: {}", mailbox.id(), err.code());
+                eprintln!("torroworkplace: mail indexing of {} paused: {}", mailbox.id(), err.log_code());
                 tokio::time::sleep(wait).await;
                 wait = (wait * 2).min(mailbox.timing.retry_max);
             }
@@ -1918,7 +1928,11 @@ impl MailService {
             // The id and the code, never the keychain's words: they could name more, and a quiet read
             // that fails comes with every reload.
             if secret.is_err() {
-                eprintln!("torroworkplace: cannot read the password of {}: {}", account.id, MailError::Keychain.code());
+                eprintln!(
+                    "torroworkplace: cannot read the password of {}: {}",
+                    account.id,
+                    MailError::Keychain.log_code()
+                );
             }
             let password = match Password::read(secret) {
                 // A read that failed keeps the password the account has (issue #1030).
@@ -4483,6 +4497,16 @@ pub(crate) mod tests {
         assert_eq!(RetryError { error: MailError::Auth, shown: true }.code(), "auth");
         assert_eq!(RetryError::from(MailError::Busy).code(), "busy");
         assert_eq!(RetryError::from(MailError::Offline("gone".into())).code(), "offline");
+    }
+
+    /// Issue #1030: the log tells a password the keychain did not give (`keychain`) from one the server
+    /// refused (`auth`); the API keeps `auth` for both.
+    #[test]
+    fn the_log_names_the_keychain_where_the_api_says_auth() {
+        assert_eq!((MailError::Keychain.log_code(), MailError::Keychain.code()), ("keychain", "auth"));
+        assert_eq!(MailError::Auth.log_code(), "auth");
+        assert_eq!(MailError::NoPassword.log_code(), "auth");
+        assert_eq!(MailError::Offline("gone".into()).log_code(), "offline");
     }
 
     /// Issue #1030: no password was saved when the account started, so it has no worker; "Retry" finds one
