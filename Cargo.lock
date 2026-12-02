@@ -9102,6 +9102,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "iced",
+ "iced_test",
  "serde_json",
  "tokio",
  "torro-contacts",

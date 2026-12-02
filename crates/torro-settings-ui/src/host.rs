@@ -2043,9 +2043,43 @@ mod tests {
         assert!(!loading.loaded());
     }
 
+    /// The messages `task` gives, as the runtime hands them to `update`.
+    fn messages(task: Task<Message>) -> Vec<Message> {
+        use iced::futures::StreamExt as _;
+        let Some(stream) = iced_test::runtime::task::into_stream(task) else { return Vec::new() };
+        let actions = iced::futures::executor::block_on(stream.collect::<Vec<_>>());
+        actions
+            .into_iter()
+            .filter_map(|action| match action {
+                iced_test::runtime::Action::Output(message) => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs the work of `outcome` as the runtime would: its messages go to `host.update`, and so do
+    /// those of the work they bring, until none is left. How many messages that were.
+    fn follow(host: &mut Host, outcome: Outcome<()>) -> usize {
+        let mut work = match outcome {
+            Outcome::Work(task) => vec![task],
+            _ => Vec::new(),
+        };
+        let mut handed = 0;
+        while let Some(task) = work.pop() {
+            for message in messages(task) {
+                handed += 1;
+                assert!(handed < 1000, "the work comes to an end");
+                if let Outcome::Work(next) = host.update::<()>(message) {
+                    work.push(next);
+                }
+            }
+        }
+        handed
+    }
+
     /// Issue #1030: "Retry" of a mail account turns until the host has a list of the accounts it asked
     /// after the core's answer; a list asked before it ends nothing, so a quick second click starts no
-    /// second sign-in.
+    /// second sign-in. The answer's own reload is followed through `update`, with the demo answering.
     #[test]
     fn retry_turns_until_the_list_asked_after_its_answer() {
         const WORK: &str = "mail:anna@work.example.net";
@@ -2062,21 +2096,21 @@ mod tests {
         let retrying = |host: &Host| host.accounts.as_ref().and_then(|state| state.retrying.clone());
         assert_eq!(retrying(&host).as_deref(), Some(WORK));
 
-        let list = |generation| Message::Part {
-            generation,
+        let before = host.generation;
+        let refused = Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
+        let reload = host.update(Message::SignInRetried(WORK.into(), Box::new(refused)));
+        assert_eq!(retrying(&host).as_deref(), Some(WORK), "turns on after the answer");
+        let asked_before = Message::Part {
+            generation: before,
             request: Box::new(Request::Accounts),
             result: Box::new(Ok(Response::Accounts { accounts: accounts.clone() })),
         };
-        let before = host.generation;
-        let refused = Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
-        let _: Outcome<()> = host.update(Message::SignInRetried(WORK.into(), Box::new(refused)));
-        assert_eq!(retrying(&host).as_deref(), Some(WORK), "turns on after the answer");
-        let _: Outcome<()> = host.update(list(before));
+        let _: Outcome<()> = host.update(asked_before);
         assert_eq!(retrying(&host).as_deref(), Some(WORK), "a list asked before the answer");
         let _: Outcome<()> = host.update(account(accounts::Message::RetrySignIn));
-        assert_eq!(retrying(&host).as_deref(), Some(WORK));
-        let after = host.retry_listed_from.expect("the load after the answer");
-        let _: Outcome<()> = host.update(list(after));
+        assert_eq!(retrying(&host).as_deref(), Some(WORK), "a second click starts nothing");
+
+        assert!(follow(&mut host, reload) > 0, "the answer reloads");
         assert_eq!(retrying(&host), None, "the list after the answer");
         assert_eq!(host.retry_listed_from, None);
     }
