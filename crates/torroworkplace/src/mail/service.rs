@@ -967,6 +967,9 @@ pub(crate) struct Mailbox {
     /// One sign-in try at a time: a [`MailService::retry_sign_in`], or the worker's quiet read with the
     /// sign-in after it ([`Mailbox::read_after_wait`]).
     trying: Mutex<()>,
+    /// One "Retry" at a time ([`MailService::retry_sign_in`]): a second click while one runs is `busy`.
+    /// A click while the worker tries ([`Mailbox::trying`]) waits for it instead.
+    retrying: Mutex<()>,
     /// `None` when the account's mail is switched off, or its store could not be opened (then
     /// `status` says why).
     store: Option<SharedStore>,
@@ -2010,6 +2013,7 @@ impl MailService {
             password: StdMutex::new(password),
             secrets: Arc::clone(&self.secrets),
             trying: Mutex::new(()),
+            retrying: Mutex::new(()),
             store,
             attachment_cache: self.dirs.as_ref().map(AttachmentCache::new),
             status: StdMutex::new(status),
@@ -2209,14 +2213,18 @@ impl MailService {
     /// ([`SignInProblem::last_attempt`], [`Status::tried`]). Whether the account shows how the try
     /// ended goes with the error ([`RetryError::shown`]). Errors:
     /// [`MailError::NotFound`] for an unknown account, one whose mail is off or one `reach` does not
-    /// see; [`MailError::Busy`] while a try of the account runs; [`MailError::Keychain`],
+    /// see; [`MailError::Busy`] while another "Retry" of the account runs (a try of the worker is waited
+    /// for, [`Mailbox::trying`]); [`MailError::Keychain`],
     /// [`MailError::NoPassword`], [`MailError::Auth`] and the others of connecting.
     pub async fn retry_sign_in(&self, id: &str, reach: Reach<'_>) -> Result<(), RetryError> {
         let mailbox = self.mailbox_of(id).await?;
         if !mailbox.within(reach) {
             return Err(MailError::NotFound.into());
         }
-        let Ok(_trying) = mailbox.trying.try_lock() else { return Err(MailError::Busy.into()) };
+        let Ok(_retrying) = mailbox.retrying.try_lock() else { return Err(MailError::Busy.into()) };
+        // The worker's quiet read and its sign-in may run: the click goes on after them, with what they
+        // found, and is no `busy` (nobody else clicked).
+        let _trying = mailbox.trying.lock().await;
         let before = mailbox.trouble();
         let shown_before = mailbox.sign_in_problem();
         let tried = match mailbox.password_state() {
@@ -4497,6 +4505,8 @@ pub(crate) mod tests {
         quiet: Arc<std::sync::atomic::AtomicUsize>,
         /// How long a read that may ask takes, in milliseconds: the system's question open meanwhile.
         asking_for: Arc<std::sync::atomic::AtomicUsize>,
+        /// How long a quiet read takes, in milliseconds.
+        quiet_for: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl TokenStore for FlakyTokens {
@@ -4514,6 +4524,8 @@ pub(crate) mod tests {
 
         fn get_quietly(&self, account: &Account) -> Result<Option<Secret>, String> {
             self.quiet.fetch_add(1, Ordering::SeqCst);
+            let slow = self.quiet_for.load(Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(u64::try_from(slow).unwrap_or(0)));
             let failed = self.failing.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
             if failed.is_ok() {
                 return Err("user interaction is not allowed".into());
@@ -4682,6 +4694,35 @@ pub(crate) mod tests {
         );
         first.await.expect("the first try ran").expect("read where it may ask");
         assert_eq!(tokens.asking.load(Ordering::SeqCst), 1, "one read that may ask, for the first click");
+    }
+
+    /// Issue #1030: a click on "Retry" while the worker reads the password quietly after its wait is no
+    /// `busy` (no other retry runs): it waits for the worker's read and then tries as always.
+    #[tokio::test]
+    async fn retry_waits_for_the_quiet_read_of_the_worker() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = FakeImap::start(PASSWORD).await;
+        server.add("INBOX", &fake::mail("After the click", 0, None), &[]);
+        let tokens = FlakyTokens::default();
+        let account = mail_account("anna@example.org", &server.endpoint);
+        store_accounts(dir.path(), &tokens.inner, &[(&account, PASSWORD)]);
+        tokens.failing.store(usize::MAX, Ordering::SeqCst);
+        let service = service_with_tokens(dir.path(), Arc::new(tokens.clone()));
+        service.reload().await;
+        assert_eq!(sign_in_of(&info_of(&service, &account.id).await).map(|p| p.kind), Some(SignInKind::Unreadable));
+
+        // The worker's next quiet read takes long; the click comes while it runs.
+        tokens.quiet_for.store(500, Ordering::SeqCst);
+        let quiet = tokens.quiet.load(Ordering::SeqCst);
+        eventually("the worker reads quietly", || async { tokens.quiet.load(Ordering::SeqCst) > quiet }).await;
+        service.retry_sign_in(&account.id, Reach::Suite).await.expect("waited for the worker, then read");
+        assert_eq!(tokens.asking.load(Ordering::SeqCst), 1, "the click read where it may ask");
+        tokens.quiet_for.store(0, Ordering::SeqCst);
+        eventually("the mail after the click", || async {
+            subjects(&service, &account.id).await == ["After the click"]
+                && sign_in_of(&info_of(&service, &account.id).await).is_none()
+        })
+        .await;
     }
 
     /// Issue #1030: once "Retry" read the password, every other account waiting for the keychain goes on
