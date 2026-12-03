@@ -1420,6 +1420,7 @@ impl PimService {
             Request::ConnectMail { .. }
             | Request::ReconfigureMail { .. }
             | Request::UpdateMailAccount { .. }
+            | Request::RetryMailSignIn { .. }
             | Request::TorroMailAccounts
             | Request::ImportTorroMailAccount { .. }
             | Request::MailFolders { .. }

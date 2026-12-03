@@ -137,6 +137,10 @@ iced ={ version = "0.14.0", features = ["canvas", "svg", "tokio"] }
 # into every app (about 0.6 MB), the fallback font of its renderer.
 iced_test = "0.14.0"
 keyring = "4.2.0"
+# Reading the keychain without a prompt on macOS (issue #1030): `SecKeychain::disable_user_interaction` around one
+# read, so the mail service can read a password again in the background without macOS asking each time. Already in
+# the build through keyring's macOS store. MIT OR Apache-2.0.
+security-framework = "3.7"
 # The file chooser of the compose window (torroinbox, E4.3): native on macOS and Windows, the XDG portal on Linux
 # (no GTK needed), asynchronous so it never blocks the window.
 rfd = "0.17.2"

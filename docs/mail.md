@@ -399,6 +399,37 @@ gefundenen Adresse und `torro-htmlview` bleiben bei „nur öffentliche Adressen
   zurückgesetztes Zertifikat heilt sich von selbst. Ein Versand meldet „Nothing was sent“. Der Kalenderteil scheitert
   dann wie bei einem nicht erreichbaren Server, noch ohne eigenen Hinweis auf das Zertifikat.
 
+## Anmeldefehler (#1030)
+
+Kommt ein Mail-Konto nicht mehr an seinen Server, weil das Passwort fehlt, nicht lesbar ist oder abgelehnt wird,
+darf das nicht still bleiben.
+
+- **Passwort lesen:** Beim Start liest der Dienst die Passwörter wie bisher, macOS darf dabei einmal fragen.
+  Jedes spätere Lesen ist still (`Vault::get_quietly`, auf macOS mit abgeschalteter Abfrage des Schlüsselbunds nur
+  für dieses eine Lesen). Die Abschaltung gilt für den ganzen Prozess, deshalb geht jeder Zugriff des Dienstes auf
+  den Schlüsselbund durch eine Sperre (`vault::with_keychain`), auch Client-Schlüssel und TorroMails Passwörter.
+  Ein Lesefehler ersetzt nie ein laufendes Konto, es behält sein Passwort.
+- **Nicht lesbar:** Das Konto bekommt trotzdem einen Worker. Er liest das Passwort still nach, zuerst nach einer
+  Minute, dann doppelt so lange bis 15 Minuten, und ruft ohne Neustart ab, sobald es lesbar ist. Das stille Lesen
+  und die erste Anmeldung danach laufen unter derselben Sperre wie „Retry“: Wartet ein Retry auf die Frage von
+  macOS, liest der Worker nicht daneben, und die Anmeldung des Retry bleibt die einzige. Auf dem Mac
+  liegen alle Passwörter in einem Eintrag (`torro-vault`): Ein Lesefehler trifft alle Konten, ein „Immer
+  erlauben“ heilt alle.
+- **Abgelehnt:** Wie bisher kein neuer Versuch von selbst, damit kein Server das Konto sperrt. Der Worker wartet,
+  bis ein Mensch „Retry“ klickt oder sich neu anmeldet.
+- **Retry** (`accounts.retry_mail_sign_in`): genau ein Versuch. Ohne lesbares Passwort ein Lesen, bei dem das
+  System fragen darf, und mit dem gelesenen Passwort eine Anmeldung; sonst nur die Anmeldung am IMAP-Server. Jede
+  Anmeldung, die der Server annimmt, beendet die Störung sofort, nicht erst nach dem ersten vollen Abruf. Scheitert
+  der Versuch, bleibt die Störung; bestätigt er sie (wieder abgelehnt, weiter nicht lesbar), sagt `last_attempt`,
+  wann. Erreicht er den Server nicht, bleibt `last_attempt`, wie es war, und nur die Antwort sagt es. Wird daraus eine andere Störung (gelesen, aber
+  abgelehnt), beginnt sie neu, ohne `last_attempt`. „Neu anmelden“ ist `accounts.connect_mail` und prüft wie die Einrichtung auch SMTP und CalDAV.
+- **Anzeige:** `accounts.list_accounts` meldet die Störung je Konto in `mail.mail.sign_in` (Art, seit wann,
+  letzter Versuch). Der Hub-Eintrag des Kerns sagt dasselbe wie die Leiste im Mail-Fenster und öffnet das
+  Mail-Fenster (`torro-inbox-mail`).
+- **Log:** Der LaunchAgent schreibt stdout und stderr nach `~/Library/Logs/TorroWorkplace/torroworkplace.log`
+  (Ordner 0700). Der Dienst leert die Datei beim Start ab 5 MiB, ein älterer LaunchAgent wird von selbst
+  umgeschrieben. Im Log stehen Kennungen und Fehlercodes, nie Passwörter oder Inhalte von Mails.
+
 ## Rechte zentral in der Steuerzentrale
 
 Die Abschnitte API und MCP der Steuerzentrale ([api.md](api.md), A.6–A.8, seit #231 getrennt) sind die
@@ -438,6 +469,7 @@ Namen nach dem Muster `bereich.verb_objekt`, MCP-Tool gleich mit `_`.
 |---|---|---|---|
 | Mail-Konto einrichten | Steuerzentrale › Accounts › Add | `accounts.connect_mail` · Admin | `accounts_connect_mail`: nimmt nur die Adresse, öffnet die Einrichtung in der Steuerzentrale; das Passwort tippt der Mensch dort (wie bei `connect_nextcloud`, Geheimnisse nie über den Agenten) |
 | Standard-Absender neuer Mails (#343) | Mail-Einstellungen › Reading & writing | `settings.set_setting` mit `mail_sender` · Admin; ein Client sieht und setzt nur Konten seiner Auswahl | `settings_set_setting` |
+| Anmeldung erneut versuchen (#1030) | Leiste über der Mail-Liste und Kontoeinstellungen: „Retry“ | `accounts.retry_mail_sign_in` · Admin | `accounts_retry_mail_sign_in`, immer mit Freigabe; „Neu anmelden“ bleibt **Never** (`connect_mail`, ein Passwort geht hinein) |
 | Zugangsdaten prüfen und speichern (#343) | Mail-Einstellungen › Accounts, im Konto › Settings: „Test credentials“, „Save connection“ | `accounts.reconfigure_mail` · Admin, nur App-Schlüssel | **Never** (Liste Punkt 5: ein Passwort geht hinein) |
 | Ordner auflisten | Mail-Seitenleiste | `mail.list_folders` · Read | `mail_list_folders` |
 | Vorschläge einer Mail (#603, [vorschlaege.md](vorschlaege.md)) | Karte über der Mail: Accept · Dismiss; Glühbirne in der Liste | `mail.list_suggestions` · Read; `mail.accept_suggestion`, `mail.dismiss_suggestion` · Write | `mail_list_suggestions`, `mail_accept_suggestion`, `mail_dismiss_suggestion` |

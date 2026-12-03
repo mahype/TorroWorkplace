@@ -15,8 +15,19 @@
 //!
 //! The keychain itself is a [`Keychain`], so the logic is tested with a map instead of the
 //! person's keychain.
+//!
+//! **Reading quietly** (issue #1030): [`Vault::get_quietly`] reads without letting the keychain ask
+//! the person (on macOS the "allow access" prompt), so a service can read a password again in the
+//! background as often as it needs. When the keychain would have to ask, the read fails and nothing
+//! is kept: the next read, quiet or not, goes to the keychain again.
+//!
+//! **One access at a time** ([`with_keychain`]): on macOS the quiet read switches the keychain's
+//! prompts off for the whole process. Every access of this process to the system keychain therefore
+//! goes through one lock, so no other read or write runs while they are off and fails with "User
+//! interaction is not allowed".
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -27,10 +38,32 @@ pub const VAULT_ENTRY: &str = "torro-vault";
 /// The version of [`Contents`] this code writes and reads.
 const VERSION: u32 = 1;
 
+/// The one access to the system keychain at a time ([`with_keychain`]).
+static KEYCHAIN: Mutex<()> = Mutex::new(());
+
+/// Runs `access`, one call of the system keychain (`keyring`, `security_framework`), while no other
+/// access of this process runs: a quiet read on macOS switches the keychain's prompts off for the
+/// whole process for as long as it runs ([`SystemKeychain`]), and another access meanwhile would fail
+/// instead of asking. Every keychain access of the process goes through here, the account secrets'
+/// ([`SystemKeychain`]) as the client keys' and TorroMail's passwords.
+///
+/// Not reentrant: `access` must not call it again, nor take a lock that is held around a call of it
+/// (such as the account secrets' lock, which the vault holds while it reads); it only talks to the
+/// keychain.
+pub fn with_keychain<T>(access: impl FnOnce() -> T) -> T {
+    let _one = KEYCHAIN.lock().unwrap_or_else(PoisonError::into_inner);
+    access()
+}
+
 /// The entries of one keychain service, by keychain account. Errors never contain a secret.
 pub trait Keychain: Send {
     /// The value under `account`; `Ok(None)` when there is no such entry.
     fn get(&self, account: &str) -> Result<Option<String>, String>;
+    /// [`Keychain::get`] without asking the person: where the keychain would show a prompt, this
+    /// fails instead. Keychains that never ask read as [`Keychain::get`] does.
+    fn get_quietly(&self, account: &str) -> Result<Option<String>, String> {
+        self.get(account)
+    }
     /// Stores `value` under `account`, replacing what was there.
     fn set(&self, account: &str, value: &str) -> Result<(), String>;
     /// Removes the entry of `account`; a missing entry is fine.
@@ -64,25 +97,50 @@ impl<K: Keychain> Vault<K> {
 
     /// The secret of account `id`, `None` when there is none.
     pub fn get(&mut self, id: &str) -> Result<Option<String>, String> {
+        self.read(id, false)
+    }
+
+    /// [`Vault::get`] without a keychain prompt ([`Keychain::get_quietly`]): what was read before is
+    /// answered from memory, anything else fails where the keychain would ask. A failed read keeps
+    /// nothing, so a later one tries again.
+    pub fn get_quietly(&mut self, id: &str) -> Result<Option<String>, String> {
+        self.read(id, true)
+    }
+
+    /// [`Vault::get`], `quietly` as [`Vault::get_quietly`].
+    fn read(&mut self, id: &str, quietly: bool) -> Result<Option<String>, String> {
         if !self.bundled {
             if let Some(known) = self.cache.get(id) {
                 return Ok(known.clone());
             }
-            let read = self.keychain.get(id)?;
+            let read = self.ask(id, quietly)?;
             self.cache.insert(id.to_string(), read.clone());
             return Ok(read);
         }
-        if let Some(secret) = self.loaded()?.get(id) {
+        if let Some(secret) = self.loaded(quietly)?.get(id) {
             return Ok(Some(secret.clone()));
         }
         if !self.looked_up.insert(id.to_string()) {
             return Ok(None);
         }
-        // An entry from before the vault: move it in, then remove it.
-        let Some(old) = self.keychain.get(id)? else { return Ok(None) };
+        // An entry from before the vault: move it in, then remove it. One that cannot be read now
+        // is looked for again next time.
+        let old = match self.ask(id, quietly) {
+            Ok(Some(old)) => old,
+            Ok(None) => return Ok(None),
+            Err(err) => {
+                self.looked_up.remove(id);
+                return Err(err);
+            }
+        };
         self.store(id, Some(old.clone()))?;
         self.forget_old(id);
         Ok(Some(old))
+    }
+
+    /// The keychain's entry `account`, `quietly` without a prompt.
+    fn ask(&self, account: &str, quietly: bool) -> Result<Option<String>, String> {
+        if quietly { self.keychain.get_quietly(account) } else { self.keychain.get(account) }
     }
 
     /// Stores `secret` for account `id`.
@@ -120,11 +178,11 @@ impl<K: Keychain> Vault<K> {
         }
     }
 
-    /// The vault's secrets, read from the keychain the first time.
-    fn loaded(&mut self) -> Result<&BTreeMap<String, String>, String> {
+    /// The vault's secrets, read from the keychain the first time (`quietly` without a prompt).
+    fn loaded(&mut self, quietly: bool) -> Result<&BTreeMap<String, String>, String> {
         let secrets = match self.secrets.take() {
             Some(secrets) => secrets,
-            None => match self.keychain.get(VAULT_ENTRY)? {
+            None => match self.ask(VAULT_ENTRY, quietly)? {
                 None => BTreeMap::new(),
                 Some(text) => parse(&text)?,
             },
@@ -135,7 +193,7 @@ impl<K: Keychain> Vault<K> {
     /// Sets (`Some`) or removes (`None`) the secret of `id` and writes the vault. When the write
     /// fails, the vault in memory stays as it was.
     fn store(&mut self, id: &str, secret: Option<String>) -> Result<(), String> {
-        let mut secrets = self.loaded()?.clone();
+        let mut secrets = self.loaded(false)?.clone();
         let changed = match secret {
             Some(secret) => secrets.insert(id.to_string(), secret.clone()).as_ref() != Some(&secret),
             None => secrets.remove(id).is_some(),
@@ -170,26 +228,46 @@ impl SystemKeychain {
     fn entry(&self, account: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(self.service, account).map_err(|err| err.to_string())
     }
-}
 
-impl Keychain for SystemKeychain {
-    fn get(&self, account: &str) -> Result<Option<String>, String> {
+    /// The entry `account`, read without taking the lock: for callers that hold it ([`with_keychain`]).
+    fn read(&self, account: &str) -> Result<Option<String>, String> {
         match self.entry(account)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(err) => Err(err.to_string()),
         }
     }
+}
+
+/// Each call is one access of the keychain at a time ([`with_keychain`]).
+impl Keychain for SystemKeychain {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        with_keychain(|| self.read(account))
+    }
+
+    /// On macOS with the keychain's prompts switched off for this one read
+    /// (`SecKeychainSetUserInteractionAllowed`): a read that would ask fails at once. The switch
+    /// holds for the whole process, so it is on only while this read runs, inside the one lock of
+    /// every keychain access ([`with_keychain`]): no other read or write of the process runs
+    /// meanwhile. Elsewhere [`Keychain::get`]: the Secret Service on Linux may still ask to unlock.
+    #[cfg(target_os = "macos")]
+    fn get_quietly(&self, account: &str) -> Result<Option<String>, String> {
+        use security_framework::os::macos::keychain::SecKeychain;
+        with_keychain(|| {
+            let _quiet = SecKeychain::disable_user_interaction().map_err(|err| err.to_string())?;
+            self.read(account)
+        })
+    }
 
     fn set(&self, account: &str, value: &str) -> Result<(), String> {
-        self.entry(account)?.set_password(value).map_err(|err| err.to_string())
+        with_keychain(|| self.entry(account)?.set_password(value).map_err(|err| err.to_string()))
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        match self.entry(account)?.delete_credential() {
+        with_keychain(|| match self.entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(err) => Err(err.to_string()),
-        }
+        })
     }
 }
 
@@ -199,12 +277,46 @@ mod tests {
 
     use super::*;
 
-    /// A keychain in memory that counts reads and can be told to refuse writes.
+    /// Issue #1030: keychain accesses of the process never overlap, so none runs while a quiet read
+    /// has the prompts switched off; the lock is free again after each, also after one that panicked.
+    #[test]
+    fn keychain_accesses_run_one_at_a_time() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let inside = Arc::new(AtomicBool::new(false));
+        let overlaps = Arc::new(AtomicUsize::new(0));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (inside, overlaps) = (Arc::clone(&inside), Arc::clone(&overlaps));
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        with_keychain(|| {
+                            if inside.swap(true, Ordering::SeqCst) {
+                                overlaps.fetch_add(1, Ordering::SeqCst);
+                            }
+                            std::thread::yield_now();
+                            inside.store(false, Ordering::SeqCst);
+                        });
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().expect("the thread ran");
+        }
+        assert_eq!(overlaps.load(Ordering::SeqCst), 0);
+        let panicked = std::thread::spawn(|| with_keychain(|| panic!("a keychain call failed hard"))).join();
+        assert!(panicked.is_err());
+        assert_eq!(with_keychain(|| 7), 7, "usable after a panic");
+    }
+
+    /// A keychain in memory that counts reads and can be told to refuse writes, or to refuse reads
+    /// that may not ask (as macOS does while access is not allowed yet).
     #[derive(Clone, Default)]
     struct Memory {
         entries: Arc<Mutex<BTreeMap<String, String>>>,
         reads: Arc<Mutex<Vec<String>>>,
         refuse_writes: Arc<Mutex<bool>>,
+        refuse_quiet: Arc<Mutex<bool>>,
     }
 
     impl Memory {
@@ -229,6 +341,13 @@ mod tests {
     impl Keychain for Memory {
         fn get(&self, account: &str) -> Result<Option<String>, String> {
             self.reads.lock().expect("reads").push(account.to_string());
+            Ok(self.lock().get(account).cloned())
+        }
+        fn get_quietly(&self, account: &str) -> Result<Option<String>, String> {
+            self.reads.lock().expect("reads").push(format!("quietly {account}"));
+            if *self.refuse_quiet.lock().expect("flag") {
+                return Err("user interaction is not allowed".into());
+            }
             Ok(self.lock().get(account).cloned())
         }
         fn set(&self, account: &str, value: &str) -> Result<(), String> {
@@ -309,6 +428,38 @@ mod tests {
             assert!(vault.delete("github:anna").is_err());
             assert_eq!(keychain.lock().get(VAULT_ENTRY).map(String::as_str), Some(text));
         }
+    }
+
+    /// Issue #1030: a quiet read that the keychain refuses keeps nothing, so the next one (quiet or
+    /// asking) goes to the keychain again; once read, quiet reads answer from memory.
+    #[test]
+    fn a_refused_quiet_read_is_tried_again_and_then_kept() {
+        let keychain = Memory::with(&[("github:anna", "old-token")]);
+        *keychain.refuse_quiet.lock().expect("flag") = true;
+        let mut vault = Vault::new(keychain.clone(), true);
+        assert!(vault.get_quietly("github:anna").is_err(), "the vault cannot be read without asking");
+        assert!(vault.get_quietly("github:anna").is_err());
+        assert_eq!(keychain.reads(), [format!("quietly {VAULT_ENTRY}"), format!("quietly {VAULT_ENTRY}")]);
+        *keychain.refuse_quiet.lock().expect("flag") = false;
+        assert_eq!(vault.get_quietly("github:anna").expect("read").as_deref(), Some("old-token"));
+        keychain.reads.lock().expect("reads").clear();
+        assert_eq!(vault.get_quietly("github:anna").expect("kept").as_deref(), Some("old-token"));
+        assert!(keychain.reads().is_empty(), "answered from memory: {:?}", keychain.reads());
+
+        // An entry from before the vault that cannot be read quietly is looked for again.
+        let keychain = Memory::with(&[(VAULT_ENTRY, r#"{"version": 1, "secrets": {}}"#), ("caldav:bob", "pw")]);
+        let mut vault = Vault::new(keychain.clone(), true);
+        vault.get("other").expect("the vault is read");
+        *keychain.refuse_quiet.lock().expect("flag") = true;
+        assert!(vault.get_quietly("caldav:bob").is_err());
+        assert_eq!(vault.get("caldav:bob").expect("asked").as_deref(), Some("pw"), "not taken for missing");
+
+        // One entry per account: a refused quiet read is not kept as "no entry".
+        let keychain = Memory::with(&[("github:anna", "token")]);
+        *keychain.refuse_quiet.lock().expect("flag") = true;
+        let mut vault = Vault::new(keychain.clone(), false);
+        assert!(vault.get_quietly("github:anna").is_err());
+        assert_eq!(vault.get("github:anna").expect("asked").as_deref(), Some("token"));
     }
 
     #[test]

@@ -49,6 +49,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use torro_core::account::vault::with_keychain;
 use torro_inbox::{AgentKind, SourceRef};
 use torro_ipc::api::{
     ASSISTANT_CLIENT, Area, BOT_CLIENT, HOOK_CLIENT, Lack, MCP_CLIENT, Operation, Rights, RightsTemplate,
@@ -101,16 +102,18 @@ impl SystemKeychain {
     }
 }
 
+/// One keychain access of the process at a time ([`torro_core::account::vault::with_keychain`]): a quiet
+/// read of the account secrets switches the keychain's prompts off meanwhile (issue #1030).
 impl KeyStore for SystemKeychain {
     fn set(&self, account: &str, key: &str) -> Result<(), String> {
-        Self::entry(account)?.set_password(key).map_err(|err| err.to_string())
+        with_keychain(|| Self::entry(account)?.set_password(key).map_err(|err| err.to_string()))
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        match Self::entry(account)?.delete_credential() {
+        with_keychain(|| match Self::entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(err) => Err(err.to_string()),
-        }
+        })
     }
 }
 

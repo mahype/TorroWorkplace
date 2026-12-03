@@ -31,6 +31,10 @@ sha2.workspace = true
 base64.workspace = true
 url.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Reading the vault without a keychain prompt (issue #1030, `vault::SystemKeychain::get_quietly`).
+security-framework.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

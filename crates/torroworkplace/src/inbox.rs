@@ -4603,6 +4603,13 @@ pub enum Trouble {
     /// Every sync failed for longer than [`crate::pim::SYNC_PROBLEM_AFTER`], for another reason
     /// than a refused sign-in (offline, server errors).
     SyncFailing,
+    /// The password of a mail account cannot be read from the keychain now (issue #1030: on macOS
+    /// access is not allowed yet, or the keychain is locked). The mail service reads it again
+    /// quietly; a click on "Retry" lets the system ask.
+    PasswordUnreadable,
+    /// No password of a mail account is stored on this device (issue #1030); signing in again
+    /// stores one. Other kinds of account say [`Trouble::SignInNeeded`] for it.
+    PasswordMissing,
 }
 
 /// Files the open approvals of `approvals` in `inbox` ([`Inbox::file_approvals`]) as of `now`,
@@ -4896,9 +4903,24 @@ pub fn reminder_body(event: &torro_pim::Event) -> String {
 }
 
 /// The entry of an account that needs the user: written by the core in its language, so trusted;
-/// opening it opens the control centre, where the account can be signed in again.
+/// opening it opens the control centre, where the account can be signed in again. A mail account
+/// whose sign-in fails (issue #1030) says what the mail window's bar says and opens the mail window,
+/// where it is retried or signed in again ([`mail_sign_in_texts`]).
 fn account_matter(check: &AccountCheck, trouble: Trouble, since: DateTime<Utc>) -> Matter {
     let account = [("account", &check.label as &dyn fmt::Display)];
+    let mail = check.account.starts_with(torro_mail::ACCOUNT_PREFIX);
+    if mail && let Some((title, body)) = mail_sign_in_texts(&check.label, trouble) {
+        return Matter {
+            thread_key: check.thread_key(),
+            kind: Kind::AccountProblem,
+            title,
+            body: Some(body),
+            link: Some(Link::App { app: AppId::INBOX_MAIL.window_class.to_string() }),
+            actions: Vec::new(),
+            untrusted: false,
+            since,
+        };
+    }
     let (title, body) = match trouble {
         Trouble::SignInRefused => (
             trf("Sign-in to {account} was refused", &account),
@@ -4915,6 +4937,11 @@ fn account_matter(check: &AccountCheck, trouble: Trouble, since: DateTime<Utc>) 
             ),
             tr("Calendars and tasks show what was synced last. Check the connection, or open Accounts."),
         ),
+        // Only mail accounts have these, and they took the branch above.
+        Trouble::PasswordUnreadable | Trouble::PasswordMissing => (
+            trf("Sign in to {account} again", &account),
+            tr("This device has no valid sign-in for the account. Sign in again under Accounts."),
+        ),
     };
     Matter {
         thread_key: check.thread_key(),
@@ -4927,6 +4954,22 @@ fn account_matter(check: &AccountCheck, trouble: Trouble, since: DateTime<Utc>) 
         untrusted: false,
         since,
     }
+}
+
+/// Title and text of a mail account at `address` whose sign-in fails with `trouble` (issue #1030): a
+/// refused, unreadable or missing password, in the words of the mail window's bar
+/// ([`torro_settings_ui::accounts::sign_in::title`] and `explanation`, the one source of both), so the
+/// hub's entry never says other than the bar. `None` for any other trouble.
+pub fn mail_sign_in_texts(address: &str, trouble: Trouble) -> Option<(String, String)> {
+    use torro_ipc::SignInKind;
+    use torro_settings_ui::accounts::sign_in;
+    let kind = match trouble {
+        Trouble::SignInRefused => SignInKind::Refused,
+        Trouble::PasswordUnreadable => SignInKind::Unreadable,
+        Trouble::PasswordMissing => SignInKind::Missing,
+        Trouble::SignInNeeded | Trouble::SyncFailing => return None,
+    };
+    Some((sign_in::title(kind, address), sign_in::explanation(kind).to_string()))
 }
 
 /// Brings the core's entries whose thread key starts with `family` in line with `matters`, all
@@ -7637,6 +7680,41 @@ pub(crate) mod tests {
                 ("r-b".to_string(), ReminderAnswer::Snoozed { until: at(10, 5) })
             ]
         );
+    }
+
+    /// Issue #1030: a mail account whose sign-in fails says what the mail window's bar says and
+    /// opens the mail window; its other troubles keep the texts of every account.
+    #[test]
+    fn a_mail_sign_in_problem_reads_as_the_bar_and_opens_the_mail_window() {
+        let mail = |trouble| {
+            let check = AccountCheck {
+                account: "mail:anna@example.org".into(),
+                label: "anna@example.org".into(),
+                health: problem(trouble, at(8, 0)),
+            };
+            account_matter(&check, trouble, at(8, 0))
+        };
+        let address = [("address", &"anna@example.org" as &dyn fmt::Display)];
+        let refused = mail(Trouble::SignInRefused);
+        assert_eq!(refused.title, trf("Sign-in to {address} refused", &address));
+        assert_eq!(refused.link, Some(Link::App { app: AppId::INBOX_MAIL.window_class.into() }));
+        assert!(!refused.untrusted, "written by the core");
+        assert_eq!(mail(Trouble::PasswordUnreadable).title, trf("Password for {address} can't be read", &address));
+        assert_eq!(mail(Trouble::PasswordMissing).title, trf("No password saved for {address}", &address));
+        // The words come from the bar's own source, title and sentence alike.
+        use torro_settings_ui::accounts::sign_in;
+        for (trouble, kind) in [
+            (Trouble::SignInRefused, torro_ipc::SignInKind::Refused),
+            (Trouble::PasswordUnreadable, torro_ipc::SignInKind::Unreadable),
+            (Trouble::PasswordMissing, torro_ipc::SignInKind::Missing),
+        ] {
+            let matter = mail(trouble);
+            assert_eq!(matter.title, sign_in::title(kind, "anna@example.org"));
+            assert_eq!(matter.body.as_deref(), Some(sign_in::explanation(kind)));
+        }
+        let untrusted = mail(Trouble::SignInNeeded);
+        assert_eq!(untrusted.title, trf("Sign in to {account} again", &[("account", &"anna@example.org")]));
+        assert_eq!(untrusted.link, Some(Link::App { app: AppId::WORKPLACE.binary.into() }));
     }
 
     #[test]

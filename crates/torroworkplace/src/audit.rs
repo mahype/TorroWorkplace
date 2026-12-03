@@ -575,7 +575,7 @@ pub fn ids(request: &Request) -> Vec<String> {
         Request::SetModelEnabled { account: name, enabled, .. } => {
             vec![account(name), id("enabled", if *enabled { "true" } else { "false" })]
         }
-        Request::UpdateMailAccount { id: name, .. } => vec![account(name)],
+        Request::UpdateMailAccount { id: name, .. } | Request::RetryMailSignIn { id: name } => vec![account(name)],
         // The assistant (task C.1): the conversation as the core made it, and for a message the
         // engine (decision 5: the log says which engine the assistant used), never a text, a title
         // or a model's name.

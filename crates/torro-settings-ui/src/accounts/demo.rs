@@ -18,7 +18,7 @@ use torro_inbox::item::SourceHealth;
 use torro_inbox::{SourceInfo, SourceRef};
 use torro_ipc::{
     AccountInfo, AiServer, FolderChoice, MailView, NtfyTopicView, NtfyView, OpenRoleView, Request, Response,
-    ServerService, ServiceState, TorroMailAccount,
+    ServerService, ServiceState, SignInKind, SignInProblem, TorroMailAccount,
 };
 use torro_mail::{Endpoint, MailSettings, Notify, Role, Security, Services};
 use torro_ntfy::NtfyError;
@@ -523,7 +523,7 @@ fn mail_account(address: &str, server: &str, last_sync: DateTime<Utc>) -> Accoun
         caldav: None,
         settings: MailSettings::default(),
         open_roles: Vec::new(),
-        mail: ServiceState { last_sync: Some(last_sync), problem: None },
+        mail: ServiceState { last_sync: Some(last_sync), problem: None, ..Default::default() },
         calendars: None,
         trusted_certificates: Vec::new(),
     };
@@ -566,7 +566,8 @@ fn mailbox_account(now: DateTime<Utc>) -> AccountInfo {
                 FolderChoice { name: "Sent Items".into(), path: "INBOX.Sent Items".into() },
             ],
         }];
-        mail.calendars = Some(ServiceState { last_sync: Some(now - Duration::minutes(9)), problem: None });
+        mail.calendars =
+            Some(ServiceState { last_sync: Some(now - Duration::minutes(9)), problem: None, ..Default::default() });
     }
     account
 }
@@ -584,6 +585,40 @@ fn work_mail_account(now: DateTime<Utc>) -> AccountInfo {
         mail.trusted_certificates = vec![DEMO_FINGERPRINT.into()];
     }
     account
+}
+
+/// A demo mail account at `address` whose sign-in fails as `kind` (issue #1030): since 08:12 of the day of `now`
+/// (or 40 minutes ago before then), last fetched seven minutes before that, with the problem in the account's
+/// state as the core reports it. For the demo states of the mail window and the settings.
+pub fn failing_mail_account(address: &str, server: &str, kind: SignInKind, now: DateTime<Utc>) -> AccountInfo {
+    let morning = Local::now().date_naive().and_hms_opt(8, 12, 0).and_then(|at| at.and_local_timezone(Local).single());
+    let since = morning.map(|at| at.with_timezone(&Utc)).filter(|at| *at < now).unwrap_or(now - Duration::minutes(40));
+    let last_sync = since - Duration::minutes(7);
+    let mut account = mail_account(address, server, last_sync);
+    let problem = match kind {
+        SignInKind::Refused => tr("Password was refused"),
+        SignInKind::Unreadable => tr("The password cannot be read from the keychain."),
+        SignInKind::Missing => tr("Sign in again: no password is stored on this device"),
+    }
+    .to_string();
+    if let AccountState::Connected { problem: state_problem, .. } = &mut account.state {
+        *state_problem = Some(problem.clone());
+    }
+    if let Some(mail) = account.mail.as_mut() {
+        mail.mail.problem = Some(problem);
+        mail.mail.sign_in = Some(SignInProblem { kind, since, last_attempt: None });
+    }
+    account
+}
+
+/// The demo's second mail account (anna@work.example.net) failing to sign in as `kind` (issue #1030), in
+/// place of its server that does not answer: what the control centre's states `mail-detail-refused` and
+/// `mail-detail-unreadable` show.
+pub fn fail_work_sign_in(accounts: &mut [AccountInfo], kind: SignInKind) {
+    let now = Utc::now();
+    if let Some(account) = accounts.iter_mut().find(|account| account.id == "mail:anna@work.example.net") {
+        *account = failing_mail_account("anna@work.example.net", "imap.work.example.net", kind, now);
+    }
 }
 
 /// The models the demo's AI account offers (task S.31), as OpenRouter lists them: open models with

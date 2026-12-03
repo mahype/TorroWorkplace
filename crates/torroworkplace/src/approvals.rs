@@ -1982,6 +1982,10 @@ pub fn summary(request: &Request, facts: &Facts) -> String {
             *subscribed,
         ),
         Request::RemoveAccount { id } => trf("Remove the account {account}", &[("account", &named(id))]),
+        // The account by its label as the core knows it (issue #1030).
+        Request::RetryMailSignIn { id } => {
+            trf("Try the sign-in of the mail account {account} again", &[("account", &named(id))])
+        }
         Request::UpdateMailAccount {
             id,
             sender_name,

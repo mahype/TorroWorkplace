@@ -236,14 +236,18 @@ impl ForeignSecrets for SystemForeignSecrets {
         }
     }
 
+    /// One keychain access of the process at a time ([`torro_core::account::vault::with_keychain`]): a
+    /// quiet read of the core's own secrets switches the keychain's prompts off meanwhile (issue #1030).
     #[cfg(any(target_os = "macos", windows))]
     fn password(&self, id: &str) -> Result<Option<Secret>, String> {
-        let entry = keyring::Entry::new(SERVICE, id).map_err(|err| err.to_string())?;
-        match entry.get_password() {
-            Ok(password) => Ok(Some(Secret::new(password))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(err) => Err(err.to_string()),
-        }
+        torro_core::account::vault::with_keychain(|| {
+            let entry = keyring::Entry::new(SERVICE, id).map_err(|err| err.to_string())?;
+            match entry.get_password() {
+                Ok(password) => Ok(Some(Secret::new(password))),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(err) => Err(err.to_string()),
+            }
+        })
     }
 }
 

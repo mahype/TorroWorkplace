@@ -2338,6 +2338,8 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("Connect the Nextcloud at {server}", "Nextcloud unter {server} verbinden"),
     ("Connect a GitHub account", "Ein GitHub-Konto verbinden"),
     ("Remove the account {account}", "Konto {account} entfernen"),
+    // Retrying the sign-in of a mail account (issue #1030)
+    ("Try the sign-in of the mail account {account} again", "Anmeldung beim Mailkonto {account} erneut versuchen"),
     ("Sync all accounts", "Alle Konten synchronisieren"),
     ("Change the setting {key} to {value}", "Einstellung {key} auf {value} ändern"),
     ("Replace all settings", "Alle Einstellungen ersetzen"),
@@ -3116,6 +3118,87 @@ pub(super) static TABLE: &[(&str, &str)] = &[
         "Outlook.com und Microsoft 365 bieten kein CalDAV, deshalb kann Torro Workplace ihre Kalender nicht zeigen.",
     ),
     ("Password was refused", "Passwort wurde abgelehnt"),
+    // A mail account whose sign-in fails (issue #1030): the core's errors and the hub's entry, as the
+    // mail window's bar says it.
+    ("A sign-in of this account is being tried already.", "Für dieses Konto läuft schon ein Anmeldeversuch."),
+    ("No password saved for {address}", "Kein Passwort für {address} gespeichert"),
+    ("Password for {address} can't be read", "Passwort für {address} nicht lesbar"),
+    ("Sign-in to {address} refused", "Anmeldung bei {address} abgelehnt"),
+    (
+        "The mail server no longer accepts the saved password, so no new mail arrives. Usually the password was changed or an app password was revoked.",
+        "Der Mailserver nimmt das gespeicherte Passwort nicht mehr an. Deshalb kommen keine neuen Mails an. Meist wurde das Passwort geändert oder ein App-Passwort zurückgezogen.",
+    ),
+    ("The password cannot be read from the keychain.", "Das Passwort lässt sich nicht aus dem Schlüsselbund lesen."),
+    (
+        "The password could not be saved in the keychain. Choose “Always Allow” when macOS asks, and try again.",
+        "Das Passwort ließ sich nicht im Schlüsselbund speichern. Wähle in der Abfrage von macOS „Immer erlauben“ und versuche es noch einmal.",
+    ),
+    (
+        "The password could not be saved in the keychain. Choose “Unlock” when the system asks, and try again.",
+        "Das Passwort ließ sich nicht im Schlüsselbund speichern. Wähle in der Abfrage des Systems „Entsperren“ und versuche es noch einmal.",
+    ),
+    (
+        "This device has no password for the account, so no new mail arrives.",
+        "Auf diesem Gerät ist kein Passwort für das Konto gespeichert. Deshalb kommen keine neuen Mails an.",
+    ),
+    (
+        "Torro Workplace can't get the password from the keychain right now, so no new mail arrives. Click “Retry” and choose “Always Allow” when macOS asks.",
+        "Torro Workplace kommt gerade nicht an das Passwort im Schlüsselbund. Deshalb kommen keine neuen Mails an. Klicke auf „Erneut versuchen“ und wähle in der Abfrage von macOS „Immer erlauben“.",
+    ),
+    (
+        "Torro Workplace can't get the password from the keychain right now, so no new mail arrives. Click “Retry” and choose “Unlock” when the system asks.",
+        "Torro Workplace kommt gerade nicht an das Passwort im Schlüsselbund. Deshalb kommen keine neuen Mails an. Klicke auf „Erneut versuchen“ und wähle in der Abfrage des Systems „Entsperren“.",
+    ),
+    // The mail window's bar, the account field and menu, and the account's page for a failing sign-in (issue
+    // #1030), as the design draft says it.
+    ("Sign-in refused", "Anmeldung abgelehnt"),
+    ("Password can't be read", "Passwort nicht lesbar"),
+    ("No password saved", "Kein Passwort gespeichert"),
+    ("{status} · since {time}", "{status} · seit {time}"),
+    ("Since {time}", "Seit {time}"),
+    ("last fetched {last}", "letzter Abruf {last}"),
+    ("Tried again at {time}: refused again", "Erneut versucht um {time}: wieder abgelehnt"),
+    ("Tried again at {time}: password still can't be read", "Erneut versucht um {time}: Passwort weiter nicht lesbar"),
+    ("Tried again at {time}: still no password saved", "Erneut versucht um {time}: weiter kein Passwort gespeichert"),
+    ("Waiting for macOS to ask", "Warte auf die Abfrage von macOS"),
+    ("Waiting for the system to ask", "Warte auf die Abfrage des Systems"),
+    ("Checking the connection", "Verbindung wird geprüft"),
+    ("Trying", "Wird versucht"),
+    ("Sign in again", "Neu anmelden"),
+    ("Retry all", "Alle erneut versuchen"),
+    ("No mail arrives for {count} accounts", "Bei {count} Konten kommen keine Mails an"),
+    (
+        "If macOS asks about the keychain, choose “Always Allow”.",
+        "Fragt macOS nach dem Schlüsselbund, wähle „Immer erlauben“.",
+    ),
+    (
+        "If the system asks about the keychain, choose “Unlock”.",
+        "Fragt das System nach dem Schlüsselbund, wähle „Entsperren“.",
+    ),
+    ("{address} is connected again", "{address} ist wieder verbunden"),
+    ("All accounts are connected again", "Alle Konten sind wieder verbunden"),
+    ("New mail is fetched again.", "Neue Mails werden wieder abgerufen."),
+    ("Close notice", "Hinweis schließen"),
+    ("Sign-in failing for 1 account", "Anmeldung bei 1 Konto gestört"),
+    ("Sign-in failing for {count} accounts", "Anmeldung bei {count} Konten gestört"),
+    // The dialog "Sign in again" (issue #1030, draft 5), also "Change password".
+    (
+        "Enter the password for {address}. The account stays, with all its mail and settings.",
+        "Gib das Passwort für {address} ein. Das Konto bleibt erhalten, mit allen Mails und Einstellungen.",
+    ),
+    ("User {login} · Server {server}", "Benutzer {login} · Server {server}"),
+    (
+        "If your provider uses app passwords, enter the app password here.",
+        "Nutzt dein Anbieter App-Passwörter, gib hier das App-Passwort ein.",
+    ),
+    ("Show password", "Passwort anzeigen"),
+    ("Sign in", "Anmelden"),
+    ("Enter the password first.", "Gib zuerst das Passwort ein."),
+    ("Signing in", "Wird angemeldet"),
+    (
+        "The server refused this password. Check it and try again.",
+        "Der Server hat dieses Passwort abgelehnt. Prüfe es und versuche es noch einmal.",
+    ),
     ("The server cannot be reached.", "Der Server ist nicht erreichbar."),
     // Problem of the demo accounts in the settings (issue #546)
     ("The server did not answer", "Der Server hat nicht geantwortet"),
