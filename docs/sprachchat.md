@@ -16,9 +16,12 @@ Der Sprachchat läuft streng nacheinander (`crates/torroassistant/src/voice/list
 3. Die **KI** bekommt den vollen Prompt und antwortet.
 4. **Vorlesen** Satz für Satz (`assistant.speak_answer`, Pocket, Qwen oder OpenAI).
 
-Beim Vorlesen ist das Mikrofon zu, danach folgen 300 ms Pause (`Listener::quiet`, Feld `pause`); das Gespräch endet nach 8 s
-Schweigen (`TALK_WAIT_SECONDS`). Das ist sicher, der Assistent hört sich nicht selbst, hat aber drei Nachteile: Es dauert
-lange bis zur Antwort, man kann ihn nicht unterbrechen, und eine Denkpause („ähm“, „warte mal kurz“) beendet den Satz.
+Ein Gespräch per Stimme hält seit [#1023](https://github.com/mahype/TorroWorkplace/issues/1023) ein Mikrofon vom Start
+bis zum Ende offen, auch beim Erkennen, Nachdenken und Vorlesen, mit oder ohne laufende Echo-Unterdrückung. Der Ton spielt
+nur beim Start und beim Ende, nie vor einem Satz. Wer weiterspricht, unterbricht die Antwort, die gerade entsteht oder
+vorgelesen wird (ohne „Speak answers“ läuft sie zu Ende), und das Gesagte kommt als nächste Nachricht an. Das Gespräch endet nach 5 Minuten Schweigen (`TALK_WAIT_SECONDS`, 300 s), mit einem Schlusswort
+oder mit „End talk“. Nur beim Warten auf das Weckwort ist das Mikrofon beim Vorlesen ohne Echo-Unterdrückung zu, danach
+folgen 300 ms Pause (`Listener::quiet`, Feld `pause`).
 
 ## Zielbild
 
@@ -78,7 +81,8 @@ Zwei Entscheidungen lässt das Konzept bewusst den Plänen:
   den Hörer weiter, ohne neuen Zugang von außen und ohne Platte. Der Hörer rechnet den Ton aus jedem Mikrofonblock
   heraus (`voice/echo.rs`). Kommt eine Referenz (in den letzten 300 ms), bleibt das Mikrofon beim Vorlesen offen,
   auch während der eigenen Antwort (spricht die Person dabei, unterbricht sie ihn, siehe #835);
-  sonst bleibt es zu wie bisher. Ohne Einstellung. Geprüft mit `hey_torro.wav` als Vorlesen in einem gerechneten
+  sonst bleibt es beim Warten auf das Weckwort zu wie bisher, in einem Gespräch per Stimme dagegen offen (Regel 7).
+  Ohne Einstellung. Geprüft mit `hey_torro.wav` als Vorlesen in einem gerechneten
   Raum (Echo nach 30, 60 und 90 ms): Der Hörer hört darin keine Sprache, die Person darüber aber schon.
 - **Satzende nach Sinn (#836), entschieden.** Smart Turn v3 von Pipecat (32 MB ungepackt: die gepackte Fassung mit 8,7 MB rechnet tract falsch, gegen onnxruntime geprüft; ONNX auf tract, Deutsch und Englisch)
   hört am Tonfall, ob ein Satz fertig ist, Regeln lesen den vorab erkannten Text; der Text gewinnt, wo er mehr sagt
@@ -129,9 +133,14 @@ Sie gelten für jedes Issue dieses Konzepts.
    prüft danach mit `torro-api-review`.
 6. **Texte englisch über `tr()`.** Die deutschen Übersetzungen trägt nur die Koordination in
    `crates/torro-core/src/i18n/de.rs` ein; jedes Issue nennt seine Texte im Bericht.
-7. **Kein Selbstgespräch:** Seine eigene Stimme löst nie einen Satz aus. Mit laufender Echo-Unterdrückung (#834) wird
-   sie aus dem Mikrofon herausgerechnet, das offen bleibt; läuft sie nicht, ist das Mikrofon beim Vorlesen zu wie
-   früher.
+7. **Kein Selbstgespräch, so weit möglich:** Mit laufender Echo-Unterdrückung (#834) wird seine eigene Stimme aus dem
+   Mikrofon herausgerechnet. In einem Gespräch per Stimme bleibt das Mikrofon auch ohne laufende Echo-Unterdrückung
+   offen (Entscheidung von Sven, #1023, bewusst offen, später ggf. restriktiver): Über Lautsprecher kann er sich dann
+   selbst unterbrechen, mit Kopfhörer nicht. Ein Satz, der fällt, während etwas anderes ohne Echo-Unterdrückung
+   vorgelesen wird, wird verworfen. Wurde etwas vorgelesen, während niemand das offene Mikrofon las (Erkennen, Warten),
+   wird auch das dabei Aufgenommene verworfen, weil die Unterdrückung es nachträglich nicht herausrechnen kann. Beim
+   Warten auf das Weckwort ist das Mikrofon beim Vorlesen ohne
+   Echo-Unterdrückung zu wie früher.
 
 ## Wellen
 
