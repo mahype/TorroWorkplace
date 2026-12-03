@@ -8860,6 +8860,7 @@ dependencies = [
  "psl",
  "roxmltree 0.21.1",
  "schemars",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -9101,6 +9102,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "iced",
+ "iced_test",
  "serde_json",
  "tokio",
  "torro-contacts",

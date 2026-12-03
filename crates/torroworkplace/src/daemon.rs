@@ -340,6 +340,8 @@ pub(crate) fn hand_over_fn(quit: mpsc::UnboundedSender<()>) -> Arc<dyn Fn(PathBu
 /// Runs the service until it is told to quit. `headless` skips the tray icon; `takeover` (`daemon
 /// --takeover`, [`TAKEOVER`]) waits for a running service that is handing over to end first.
 pub fn run(headless: bool, takeover: bool) -> ExitCode {
+    // Before the first line of this run goes to the log (issue #1030).
+    crate::settings_service::trim_service_log();
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(err) => {
@@ -1291,6 +1293,7 @@ fn describe(request: &Request) -> String {
         Request::ConnectMail { .. } => "connect mail".into(),
         Request::ReconfigureMail { .. } => "check or change mail connection".into(),
         Request::UpdateMailAccount { .. } => "update mail account".into(),
+        Request::RetryMailSignIn { .. } => "retry mail sign-in".into(),
         Request::TorroMailAccounts => "torromail accounts".into(),
         Request::ImportTorroMailAccount { .. } => "import torromail account".into(),
         // Never the address or the key (task KI.1a).

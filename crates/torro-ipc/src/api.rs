@@ -1861,6 +1861,7 @@ impl Request {
             Request::Sync => &SYNC,
             Request::Accounts => &LIST_ACCOUNTS,
             Request::RemoveAccount { .. } => &REMOVE_ACCOUNT,
+            Request::RetryMailSignIn { .. } => &RETRY_MAIL_SIGN_IN,
             Request::CalendarCollections => &LIST_CALENDARS,
             Request::Events { .. } => &LIST_EVENTS,
             Request::SaveEvent { .. } => &SAVE_EVENT,
@@ -2375,6 +2376,7 @@ pub static CATALOGUE: &[&Command] = &[
     &CONNECT_MAIL,
     &RECONFIGURE_MAIL,
     &UPDATE_MAIL_ACCOUNT,
+    &RETRY_MAIL_SIGN_IN,
     &LIST_TORROMAIL_ACCOUNTS,
     &IMPORT_TORROMAIL_ACCOUNT,
     &CONNECT_AI,
@@ -3963,6 +3965,22 @@ static UPDATE_MAIL_ACCOUNT: Command = Command {
                   the folder for a role the server left open and how the person writes mail (`format`: `html` or \
                   `plain`). Only the fields given change; servers and password never. Always waits for the \
                   person's approval.",
+};
+
+// Admin like every change of an account, so an agent waits for the person's approval (issue #1030). No
+// secret goes in or out: a new password is `accounts.connect_mail`, which agents never reach.
+static RETRY_MAIL_SIGN_IN: Command = Command {
+    name: "accounts.retry_mail_sign_in",
+    area: Area::Accounts,
+    access: Access::Admin,
+    mcp: Mcp::Tool,
+    description: "Tries the sign-in of a mail account (`mail:<address>` from list_accounts) once now, when its mail \
+                  part shows `sign_in` (refused, unreadable or missing password): reads the stored password from \
+                  the keychain again, where the system may ask the person, or signs in to the IMAP server exactly \
+                  once. Changes no password. Fails with `auth` while the problem stays, `error` when something \
+                  else stopped it (the server's certificate changed), `offline`, or `busy` only while another \
+                  \"Retry\" of the account runs (a sign-in of the background fetch is waited for). Always waits \
+                  for the person's approval.",
 };
 
 // Read access: it shows what the separate TorroMail app stored (addresses, servers, user names),
@@ -7725,6 +7743,7 @@ mod tests {
             },
             Request::TorroMailAccounts,
             Request::ImportTorroMailAccount { id: "4c1d".into() },
+            Request::RetryMailSignIn { id: "mail:anna@mailbox.org".into() },
             Request::UpdateMailAccount {
                 format: None,
                 id: "mail:anna@mailbox.org".into(),
