@@ -1,6 +1,6 @@
 # Befunde
 
-Grundlage: die Bilder in [`screenshots/`](screenshots/) (Demo-Daten, ohne Fenster), die Designregeln im Skill `torro-design` und `docs/settings.md`.
+Grundlage: die Screenshots des Audits (Demo-Daten, ohne Fenster; nur in der Historie, Commit `9a5445e8`, Auswahl in [Issue #968](https://github.com/mahype/TorroWorkplace/issues/968)), die Designregeln im Skill `torro-design` und `docs/settings.md`.
 Bewertet wird nach den Kriterien aus Issue #968: Informationsarchitektur, Progressive Disclosure, kognitive Last, Konsistenz (Begriffe, Abstände,
 Typografie), Gruppierung, Defaults, Suche, Rückmeldung/Fehler, Barrierefreiheit/Tastatur, Responsivität.
 
@@ -38,7 +38,7 @@ Die Zahlen: **40 Seiten** (dazu Zustände und Unterseiten) in 6 Bereichen, **4 B
 
 ## 2. Querschnittsbefunde
 
-Je Befund: Ist-Zustand · Begründung · Vorschlag. Bilder zeigen die Stelle.
+Je Befund: Ist-Zustand · Begründung · Vorschlag. Die genannten Bilddateien zeigen die Stelle (nur in der Historie, Commit `9a5445e8`).
 
 ### F-01 · Steuerzentrale: elf Abschnitte in einer flachen Liste
 **Schwere** mittel · **Prio** P2 · **Aufwand** S–M · **Entscheidung** E-01
@@ -47,9 +47,9 @@ Ist: Overview, Accounts, AI, API clients, MCP clients, MCP servers, Approvals, W
 „Approvals“ ist eine Arbeitsliste, „Overview“ ein Dashboard, der Rest Einstellungen.
 Begründung: Elf gleichrangige Einträge verlangen Suchen durch Lesen; Verwandtes (Konten/KI/MCP-Server einrichten; API-/MCP-Clients/Freigaben zugriffsbezogen) steht nicht beieinander,
 General steht nicht dort, wo man es als Letztes der „Rechner“-Seiten erwartet.
-Vorschlag: drei leise Gruppentitel (Connect · Access · This computer), siehe [Mockup M1](mockups/m1-control-centre-navigation.png).
+Vorschlag: drei leise Gruppentitel (Connect · Access · This computer), siehe [Mockup M1](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815).
 
-<img src="screenshots/cc/section-accounts_dark_wide.png" width="520">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/cc/section-accounts_dark_wide.png`*
 
 ### F-02 · In Apps: zwei Navigationsspalten neben dem Inhalt
 **Schwere** mittel · **Prio** P1–P2 · **Aufwand** M · **Entscheidung** keine (Muster existiert in Mail)
@@ -58,9 +58,9 @@ Ist: Öffnet man das Zahnrad, bleibt die ganze App-Seitenleiste stehen (Kalender
 daneben die Abschnittsliste der Einstellungen. Auf 1600 px bleiben rund 55 % für die Seite; auf 800 px (mittel) wird es eng.
 Begründung: Zwei Listen verlangen zwei Orientierungen („wo bin ich in der App, wo in den Einstellungen?“). Mini-Monat und Ansichten haben in den Einstellungen keine Funktion.
 #210 hat „im selben Fenster, zurück genau dorthin“ entschieden, nicht „App-Navigation bleibt voll sichtbar“.
-Vorschlag: Beim Öffnen der Einstellungen klappt die App-Seitenleiste zur Leiste ein (Mail zeigt es schon so), Zustand wird beim Schließen wiederhergestellt. [Mockup M3](mockups/m3-calendar-one-navigation.png).
+Vorschlag: Beim Öffnen der Einstellungen klappt die App-Seitenleiste zur Leiste ein (Mail zeigt es schon so), Zustand wird beim Schließen wiederhergestellt. [Mockup M3](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815).
 
-<img src="screenshots/calendar/settings-reminders_dark_wide.png" width="520"> <img src="screenshots/assistant/settings-access_dark_wide.png" width="520">
+*Bilder (nur in der Historie, Commit `9a5445e8`): `screenshots/calendar/settings-reminders_dark_wide.png`, `screenshots/assistant/settings-access_dark_wide.png`*
 
 ### F-03 · Seiten mit einer Zeile oder einem Schalter
 **Schwere** mittel · **Prio** P2 · **Aufwand** S–M
@@ -68,9 +68,9 @@ Vorschlag: Beim Öffnen der Einstellungen klappt die App-Seitenleiste zur Leiste
 Ist: Kalender › **Night** (eine Zeile „From … Until …“) und **Working hours** (dito); Hub › **Notifications** (ein Schalter „Quiet during busy events“);
 Assistent › **Skills** enthält neben zwei Skills einen Hinweis „Tools moved to the control centre“.
 Begründung: Jede dieser Seiten kostet einen Eintrag in der Liste und einen Klick, bringt aber kaum Inhalt. Die Reiter-Regel (mehr als drei Gruppen → Reiter) hat hier ein Gegenstück: **weniger als drei Zeilen → keine eigene Seite**.
-Vorschlag: Kalender „Reminders and time“ mit Reitern Reminders · Working hours · Night; Hub „General“ nimmt Notifications auf. [M3](mockups/m3-calendar-one-navigation.png), [M4](mockups/m4-hub-sources-accounts.png).
+Vorschlag: Kalender „Reminders and time“ mit Reitern Reminders · Working hours · Night; Hub „General“ nimmt Notifications auf. [M3](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815), [M4](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815).
 
-<img src="screenshots/calendar/settings-night_dark_wide.png" width="400"> <img src="screenshots/hub/settings-notifications_dark_wide.png" width="400">
+*Bilder (nur in der Historie, Commit `9a5445e8`): `screenshots/calendar/settings-night_dark_wide.png`, `screenshots/hub/settings-notifications_dark_wide.png`*
 
 ### F-04 · Dieselben Konten an vielen Orten; im Hub doppelt in einer App
 **Schwere** mittel · **Prio** P2 · **Aufwand** M · **Entscheidung** E-04
@@ -78,9 +78,9 @@ Vorschlag: Kalender „Reminders and time“ mit Reitern Reminders · Working ho
 Ist: Die Kontenliste mit „Add … account…“ gibt es in der Steuerzentrale, im Kalender, in Aufgaben, im Hub und in Mail (jeweils eine andere Teilmenge der Anbieter); im Hub außerdem als
 „Sources“ (Schalter je Konto) **und** „Accounts“ (Liste derselben Konten). Die Seite „AI“ in Mail und Assistent wiederholt die KI-Konten der Steuerzentrale.
 Begründung: #410 hat das so entschieden („jede App verbindet ihre Konten selbst“) – der Preis ist Wiederholung. Der Hub setzt sie auf die Spitze.
-Vorschlag: im Hub „Accounts“ streichen und in „Sources“ pro Quelle Status plus Link in die Steuerzentrale zeigen ([M4](mockups/m4-hub-sources-accounts.png)); alle anderen Apps vorerst unverändert, bis E-04 entschieden ist.
+Vorschlag: im Hub „Accounts“ streichen und in „Sources“ pro Quelle Status plus Link in die Steuerzentrale zeigen ([M4](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815)); alle anderen Apps vorerst unverändert, bis E-04 entschieden ist.
 
-<img src="screenshots/hub/settings-sources_dark_wide.png" width="400"> <img src="screenshots/hub/settings-accounts_dark_wide.png" width="400">
+*Bilder (nur in der Historie, Commit `9a5445e8`): `screenshots/hub/settings-sources_dark_wide.png`, `screenshots/hub/settings-accounts_dark_wide.png`*
 
 ### F-05 · Ein Programm, zwei Namen: „App Feed“ und „Notification Hub“
 **Schwere** niedrig · **Prio** P3 · **Aufwand** S
@@ -96,7 +96,7 @@ Ist: Mail › Automation wechselt „Workflows · Rules · Runs“ über kleine 
 Begründung: Der Skill sagt: `segmented` wechselt die Ansicht derselben Daten, Reiter den Teil einer Seite. „Workflows/Rules/Runs“ sind Teile.
 Vorschlag: `tabs` verwenden.
 
-<img src="screenshots/mail/settings-automation_dark_wide.png" width="400"> <img src="screenshots/mail/settings-categorization_dark_wide.png" width="400">
+*Bilder (nur in der Historie, Commit `9a5445e8`): `screenshots/mail/settings-automation_dark_wide.png`, `screenshots/mail/settings-categorization_dark_wide.png`*
 
 ### F-07 · Drei Speichermodelle
 **Schwere** niedrig · **Prio** P3 · **Aufwand** S
@@ -106,16 +106,16 @@ das Mail-Konto zeigt unten eine schwebende Leiste „Display name changed · Dis
 Begründung: Die Regel kennt die Speicherleiste (`save_bar`) – die Signatur nutzt eine eigene Form, und ein rotes „Save signature“ ist ein zweiter Primärknopf neben Seiten ohne Primärknopf.
 Vorschlag: Signatur über `save_bar`; Rot nur für den Primärknopf des Fensters.
 
-<img src="screenshots/mail/settings-reading_dark_wide.png" width="400">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/mail/settings-reading_dark_wide.png`*
 
 ### F-08 · Schmale Mail-Einstellungen: Seitenaktion überlappt den Einstellungsknopf
 **Schwere** hoch · **Prio** P1 · **Aufwand** S
 
 Ist: Mail › Categorization bei 480 px: „Sort existing mail…“ wird abgeschnitten und liegt **über** dem Einstellungsknopf.
 Begründung: Verstoß gegen „nie überlappen“ (Skill, Abschnitt 6) und gegen die feste Position des Einstellungsknopfs (Abschnitt 0). Das Bild ist ein reproduzierbarer Befund, kein Demo-Artefakt.
-Vorschlag: Seitenaktionen wandern in schmaler Kopfzeile in ein „⋯“-Menü ([M5](mockups/m5-narrow-header-actions.png)).
+Vorschlag: Seitenaktionen wandern in schmaler Kopfzeile in ein „⋯“-Menü ([M5](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815)).
 
-<img src="evidence/mail-categorization-narrow-header.png" width="480">
+*Bild (nur in der Historie, Commit `9a5445e8`; auch in [Issue #968, „Befunde“](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910502)): `evidence/mail-categorization-narrow-header.png`*
 
 ### F-09 · Schmal: Abschnittsname im Menüknopf gekürzt, obwohl Platz ist
 **Schwere** niedrig · **Prio** P2 · **Aufwand** S
@@ -124,7 +124,7 @@ Ist: Der Menüknopf des Abschnitts hat eine feste Höchstbreite: Im Kalender ste
 Begründung: Kürzen ist erlaubt, wenn der Platz fehlt – hier fehlt er nicht. Der Name ist das Einzige, was in der schmalen Ansicht sagt, wo man ist.
 Vorschlag: Der Menüknopf bekommt den freien Platz; Titel „Calendar“ darf zuerst weichen oder nur als Icon stehen.
 
-<img src="evidence/calendar-narrow-section-menu.png" width="480">
+*Bild (nur in der Historie, Commit `9a5445e8`; auch in [Issue #968, „Befunde“](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910502)): `evidence/calendar-narrow-section-menu.png`*
 
 ### F-10 · Freigaben: Text wird hart abgeschnitten
 **Schwere** mittel · **Prio** P1 · **Aufwand** S
@@ -134,16 +134,16 @@ bei „Weekly review“ endet die Zeile mit „16:00 f“.
 Begründung: Verstoß gegen „nie stumm abschneiden“ (Skill, Abschnitt 5, „Werte, die nicht passen“). Bei Freigaben entscheidet der Text, was man erlaubt – Kürzen ohne Hinweis ist hier kritischer als anderswo.
 Vorschlag: `typo::ellipsize` mit Tooltip, bei Platz mehrzeilig umbrechen.
 
-<img src="evidence/approvals-narrow-clipped.png" width="480">
+*Bild (nur in der Historie, Commit `9a5445e8`; auch in [Issue #968, „Befunde“](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910502)): `evidence/approvals-narrow-clipped.png`*
 
 ### F-11 · General: technische Adressen auf der ersten Ebene
 **Schwere** niedrig–mittel · **Prio** P2 · **Aufwand** S · gehört zu #548 (offen)
 
 Ist: „Place search“ und „Map tiles“ zeigen je ein Adressfeld (`https://photon.komoot.io`, `https://tile.openstreetmap.org/{z}/{x}/{y}.png`), grau und wie deaktiviert wirkend; darüber die tägliche Wahl „Open in Maps with“.
 Begründung: Progressive Disclosure: Adressen von Kartendiensten ändert fast niemand. Die grauen Platzhalter lesen sich wie gesperrte Felder.
-Vorschlag: hinter „Advanced“ einklappen ([M2](mockups/m2-general-progressive-disclosure.png)).
+Vorschlag: hinter „Advanced“ einklappen ([M2](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815)).
 
-<img src="screenshots/cc/section-general_dark_wide.png" width="520">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/cc/section-general_dark_wide.png`*
 
 ### F-12 · General: vier Gruppen ohne Reiter
 **Schwere** niedrig · **Prio** P2 · **Aufwand** S · bereits als offener Punkt in #548
@@ -165,7 +165,7 @@ Ist: Zeilen und Trennlinien laufen über die ganze Breite (laut #464 gewollt); S
 Begründung: Das Auge muss die Zeile entlang wandern; Fehlklicks auf die Nachbarzeile steigen. Zeilen ohne Hover-Markierung verschärfen das. Linear und macOS-Einstellungen begrenzen die Zeilenbreite.
 Vorschlag: Lesebreite 560–720 für Zeilen mit Bedienelement, Tabellen und Editoren bleiben voll. Bricht mit #464 – daher Entscheidung E-03.
 
-<img src="screenshots/tasks/settings-lists_dark_wide.png" width="520">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/tasks/settings-lists_dark_wide.png`*
 
 ### F-15 · Kurze Seiten füllen links ein Drittel und lassen den Rest leer
 **Schwere** niedrig · **Prio** P3 · **Aufwand** S
@@ -180,7 +180,7 @@ Ist: Hub › Rules **„Remove“** als Text-Knopf (ohne Rückfrage sichtbar); S
 Begründung: Der Skill sagt: „Eine sichtbare Aktion je Zeile, der Rest im ‚…‘-Menü.“ Rules und Skills zeigen die destruktive Aktion offen.
 Vorschlag: Eine sichtbare Aktion, Löschen im „…“-Menü mit Rückfrage bzw. Undo.
 
-<img src="screenshots/hub/settings-rules_dark_wide.png" width="400"> <img src="screenshots/assistant/settings-skills_dark_wide.png" width="400">
+*Bilder (nur in der Historie, Commit `9a5445e8`): `screenshots/hub/settings-rules_dark_wide.png`, `screenshots/assistant/settings-skills_dark_wide.png`*
 
 ### F-17 · Begriffe
 **Schwere** mittel · **Prio** P2 · **Aufwand** S
@@ -202,7 +202,7 @@ Ist: Assistent › Access (Reiter Access · Selections): „What the assistant m
 Begründung: #666 hat die zweite Ebene bewusst getrennt („was darf der Assistent nutzen“ vs. „was dürfen Clients von außen“). Für den Nutzer ist es dieselbe Frage, an zwei Stellen, in zwei Ausdrucksformen (Segment vs. Schalter).
 Vorschlag: „Used by the assistant“ in Access aufnehmen (ein Reiter „Tools“), „API and MCP“ bleibt nur für Clients von außen wie in allen anderen Apps.
 
-<img src="screenshots/assistant/settings-api-mcp_dark_wide.png" width="400"> <img src="screenshots/assistant/settings-access_dark_wide.png" width="400">
+*Bilder (nur in der Historie, Commit `9a5445e8`): `screenshots/assistant/settings-api-mcp_dark_wide.png`, `screenshots/assistant/settings-access_dark_wide.png`*
 
 ### F-19 · Assistent: Skills trägt einen Umzugshinweis
 **Schwere** niedrig · **Prio** P3 · **Aufwand** S
@@ -216,7 +216,7 @@ Vorschlag: Hinweis nach einigen Versionen entfernen; Zielbild von #763 aktualisi
 Ist: Der Abschnitt zeigt Kennzahlen und ein Säulendiagramm („What comes in“) mit vier Reitern. Es gibt hier nichts einzustellen außer Zeitraum und Konto.
 Vorschlag: In die Mail-Übersicht verlagern (dort stehen „What comes in“ und „What's new“ schon, #545); der Einstellungsabschnitt entfällt.
 
-<img src="screenshots/mail/settings-statistics_dark_wide.png" width="400">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/mail/settings-statistics_dark_wide.png`*
 
 ### F-21 · Mail-Konto: sechs Reiter, Reiter „Settings“, doppelte Status-Anzeige
 **Schwere** niedrig · **Prio** P3 · **Aufwand** S
@@ -224,7 +224,7 @@ Vorschlag: In die Mail-Übersicht verlagern (dort stehen „What comes in“ und
 Ist: Overview · Settings · Storage & search · Folders · Sync · Backup; im Kopf die Pille „Syncing · 3 of 4“ **und** ein Knopf „Syncing…“; das Kopfsymbol „⋯“.
 Vorschlag: Reiter „Settings“ in „Details“ umbenennen (F-17); Pille und Knopf zusammenführen.
 
-<img src="screenshots/mail/state-account_dark_wide.png" width="400">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/mail/state-account_dark_wide.png`*
 
 ### F-22 · Categorization: 24 Zeilen mit je vier Bedienelementen
 **Schwere** niedrig · **Prio** P3 · **Aufwand** M
@@ -232,7 +232,7 @@ Vorschlag: Reiter „Settings“ in „Details“ umbenennen (F-17); Pille und K
 Ist: Je Kategorie Ziehgriff, Farbpunkt, Name, Zahl, Auge, Schalter; Gruppen mit „…“. Die Seite ist sehr lang; „New group…“ und „Sort existing mail…“ stehen an verschiedenen Orten (Seite, Kopfzeile).
 Vorschlag: Aktionen an einer Stelle; Auge und Schalter zu einem Bedienelement („Show in sidebar“) zusammenfassen – Rückfrage an Mail-Nutzung, daher P3.
 
-<img src="screenshots/mail/settings-categorization_dark_wide.png" width="400">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/mail/settings-categorization_dark_wide.png`*
 
 ### F-23 · Ersteinrichtung: Inhalt links oben, Knöpfe rechts unten
 **Schwere** niedrig · **Prio** P3 · **Aufwand** S
@@ -240,13 +240,13 @@ Vorschlag: Aktionen an einer Stelle; Auge und Schalter zu einem Bedienelement (�
 Ist: Im Setup (breit) liegen Inhalt und Fußleiste weit auseinander; im Fuß bis zu vier Knöpfe („Back · Skip AI · Choose myself · Use suggestion/Keep my choice“), der rote Primärknopf wechselt seine Bedeutung.
 Vorschlag: Fußleiste an die Breite des Inhalts binden; höchstens zwei Knöpfe, Alternativen als Textlinks im Inhalt.
 
-<img src="screenshots/cc/state-setup-ai_dark_wide.png" width="400">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/cc/state-setup-ai_dark_wide.png`*
 
 ### F-24 · Keine Suche in den Einstellungen
 **Schwere** mittel · **Prio** P2 · **Aufwand** M · **Entscheidung** E-02
 
 Ist: Die Steuerzentrale hat bewusst keine Suche (#803: sie fand nur Inhalte). Die Apps suchen in Inhalten, nicht in Einstellungen. Wer „Karten“ oder „Hey Torro“ sucht, muss raten, ob es in der Zentrale oder in einer App steht – bei 40 Seiten in 6 Bereichen.
-Vorschlag: eine Einstellungssuche (⌘K / Strg K), die Seiten und Zeilen aller Apps findet und dorthin springt. [M1](mockups/m1-control-centre-navigation.png).
+Vorschlag: eine Einstellungssuche (⌘K / Strg K), die Seiten und Zeilen aller Apps findet und dorthin springt. [M1](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815).
 
 ### F-25 · Overview: Status, Aufmerksamkeit und App-Katalog auf einer langen Seite
 **Schwere** niedrig · **Prio** P3 · **Aufwand** S
@@ -262,7 +262,7 @@ Ist: Jede Zeile hat Name, ein bis drei Zeilen Beschreibung, Lizenz/Version/Hinwe
 Begründung: Fünf Zeichen für Zustand (Punkt+Wort, Wort+Chevron, nur ↗) erschweren das Überfliegen; die Texte (Installationspfade) sind für Bedienung selten nötig.
 Vorschlag: eine Statuspille an fester Stelle; Beschreibung eine Zeile, Rest im Detail.
 
-<img src="screenshots/cc/section-connections_dark_wide.png" width="400">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/cc/section-connections_dark_wide.png`*
 
 ### F-27 · Leere Zustände uneinheitlich
 **Schwere** niedrig · **Prio** P3 · **Aufwand** S
@@ -270,19 +270,21 @@ Vorschlag: eine Statuspille an fester Stelle; Beschreibung eine Zeile, Rest im D
 Ist: Approvals (leer) zeigt zentrierten Text; API clients (leer) eine Zeile „Create key…“; Accounts (leer) „No account yet.“ mit Knopf in der Gruppe.
 Vorschlag: ein Leerzustand: Satz und Knopf, linksbündig in der Gruppe.
 
-<img src="screenshots/cc/state-approvals-empty_dark_wide.png" width="300"> <img src="screenshots/cc/state-api-empty_dark_wide.png" width="300">
+*Bilder (nur in der Historie, Commit `9a5445e8`): `screenshots/cc/state-approvals-empty_dark_wide.png`, `screenshots/cc/state-api-empty_dark_wide.png`*
 
-### F-28 · MCP-Client-Detail: eine lange Liste
-**Schwere** niedrig · **Prio** P3 · **Aufwand** M · bereits #687
+### F-28 · MCP-Client-Detail: eine lange Liste · ✅ erledigt
+**Schwere** niedrig · **Prio** P3 · **Aufwand** M · #687
+
+**Stand 3.12.2026:** erledigt durch [#999](https://github.com/mahype/TorroWorkplace/pull/999) (Reiter auf der Seite eines MCP-Clients oder Schlüssels, #687). Der Befund beschreibt den Stand davor.
 
 Ist: Rechte, Hooks und Werkzeuge in einer langen Spalte (Beispiel Codex: Notification Hub, Access, „Show commands“ mit technischen Namen wie `calendar_list_calendars`).
 Vorschlag: Reiter wie in #687 geplant; Befund bestätigt den Bedarf.
 
-<img src="screenshots/cc/state-mcp-detail_dark_wide.png" width="400">
+*Bild (nur in der Historie, Commit `9a5445e8`): `screenshots/cc/state-mcp-detail_dark_wide.png`*
 
 ## 3. Befunde je Seite
 
-Kürzel: **S** = Schwere (h/m/n), **P** = Priorität. Ein „–“ unter Befunde heißt: nichts Auffälliges im Bild. Bilder liegen im [Inventar](inventory.md).
+Kürzel: **S** = Schwere (h/m/n), **P** = Priorität. Ein „–“ unter Befunde heißt: nichts Auffälliges im Bild. Welche Bilder es gibt, steht im [Inventar](inventory.md).
 
 ### Steuerzentrale
 
@@ -366,7 +368,7 @@ Kürzel: **S** = Schwere (h/m/n), **P** = Priorität. Ein „–“ unter Befund
 
 ## 5. Abgleich mit bestehenden Issues
 
-Kein Befund wird als neues Issue angelegt, bevor der Nutzer entschieden hat (siehe [recommendations.md](recommendations.md)). Bereits abgedeckt:
+Entschieden wurde am 26.11.2026; die Folge-Issues sind [#1008](https://github.com/mahype/TorroWorkplace/issues/1008) bis [#1021](https://github.com/mahype/TorroWorkplace/issues/1021) (siehe [recommendations.md](recommendations.md)). Schon vorher abgedeckt:
 
 | Issue | Stand | Bezug |
 |---|---|---|
@@ -378,7 +380,7 @@ Kein Befund wird als neues Issue angelegt, bevor der Nutzer entschieden hat (sie
 | #763 Assistent: Einstellungen mit Tabs | geschlossen | F-19: Zielbild und Ist weichen ab |
 | #803 Steuerzentrale: Apps in Übersicht | geschlossen | F-24 widerspricht nicht: #803 betraf Inhaltssuche |
 | #586, #321 Prüfungen von Hand | offen | decken Sicht von Hand ab; dieser Audit liefert Bilder dafür |
-| #687 Reiter auf MCP-Client-Seite | offen | F-28 bestätigt den Bedarf |
+| #687 Reiter auf MCP-Client-Seite | geschlossen | F-28 erledigt durch [#999](https://github.com/mahype/TorroWorkplace/pull/999) |
 | #577 Mail: Regeln „Immer für diesen Absender“ | offen | berührt Categorization (F-22) |
 | #946 Hub: GitHub nur ausgewählte Repos | offen | berührt Sources (M4) – abstimmen |
 

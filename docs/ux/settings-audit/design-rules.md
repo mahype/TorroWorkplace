@@ -5,7 +5,7 @@ eine bestehende Regel ändern, steht das dabei. Gewünscht ist kein tieferes Ver
 
 ## Zielstruktur (Sitemap)
 
-![Zielstruktur der Einstellungen](mockups/m0-target-sitemap.png)
+Bild der Zielstruktur: [Mockup M0 in Issue #968](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815) (Quelle nur in der Historie, Commit `9a5445e8`).
 
 Auf einen Blick (grün in der Grafik = neu oder umgezogen):
 
@@ -82,8 +82,8 @@ Tab-Reihenfolge, Pfeile in Reitern und Segmenten, Escape zurück: im Skill gefor
 
 | Beispiel | Regel | Mockup |
 |---|---|---|
-| Kalender: eine Navigation, „Reminders and time“ | R1, R2, R4 | [M3](mockups/m3-calendar-one-navigation.png) |
-| Steuerzentrale: Gruppen und Suche | R3, R13 | [M1](mockups/m1-control-centre-navigation.png) |
-| General: Advanced, Reiter | R1, R8 | [M2](mockups/m2-general-progressive-disclosure.png) |
-| Hub: Quellen mit Konto-Status | R11 | [M4](mockups/m4-hub-sources-accounts.png) |
-| Schmale Kopfzeile | R10 | [M5](mockups/m5-narrow-header-actions.png) |
+| Kalender: eine Navigation, „Reminders and time“ | R1, R2, R4 | [M3](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815) |
+| Steuerzentrale: Gruppen und Suche | R3, R13 | [M1](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815) |
+| General: Advanced, Reiter | R1, R8 | [M2](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815) |
+| Hub: Quellen mit Konto-Status | R11 | [M4](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815) |
+| Schmale Kopfzeile | R10 | [M5](https://github.com/mahype/TorroWorkplace/issues/968#issuecomment-7087910815) |
