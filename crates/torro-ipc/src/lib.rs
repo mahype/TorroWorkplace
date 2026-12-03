@@ -2437,7 +2437,8 @@ pub enum Request {
     /// account's problem shows (`last_attempt`, or another problem in its place); `error` with the
     /// core's words for a sign-in failure the problem does not show (the server's certificate changed,
     /// the person declined the keychain while no password is saved); `offline` when the server cannot
-    /// be reached; `busy` while a try of the account runs.
+    /// be reached; `busy` only while another try of this request (the "Retry" of the apps or an agent's
+    /// call) runs for the account; a sign-in of the background fetch is waited for.
     #[serde(rename = "accounts.retry_mail_sign_in")]
     RetryMailSignIn {
         /// The mail account, `mail:<address>` as `accounts.list_accounts` names it.

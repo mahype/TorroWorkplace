@@ -3234,7 +3234,7 @@ Changes the settings of a mail account (`mail:<address>` from list_accounts): se
 
 Zugriff `admin` · MCP-Tool `accounts_retry_mail_sign_in`
 
-Tries the sign-in of a mail account (`mail:<address>` from list_accounts) once now, when its mail part shows `sign_in` (refused, unreadable or missing password): reads the stored password from the keychain again, where the system may ask the person, or signs in to the IMAP server exactly once. Changes no password. Fails with `auth` while the problem stays, `error` when something else stopped it (the server's certificate changed), `offline`, or `busy` while a try runs. Always waits for the person's approval.
+Tries the sign-in of a mail account (`mail:<address>` from list_accounts) once now, when its mail part shows `sign_in` (refused, unreadable or missing password): reads the stored password from the keychain again, where the system may ask the person, or signs in to the IMAP server exactly once. Changes no password. Fails with `auth` while the problem stays, `error` when something else stopped it (the server's certificate changed), `offline`, or `busy` only while another "Retry" of the account runs (a sign-in of the background fetch is waited for). Always waits for the person's approval.
 
 | Feld | Typ | Pflicht | Beschreibung |
 |---|---|---|---|
