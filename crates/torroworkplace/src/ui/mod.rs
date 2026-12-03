@@ -374,6 +374,12 @@ pub enum Action {
     /// changed the settings ([`accounts::Asked::changes`]) the shell reloads. The demo answers from
     /// [`launch::demo_answer`].
     AskAi(Vec<(accounts::Asked, Request)>),
+    /// "Retry" of the failing sign-in of the mail account with this id (issue #1030): send
+    /// `accounts.retry_mail_sign_in` and hand the answer, as the core gave it, back to
+    /// [`accounts::retried`] only ([`Message::SignInRetried`]), then reload; the button turns until that
+    /// load is here ([`Message::RetryListed`]). The demo answers from
+    /// [`launch::demo_answer`].
+    RetrySignIn(String),
     /// Ask the core to check GitHub for new releases (`apps.check_updates`, issue #411) and hand the
     /// catalog it answers with to the app catalog on Overview ([`apps::checked`]). The demo answers with its own.
     CheckApps,
@@ -482,6 +488,9 @@ pub struct Ui {
     /// The stored map data is to be asked for with the next reload (issue #355): when General opens and
     /// after "Clear", not with every tick, since the core counts the tiles on disk for it.
     maps_due: std::cell::Cell<bool>,
+    /// What loads the pages' data from the core ([`load`]): a test puts one here that answers without a
+    /// core, so the way a reload's answer goes can be followed through `update` ([`Message::RetryListed`]).
+    loader: fn(bool, bool, Option<MailDeciderCache>) -> Task<Message>,
     /// The first-run setup while it is open (task W.4): it takes the window instead of the
     /// sections.
     setup: Option<setup::State>,
@@ -532,6 +541,13 @@ pub enum Message {
     /// The answer to one request of an [`Action::AskAi`], with what it was for; `Err` only when no answer
     /// came.
     AiAnswered(accounts::Asked, Result<Response, String>),
+    /// The answer to an [`Action::RetrySignIn`] of the mail account with this id; `Err` only when no answer
+    /// came.
+    SignInRetried(String, Result<Response, String>),
+    /// The data of the load started after the answer to "Retry" (issue #1030): it ends the turning of the
+    /// button ([`accounts::retry_listed`]), then goes on as [`Message::Loaded`]. A load started before the
+    /// answer does not know the try's outcome, so its data leaves the button turning.
+    RetryListed(Box<Data>),
     /// The catalog of MCP servers (`extensions.list_catalog`), asked for only while the section MCP servers is
     /// open ([`Ui::reload`]): the core looks for programs on disk for it each time.
     Catalog(connections::Listing<torro_ipc::extensions::CatalogEntry>),
@@ -684,6 +700,7 @@ impl Ui {
             catalog_at: None,
             // The first reload asks if the window opens on General (`ui --section general`).
             maps_due: std::cell::Cell::new(true),
+            loader: load,
             setup: None,
             target: None,
         };
@@ -853,6 +870,23 @@ impl Ui {
                 }
                 messages
             }
+            Open::MailDetailRefused | Open::MailDetailUnreadable | Open::MailSignInAgain => {
+                // Issue #1030: the second demo mail account fails to sign in instead of not reaching its server.
+                let kind = match open {
+                    Open::MailDetailUnreadable => torro_ipc::SignInKind::Unreadable,
+                    _ => torro_ipc::SignInKind::Refused,
+                };
+                accounts::demo::fail_work_sign_in(&mut self.data.accounts, kind);
+                let mail = accounts::listed(&self.data.accounts).filter(|account| account.kind == "mail").nth(1);
+                let mut messages = vec![Message::Select(Section::Accounts)];
+                if let Some(account) = mail {
+                    messages.push(Message::Accounts(accounts::Message::Open(account.id.clone())));
+                    if open == Open::MailSignInAgain {
+                        messages.push(Message::Accounts(accounts::Message::SignInAgain));
+                    }
+                }
+                messages
+            }
             Open::MailDetail | Open::MailDetailProblem | Open::MailPassword | Open::MailServers => {
                 // The first demo mail account is the healthy one with calendars, the second the
                 // one with a problem.
@@ -917,11 +951,15 @@ impl Ui {
                 self.data.clients.retain(|client| api::Home::of(client) != Some(api::Home::Api));
                 vec![Message::Select(Section::Api)]
             }
-            Open::ApiDetail | Open::ApiNewKey | Open::ApiRevoke => {
+            Open::ApiDetail | Open::ApiConnection | Open::ApiNewKey | Open::ApiRevoke => {
                 let script = self.data.clients.iter().find(|client| client.kind == "script").map(|c| c.id.clone());
                 let page = |message| Message::Api(api::Message::Page(message));
                 let mut messages = vec![Message::Select(Section::Api)];
                 messages.extend(script.map(|id| page(api::PageMessage::Open(id))));
+                // Under the dialogs the tab with their buttons (issue #687).
+                if matches!(open, Open::ApiConnection | Open::ApiNewKey | Open::ApiRevoke) {
+                    messages.push(page(api::Tab::Connection.select()));
+                }
                 match open {
                     Open::ApiNewKey => messages.push(page(api::PageMessage::NewKey)),
                     Open::ApiRevoke => messages.push(page(api::PageMessage::AskRemove)),
@@ -952,13 +990,19 @@ impl Ui {
                 self.data.clients.retain(|client| client.id != launch::DEMO_CLAUDE);
                 vec![Message::Select(Section::Mcp)]
             }
-            Open::McpDetail | Open::McpHooks | Open::McpNewKey | Open::McpDisconnect | Open::McpBots => {
+            Open::McpDetail
+            | Open::McpSelections
+            | Open::McpTools
+            | Open::McpHooks
+            | Open::McpNewKey
+            | Open::McpDisconnect
+            | Open::McpBots => {
                 let kind = if open == Open::McpHooks { "claude-code" } else { "codex" };
                 let client = self.data.clients.iter_mut().find(|client| client.kind == kind).map(|client| {
                     match open {
                         // The rights editor's commands too (task S.33): one switched off. And the
                         // MCP servers (task MA.10): "Time" read, one of its tools switched off.
-                        Open::McpDetail => {
+                        Open::McpDetail | Open::McpSelections | Open::McpTools => {
                             client.rights.denied.insert("calendar.list_reminders".into());
                             client.rights.extensions.insert("time".into(), torro_ipc::api::Level::Read);
                             client.rights.denied.insert(torro_ipc::extensions::denied_name("time", "convert_time"));
@@ -978,10 +1022,18 @@ impl Ui {
                 let page = |message| Message::Mcp(mcp::Message::Page(message));
                 let mut messages = vec![Message::Select(Section::Mcp)];
                 messages.extend(client.map(|id| page(api::PageMessage::Open(id))));
+                // The tab of each state (issue #687): the hub, the key and "Disconnect…" are on Connection.
+                let shown = match open {
+                    Open::McpSelections => Some(api::Tab::Selections),
+                    Open::McpTools => Some(api::Tab::Tools),
+                    Open::McpHooks | Open::McpNewKey | Open::McpDisconnect => Some(api::Tab::Connection),
+                    _ => None,
+                };
+                messages.extend(shown.map(|shown| page(shown.select())));
                 match open {
                     Open::McpNewKey => messages.push(page(api::PageMessage::NewKey)),
                     Open::McpDisconnect => messages.push(page(api::PageMessage::AskRemove)),
-                    Open::McpDetail => {
+                    Open::McpDetail | Open::McpSelections | Open::McpTools => {
                         let calendar = torro_settings_ui::rights::Message::Expand(torro_ipc::api::Area::Calendar);
                         messages.push(page(api::PageMessage::Rights(calendar)));
                         let time = torro_settings_ui::rights::Message::ExpandServer("time".into());
@@ -1289,10 +1341,10 @@ impl Ui {
         let maps = self.section == Section::General && self.maps_due.replace(false);
         let rest = match (self.launch.demo, self.section) {
             (true, _) => Task::none(),
-            (false, _) if self.on_documents() => Task::batch([load(true, maps, None), load_catalog()]),
+            (false, _) if self.on_documents() => Task::batch([(self.loader)(true, maps, None), load_catalog()]),
             // MCP servers shows the web search providers among the built-in tools (task MA.7 with WEB.6).
-            (false, Section::Connections) => Task::batch([load(true, maps, ai_cache), load_catalog()]),
-            (false, _) => load(false, maps, ai_cache),
+            (false, Section::Connections) => Task::batch([(self.loader)(true, maps, ai_cache), load_catalog()]),
+            (false, _) => (self.loader)(false, maps, ai_cache),
         };
         Task::batch([rest, self.reload_app_catalog()])
     }
@@ -1637,6 +1689,24 @@ impl Ui {
                 let next = accounts::act(accounts::ai_answered(&mut self.accounts, asked, &result));
                 return Task::batch([self.perform(next), reload]);
             }
+            // Only the account's page gets it: a refusal it shows in the account's line of times needs no
+            // notice, any other one is the notice.
+            Message::SignInRetried(id, result) => {
+                self.notice = accounts::retried(&mut self.accounts, &id, &result);
+                // The demo loads nothing: what it answered is all there is.
+                if self.launch.demo {
+                    accounts::retry_listed(&mut self.accounts);
+                    return self.reload();
+                }
+                return self.reload().map(|message| match message {
+                    Message::Loaded(data) => Message::RetryListed(data),
+                    other => other,
+                });
+            }
+            Message::RetryListed(data) => {
+                accounts::retry_listed(&mut self.accounts);
+                return self.update(Message::Loaded(data));
+            }
             Message::Catalog(catalog) => {
                 self.data.catalog = catalog;
                 Action::None
@@ -1977,6 +2047,17 @@ impl Ui {
                 asks.into_iter()
                     .map(|(asked, request)| ask(request, move |result| Message::AiAnswered(asked.clone(), result))),
             ),
+            Action::RetrySignIn(id) if self.launch.demo => {
+                let request = accounts::retry_request(&id);
+                self.demo_keep(&request);
+                match launch::demo_answer(&request, &self.data) {
+                    Some(response) => self.update(Message::SignInRetried(id, Ok(response))),
+                    None => Task::none(),
+                }
+            }
+            Action::RetrySignIn(id) => {
+                ask(accounts::retry_request(&id), move |result| Message::SignInRetried(id.clone(), result))
+            }
             Action::CheckAddress(request) if self.launch.demo => match launch::demo_answer(&request, &self.data) {
                 Some(response) => self.update(Message::Checked(Ok(response))),
                 None => Task::none(),
@@ -3601,6 +3682,57 @@ mod tests {
         let _ = ui.view();
         let _ = ui.update(Message::Loaded(Box::new(data)));
         assert!(ui.data.error.is_none(), "the next answer takes the line away");
+    }
+
+    /// The messages `task` gives, as the runtime hands them to `update`.
+    fn messages(task: Task<Message>) -> Vec<Message> {
+        use iced::futures::StreamExt as _;
+        let Some(stream) = iced_test::runtime::task::into_stream(task) else { return Vec::new() };
+        let actions = iced::futures::executor::block_on(stream.collect::<Vec<_>>());
+        actions
+            .into_iter()
+            .filter_map(|action| match action {
+                iced_test::runtime::Action::Output(message) => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Issue #1030: "Retry" of a mail account turns until the load started after the core's answer is here;
+    /// a load started before it ends nothing, so a quick second click starts no second sign-in. The answer's
+    /// own reload is followed through `update`, with a loader that needs no core. The demo, which loads
+    /// nothing, ends it with the answer.
+    #[test]
+    fn retry_turns_until_the_load_after_its_answer() {
+        const WORK: &str = "mail:anna@work.example.net";
+        let refused = || Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
+        let mut ui = ui(Section::Accounts);
+        // Its list holds one account only, to tell it from the ones loaded before.
+        ui.loader = |_, _, _| {
+            let mut listed = launch::demo_data();
+            listed.accounts.truncate(1);
+            Task::done(Message::Loaded(Box::new(listed)))
+        };
+        // The app catalog is not due: the reload asks nothing but the stand-in.
+        ui.catalog_at = Some(Instant::now());
+        let data = launch::demo_data();
+        let _ = ui.update(Message::Loaded(Box::new(data.clone())));
+        ui.accounts.retrying = Some(WORK.into());
+        let reload = messages(ui.update(Message::SignInRetried(WORK.into(), refused())));
+        assert_eq!(ui.accounts.retrying.as_deref(), Some(WORK), "turns on after the answer");
+        let _ = ui.update(Message::Loaded(Box::new(data.clone())));
+        assert_eq!(ui.accounts.retrying.as_deref(), Some(WORK), "a load started before the answer");
+        assert!(!reload.is_empty(), "the answer reloads");
+        for message in reload {
+            let _ = ui.update(message);
+        }
+        assert_eq!(ui.accounts.retrying, None, "the load after the answer");
+        assert_eq!(ui.data.accounts.len(), 1, "and goes on as a load");
+
+        let mut demo = started(&["--demo", "--section", "accounts"]);
+        demo.accounts.retrying = Some(WORK.into());
+        let _ = demo.update(Message::SignInRetried(WORK.into(), refused()));
+        assert_eq!(demo.accounts.retrying, None);
     }
 
     #[test]

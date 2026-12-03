@@ -145,7 +145,7 @@ use torro_inbox::item::SourceHealth;
 use torro_inbox::{SourceKind, SourceRef};
 use torro_ipc::{
     AccountInfo, AiPull, AiPullState, AiRecommendation, MailView, NtfyTopicView, NtfyView, Request, Response,
-    ServiceState, SlotSuggestion, TopicName, TorroMailAccount,
+    ServiceState, SignInProblem, SlotSuggestion, TopicName, TorroMailAccount,
 };
 use torro_mail::{MailFormat, Notify, Role, Security, Services};
 use torro_pim::AccountState;
@@ -160,6 +160,7 @@ pub mod ai_setup;
 pub mod connect;
 pub mod demo;
 pub mod server_fields;
+pub mod sign_in;
 pub mod wizard;
 
 /// What a page of this module wants done (issue #410): the control centre and the [`crate::Host`]
@@ -180,6 +181,11 @@ pub enum Action {
     /// instead of becoming the notice. They go at once; after an answer that may have changed the
     /// settings ([`Asked::changes`]) the data is loaded again.
     AskAi(Vec<(Asked, Request)>),
+    /// "Retry" of the failing sign-in of this mail account (issue #1030): send
+    /// `accounts.retry_mail_sign_in` for it and hand the answer, as the core gave it, back to
+    /// [`retried`] only, with the account's id, then load the data again. Its own way, so the answer
+    /// never meets a dialog that waits for one of its own ("Sign in again" stays open meanwhile).
+    RetrySignIn(String),
     /// Open a web page in the browser (a sign-in, the page of a provider's keys).
     OpenUrl(String),
     /// Put the keyboard focus into the text field with this id: the search field of a model menu
@@ -258,8 +264,16 @@ pub struct State {
     pub provider: Option<String>,
     /// The "Remove this account?" confirmation is open.
     pub confirm_remove: bool,
-    /// The "Change password" dialog of the open CalDAV or mail account.
-    pub password: Option<PasswordChange>,
+    /// The "Change password" dialog of the open CalDAV or mail account, or "Sign in again" of a mail
+    /// account whose sign-in fails (issue #1030, [`State::password_for`]).
+    pub password: Option<sign_in::SignInForm>,
+    /// What [`State::password`] was opened for: its title and button.
+    pub password_for: sign_in::Purpose,
+    /// The account whose "Retry" of a failing sign-in is on its way (issue #1030): its button turns, until
+    /// a list of the accounts asked after the core's answer is here ([`retry_listed`]).
+    pub retrying: Option<String>,
+    /// The core answered [`State::retrying`]: the next list asked after it ends the turning.
+    retry_answered: bool,
     /// The "Server settings" dialog of the open mail account.
     pub servers: Option<ServerSettings>,
     /// The topic dialog of the open ntfy account (task E5.14): a new topic, or one to rename or
@@ -559,17 +573,6 @@ impl LoginChange {
     }
 }
 
-/// The "Change password" dialog: the new password, what went wrong, and whether the request is on
-/// its way (then the button waits for the answer).
-#[derive(Debug, Default)]
-pub struct PasswordChange {
-    password: Secret,
-    error: Option<String>,
-    sending: bool,
-    /// The certificates trusted in this dialog and the one it asks about (task M11.4).
-    certificates: wizard::Certificates,
-}
-
 /// The fields of `UpdateMailAccount` that a click changes; the others stay as they are.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct MailChange {
@@ -692,6 +695,13 @@ pub enum Message {
     ChangePassword,
     /// The new password was typed. A [`Secret`], so that `Debug` of the message shows none.
     PasswordEdited(Secret),
+    /// "Show password" of that dialog (issue #1030).
+    ShowPassword(bool),
+    /// "Retry" of the open mail account's failing sign-in (issue #1030): `accounts.retry_mail_sign_in`.
+    RetrySignIn,
+    /// "Sign in again" of the open mail account's refused or missing password (issue #1030): the dialog
+    /// of "Change password" as "Sign in again".
+    SignInAgain,
     /// "Change password" in the dialog, or Enter in its field.
     SubmitPassword,
     ClosePassword,
@@ -978,16 +988,45 @@ pub fn update(state: &mut State, message: Message, data: &dyn Seen) -> Action {
                 None => Action::None,
             }
         }
+        // Only a mail account whose sign-in fails has "Retry"; one try at a time.
+        Message::RetrySignIn => {
+            let Some(account) = selected(state, data).filter(|account| sign_in::problem_of(account).is_some()) else {
+                return Action::None;
+            };
+            if state.retrying.is_some() {
+                return Action::None;
+            }
+            state.retrying = Some(account.id.clone());
+            state.retry_answered = false;
+            Action::RetrySignIn(account.id.clone())
+        }
+        Message::SignInAgain => {
+            let can = selected(state, data)
+                .and_then(sign_in::problem_of)
+                .is_some_and(|problem| sign_in::signs_in_again(problem.kind));
+            if !can {
+                return Action::None;
+            }
+            state.password = Some(sign_in::SignInForm::default());
+            state.password_for = sign_in::Purpose::SignInAgain;
+            Action::Focus(sign_in::FIELD)
+        }
         // Only a connected CalDAV account and a mail account have a password to change.
         Message::ChangePassword => {
+            state.password_for = sign_in::Purpose::ChangePassword;
             state.password =
-                selected(state, data).filter(|a| can_change_password(a)).map(|_| PasswordChange::default());
+                selected(state, data).filter(|a| can_change_password(a)).map(|_| sign_in::SignInForm::default());
             Action::None
         }
         Message::PasswordEdited(password) => {
-            if let Some(change) = state.password.as_mut() {
-                change.password = password;
-                change.error = None;
+            if let Some(form) = state.password.as_mut() {
+                form.update(&sign_in::Event::Edited(password));
+            }
+            Action::None
+        }
+        Message::ShowPassword(show) => {
+            if let Some(form) = state.password.as_mut() {
+                form.update(&sign_in::Event::Show(show));
             }
             Action::None
         }
@@ -1045,9 +1084,8 @@ pub fn update(state: &mut State, message: Message, data: &dyn Seen) -> Action {
             Action::None
         }
         Message::CertificateBack => {
-            if let Some(change) = state.password.as_mut().filter(|change| !change.sending) {
-                change.certificates.dismiss();
-                change.password = Secret::default();
+            if let Some(form) = state.password.as_mut() {
+                form.update(&sign_in::Event::CertificateBack);
             }
             if let Some(dialog) = state.servers.as_mut().filter(|dialog| !dialog.sending) {
                 dialog.certificates.dismiss();
@@ -1872,25 +1910,15 @@ fn can_change_password(account: &AccountInfo) -> bool {
 /// certificate trusted in the dialog goes along.
 fn submit_password(state: &mut State, data: &dyn Seen) -> Action {
     let Some(account) = selected(state, data) else { return Action::None };
-    let Some(change) = state.password.as_mut().filter(|change| !change.sending && !change.password.is_blank()) else {
-        return Action::None;
-    };
-    change.certificates.trust();
-    let password = match account.mail {
-        Some(_) => change.password.clone(),
-        None => std::mem::take(&mut change.password),
-    };
-    let Some(request) = password_request(account, password, change.certificates.trusted()) else {
-        return Action::None;
-    };
-    change.sending = true;
-    change.error = None;
-    Action::Send(request)
+    match state.password.as_mut().and_then(|form| form.submit(account)) {
+        Some(request) => Action::Send(request),
+        None => Action::None,
+    }
 }
 
 /// The request that signs `account` in again with `password`; a mail account's with the
 /// certificates `trusted` in the dialog (a CalDAV account has none).
-fn password_request(account: &AccountInfo, password: Secret, trusted: Vec<String>) -> Option<Request> {
+pub fn password_request(account: &AccountInfo, password: Secret, trusted: Vec<String>) -> Option<Request> {
     if let Some(mail) = &account.mail {
         return Some(Request::ConnectMail {
             address: mail.address.clone(),
@@ -1946,15 +1974,9 @@ pub fn answered(state: &mut State, result: &Result<Response, String>) -> bool {
         return true;
     }
     // Both dialogs keep the password only while a certificate is asked about (task M11.4).
-    if let Some(change) = state.password.as_mut().filter(|change| change.sending) {
-        change.sending = false;
-        if change.certificates.ask(result) {
-            return true;
-        }
-        change.password = Secret::default();
-        match refusal(result) {
-            None => state.password = None,
-            Some(message) => change.error = Some(message),
+    if let Some(form) = state.password.as_mut().filter(|form| form.sending()) {
+        if form.answered(result) {
+            state.password = None;
         }
         return true;
     }
@@ -1998,6 +2020,35 @@ pub fn answered(state: &mut State, result: &Result<Response, String>) -> bool {
         return true;
     }
     false
+}
+
+/// The request of "Retry" of the mail account `id` ([`Action::RetrySignIn`]).
+pub fn retry_request(id: &str) -> Request {
+    Request::RetryMailSignIn { id: id.to_string() }
+}
+
+/// The answer to "Retry" of the mail account `id` ([`Action::RetrySignIn`], issue #1030), as the core
+/// gave it. The button turns on until the caller hands over a list of the accounts it asked after this answer
+/// ([`retry_listed`]): the page keeps the state from before the try until then, and "Retry" there would start
+/// a second sign-in. Returns what the notice says ([`sign_in::retry_notice`]), `None` when nothing need be
+/// said: a retry that worked shows with the reload, one the server refused or the keychain did not give shows
+/// in the account's line of times ("Tried again at"). Another refusal (the server could not be reached, its
+/// certificate changed, a try already on its way, an account gone) or no answer at all is the notice: the core
+/// leaves the line of times as it was then.
+pub fn retried(state: &mut State, id: &str, result: &Result<Response, String>) -> Option<String> {
+    if state.retrying.as_deref() == Some(id) {
+        state.retry_answered = true;
+    }
+    sign_in::retry_notice(result)
+}
+
+/// A list of the accounts asked after the answer to "Retry" ([`retried`]) is here, or the asking failed: the
+/// button stops turning and offers "Retry" again with what the try changed. Before the answer it changes
+/// nothing: a list asked earlier does not know the try's outcome.
+pub fn retry_listed(state: &mut State) {
+    if std::mem::take(&mut state.retry_answered) {
+        state.retrying = None;
+    }
 }
 
 /// What went wrong with a request whose good answer `is_done` knows; `None` when it went through.
@@ -2211,9 +2262,9 @@ pub fn overlay<'a>(state: &'a State, data: &'a dyn Seen) -> Option<Element<'a, M
             None => dialog,
         });
     }
-    if let Some(change) = &state.password {
+    if let Some(form) = &state.password {
         let account = selected(state, data)?;
-        return Some(password_dialog(change, account));
+        return Some(password_dialog(form, account, state.password_for));
     }
     if let Some(dialog) = &state.servers {
         let (account, mail) = selected_mail(state, data)?;
@@ -2247,43 +2298,20 @@ pub fn overlay<'a>(state: &'a State, data: &'a dyn Seen) -> Option<Element<'a, M
     ))
 }
 
-/// "Change password": who it is for, the masked field, a refusal under it, "Cancel" and the primary
-/// button right. A click next to the dialog cancels.
-fn password_dialog<'a>(change: &'a PasswordChange, account: &'a AccountInfo) -> Element<'a, Message> {
-    if let Some(asked) = change.certificates.shown() {
-        return certificate_dialog(asked, account, change.sending, Message::SubmitPassword, Message::ClosePassword);
-    }
-    let can_send = !change.sending && !change.password.is_blank();
-    let input = wizard::field("", change.password.expose())
-        .secure(true)
-        .on_input(|password| Message::PasswordEdited(Secret::new(password)))
-        .on_submit_maybe(can_send.then_some(Message::SubmitPassword));
-    let mut body = column![
-        typo::text(typo::title(), tr("Change password")),
-        typo::text(typo::body(), trf("Enter the new password for {account}.", &[("account", &account.label)]))
-            .style(theme::text_2),
-        widgets::group(tr("Password"), vec![row_frame(input, false)], None),
-    ]
-    .spacing(space::l());
-    if let Some(error) = &change.error {
-        body = body.push(
-            typo::text(typo::body(), error.as_str())
-                .style(|t: &Theme| text::Style { color: Some(palette(t).error_text) }),
-        );
-    }
-    let buttons = row![
-        blank::horizontal(),
-        widgets::text_button(None, tr("Cancel"), style::button::secondary, Some(Message::ClosePassword)),
-        widgets::text_button(
-            None,
-            tr("Change password"),
-            style::button::primary,
-            can_send.then_some(Message::SubmitPassword),
-        ),
-    ]
-    .spacing(space::s())
-    .align_y(Alignment::Center);
-    dialog(body.push(buttons), widgets::POPOVER_WIDTH, Message::ClosePassword)
+/// "Change password": the form "Sign in again" of a failing sign-in (issue #1030, [`sign_in::view`]) with the
+/// title "Change password". A click next to the dialog cancels.
+fn password_dialog<'a>(
+    form: &'a sign_in::SignInForm,
+    account: &'a AccountInfo,
+    purpose: sign_in::Purpose,
+) -> Element<'a, Message> {
+    sign_in::view(form, account, purpose).map(|event| match event {
+        sign_in::Event::Edited(password) => Message::PasswordEdited(password),
+        sign_in::Event::Show(show) => Message::ShowPassword(show),
+        sign_in::Event::Submit => Message::SubmitPassword,
+        sign_in::Event::Close => Message::ClosePassword,
+        sign_in::Event::CertificateBack => Message::CertificateBack,
+    })
 }
 
 /// The header bar of the page: on an account's detail its label with a back button to the list.
@@ -2387,6 +2415,15 @@ impl Tone {
             Tone::Attention => Status::Attention,
             Tone::Error => Status::Error,
         }
+    }
+}
+
+/// How `account` stands as its row in the list says it: a failing sign-in of its mail in its short words
+/// ("Sign-in refused", issue #1030), else [`status_line`].
+pub fn account_line(account: &AccountInfo) -> StatusLine {
+    match sign_in::problem_of(account) {
+        Some(problem) => StatusLine { text: sign_in::short(problem.kind).to_string(), tone: Tone::Error },
+        None => status_line(&account.state),
     }
 }
 
@@ -2550,7 +2587,7 @@ fn accounts_in(group: Listed<'_>, entries: &[&AccountInfo]) -> usize {
 /// The worst way an entry of `group` stands, sign-ins in progress included (they wait for the
 /// person); `None` without any.
 fn group_tone(group: Listed<'_>, entries: &[&AccountInfo]) -> Option<Tone> {
-    entries.iter().filter(|entry| group.holds(&entry.kind)).map(|entry| status_line(&entry.state).tone).max()
+    entries.iter().filter(|entry| group.holds(&entry.kind)).map(|entry| account_line(entry).tone).max()
 }
 
 /// The provider's icon, with a dot in the colour of a status where one of its accounts needs the
@@ -3516,7 +3553,7 @@ fn pending_row<'a>(account: &'a AccountInfo) -> Element<'a, Message> {
 /// opens the detail page. `models_on`: how many models of an AI account are on, if known
 /// ([`models_on`]).
 fn account_row<'a>(account: &'a AccountInfo, models_on: Option<usize>, now: DateTime<Utc>) -> Element<'a, Message> {
-    let dot = widgets::status_dot(status_line(&account.state).tone.status());
+    let dot = widgets::status_dot(account_line(account).tone.status());
     let row = setting_row(Some(dot), account.label.as_str(), Some(row_detail(account, models_on, now)), chevron());
     pressable(row, Some(Message::Open(account.id.clone())))
 }
@@ -3540,6 +3577,10 @@ fn models_on_text(n: usize) -> String {
 /// (`models_on`, task S.31). An ntfy account listens instead, so its topics are what matters. In
 /// the group Mail a CalDAV account says what it is, as its page does (task S.30).
 fn row_detail(account: &AccountInfo, models_on: Option<usize>, now: DateTime<Utc>) -> String {
+    // A failing sign-in of a mail account in its short words (issue #1030).
+    if sign_in::problem_of(account).is_some() {
+        return account_line(account).text;
+    }
     let line = status_line(&account.state);
     match (&account.ntfy, &account.state) {
         (Some(view), AccountState::Connected { problem: None, .. }) => {
@@ -3824,7 +3865,8 @@ fn mail_detail<'a>(
 ) -> Element<'a, Message> {
     // Side by side where the page is wide (issue #464): status and services, the connection.
     let blocks = widgets::page_columns(move || {
-        let mut services = vec![Some(mail_status_group(account, mail, data, now))];
+        let retrying = state.retrying.as_deref() == Some(account.id.as_str());
+        let mut services = vec![Some(mail_status_group(account, mail, data, now, retrying))];
         services.extend(mail_moved(state, data).into_iter().map(Some));
         services.push(Some(services_group(mail)));
         page_blocks(vec![services, vec![Some(mail_connection_group(account, mail)), trusted_certificates_group(mail)]])
@@ -3839,7 +3881,18 @@ fn mail_status_group<'a>(
     mail: &'a MailView,
     data: &dyn Seen,
     now: DateTime<Utc>,
+    retrying: bool,
 ) -> Element<'a, Message> {
+    // A failing sign-in (issue #1030): the long words and "Retry", "Sign in again" in place of "Sync now".
+    if let Some(problem) = sign_in::problem_of(account) {
+        let mut rows = vec![sign_in_row(problem, mail.mail.last_sync, retrying, now)];
+        if let Some(name) = calendar_part_name(mail.settings.services) {
+            let state = mail.calendars.clone().unwrap_or_default();
+            rows.push(service_row(name, service_status(true, &state, now), None));
+        }
+        rows.extend(used_by_row(account, data));
+        return widgets::group(tr("Status"), rows, None);
+    }
     if !matches!(account.state, AccountState::Connected { .. }) {
         let line = status_line(&account.state);
         let row = setting_row(Some(widgets::status_dot(line.tone.status())), line.text, None, Space::new());
@@ -3858,6 +3911,57 @@ fn mail_status_group<'a>(
     }
     rows.extend(used_by_row(account, data));
     widgets::group(tr("Status"), rows, None)
+}
+
+/// The row "Mail" of a failing sign-in (issue #1030, draft 3.4): the error dot, under the name the long
+/// words (they wrap) and the line of times, and "Retry" – with "Sign in again" for a refused or missing
+/// password – beside them, or under them where the row is too narrow for both. While a retry is on its way
+/// its button turns and takes no click.
+fn sign_in_row<'a>(
+    problem: &SignInProblem,
+    last_sync: Option<DateTime<Utc>>,
+    retrying: bool,
+    now: DateTime<Utc>,
+) -> Element<'a, Message> {
+    let again = sign_in::signs_in_again(problem.kind);
+    let explanation = sign_in::explanation(problem.kind);
+    let times = sign_in::meta(problem, last_sync, retrying, now);
+    let retry_word = if retrying { tr("Trying") } else { tr("Retry") };
+    let mut buttons_width = widgets::text_button_width(retrying, retry_word);
+    if again {
+        buttons_width += space::s() + widgets::text_button_width(false, tr("Sign in again"));
+    }
+    let content = responsive(move |room| {
+        let lines = column![
+            typo::text(typo::body(), MailService::Mail.name()),
+            typo::text(typo::meta(), explanation).style(theme::text_2),
+            typo::text(typo::meta(), times.clone()).style(theme::text_3),
+        ];
+        let lines = widgets::reading_cell(lines.width(Fill));
+        let retry = match retrying {
+            true => widgets::busy_button(tr("Trying"), style::button::secondary),
+            false => widgets::text_button(None, tr("Retry"), style::button::secondary, Some(Message::RetrySignIn)),
+        };
+        let mut buttons = row![retry].spacing(space::s());
+        if again {
+            buttons = buttons.push(widgets::text_button(
+                None,
+                tr("Sign in again"),
+                style::button::secondary,
+                Some(Message::SignInAgain),
+            ));
+        }
+        let dot = container(widgets::status_dot(Status::Error)).center_y(typo::line_height(typo::body()));
+        let beside = room.width - buttons_width - space::m() * 2.0 >= size::props();
+        if beside {
+            row![dot, lines, buttons].spacing(space::m()).align_y(Alignment::Start).into()
+        } else {
+            let under = column![lines, buttons.wrap().vertical_spacing(space::s())].spacing(space::s());
+            row![dot, under.width(Fill)].spacing(space::m()).align_y(Alignment::Start).into()
+        }
+    })
+    .height(iced::Length::Shrink);
+    container(content).width(Fill).padding([space::m(), space::l()]).into()
 }
 
 /// A service with its dot, name and the line under it, which wraps (a problem can be long), and
@@ -3958,7 +4062,14 @@ fn servers_purpose(form: &ServerSettings, account: &AccountInfo) -> String {
 /// in the foot.
 fn servers_dialog<'a>(form: &'a ServerSettings, account: &'a AccountInfo, mail: &MailView) -> Element<'a, Message> {
     if let Some(asked) = form.certificates.shown() {
-        return certificate_dialog(asked, account, form.sending, Message::SubmitServers, Message::CloseServers);
+        return certificate_dialog(
+            asked,
+            account,
+            form.sending,
+            Message::SubmitServers,
+            Message::CertificateBack,
+            Message::CloseServers,
+        );
     }
     let submit = form.can_send().then_some(Message::SubmitServers);
     let head = column![
@@ -4018,19 +4129,20 @@ fn servers_dialog<'a>(form: &'a ServerSettings, account: &'a AccountInfo, mail: 
 /// [`wizard::trust_button`]). While that request is out (`sending`) the question stays, "Back" is
 /// off and the last button says "Signing in…". As wide as a form, also while sending: the warning
 /// and three buttons need the room in any language. `close` also goes with a click next to it.
-fn certificate_dialog<'a>(
+fn certificate_dialog<'a, M: Clone + 'a>(
     asked: &wizard::Untrusted,
     account: &'a AccountInfo,
     sending: bool,
-    trust: Message,
-    close: Message,
-) -> Element<'a, Message> {
+    trust: M,
+    back: M,
+    close: M,
+) -> Element<'a, M> {
     let head = column![
         typo::text(typo::title(), wizard::certificate_title()),
         typo::text(typo::body(), account.label.as_str()).style(theme::text_2),
     ]
     .spacing(space::xs());
-    let back = (!sending).then_some(Message::CertificateBack);
+    let back = (!sending).then_some(back);
     let foot = row![
         blank::horizontal(),
         widgets::text_button(None, tr("Back"), style::button::secondary, back),
@@ -5312,6 +5424,95 @@ mod tests {
         }
     }
 
+    /// Issue #1030: a failing sign-in shows in the list in its short words and on the page with "Retry",
+    /// which goes once until its answer, and "Sign in again" only for a refused password.
+    #[test]
+    fn a_failing_sign_in_is_named_and_mended_from_the_account_page() {
+        const WORK: &str = "mail:anna@work.example.net";
+        for kind in [torro_ipc::SignInKind::Refused, torro_ipc::SignInKind::Unreadable] {
+            let (mut state, mut data) = open_mail(WORK);
+            demo::fail_work_sign_in(&mut data.accounts, kind);
+            let account = data.accounts.iter().find(|account| account.id == WORK).expect("the work account");
+            let line = account_line(account);
+            assert_eq!((line.text.as_str(), line.tone), (sign_in::short(kind), Tone::Error));
+            assert_eq!(row_detail(account, None, Utc::now()), sign_in::short(kind));
+            draw(&state, &data);
+            let retry = update(&mut state, Message::RetrySignIn, &data);
+            assert!(matches!(&retry, Action::RetrySignIn(id) if id == WORK), "{retry:?}");
+            assert_eq!(retry_request(WORK), Request::RetryMailSignIn { id: WORK.into() });
+            assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::None), "once while it runs");
+            draw(&state, &data);
+            retry_listed(&mut state);
+            assert!(state.retrying.is_some(), "a list asked before the answer ends nothing");
+            assert_eq!(retried(&mut state, WORK, &Ok(Response::Ok)), None, "its answer needs no notice");
+            assert!(state.retrying.is_some(), "turns until the list after the answer");
+            assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::None), "no second try");
+            retry_listed(&mut state);
+            assert!(state.retrying.is_none());
+            // A server that did not answer leaves the line of times as it was: the notice says it.
+            let offline =
+                Ok(Response::Error { code: "offline".into(), message: "The server cannot be reached.".into() });
+            assert_eq!(retried(&mut state, WORK, &offline).as_deref(), Some("The server cannot be reached."));
+            let action = update(&mut state, Message::SignInAgain, &data);
+            match kind {
+                torro_ipc::SignInKind::Refused => {
+                    assert!(matches!(action, Action::Focus(sign_in::FIELD)));
+                    assert_eq!(state.password_for, sign_in::Purpose::SignInAgain);
+                    assert!(overlay(&state, &data).is_some());
+                }
+                _ => assert!(state.password.is_none(), "no password field for an unreadable password"),
+            }
+        }
+    }
+
+    /// Issue #1030: the answers to "Retry" and to "Sign in again" each reach their own: one on its way
+    /// beside the other never closes the dialog or ends the retry, and none goes without a trace.
+    #[test]
+    fn the_answers_to_retry_and_sign_in_again_reach_their_own() {
+        const WORK: &str = "mail:anna@work.example.net";
+        let (mut state, mut data) = open_mail(WORK);
+        demo::fail_work_sign_in(&mut data.accounts, torro_ipc::SignInKind::Refused);
+        assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::RetrySignIn(_)));
+        // "Sign in again" stays open to a click while the retry runs (draft 2, A-L).
+        update(&mut state, Message::SignInAgain, &data);
+        update(&mut state, Message::PasswordEdited(Secret::new("new")), &data);
+        let connect = sent(update(&mut state, Message::SubmitPassword, &data));
+        assert!(matches!(connect, Request::ConnectMail { .. }));
+
+        // The retry's refusal comes first: the dialog still waits for its own answer.
+        let refused = Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
+        assert_eq!(retried(&mut state, WORK, &refused), None, "shows in the line of times");
+        retry_listed(&mut state);
+        assert!(state.retrying.is_none());
+        assert!(state.password.as_ref().is_some_and(|form| form.sending()), "the dialog still waits");
+        // Its own answer closes it.
+        let connected = Ok(Response::MailConnected {
+            account: data.accounts[1].clone(),
+            calendars: false,
+            tasks: false,
+            open_roles: Vec::new(),
+        });
+        assert!(answered(&mut state, &connected));
+        assert!(state.password.is_none());
+
+        // The other way round: the dialog's answer while the retry runs leaves the retry turning.
+        assert!(matches!(update(&mut state, Message::RetrySignIn, &data), Action::RetrySignIn(_)));
+        update(&mut state, Message::SignInAgain, &data);
+        update(&mut state, Message::PasswordEdited(Secret::new("new")), &data);
+        sent(update(&mut state, Message::SubmitPassword, &data));
+        assert!(answered(&mut state, &connected));
+        assert!(state.password.is_none() && state.retrying.as_deref() == Some(WORK));
+        // A refusal the line of times does not show becomes the notice.
+        let busy = Ok(Response::Error { code: "busy".into(), message: "busy".into() });
+        assert_eq!(retried(&mut state, WORK, &busy).as_deref(), Some("busy"));
+        assert_eq!(retried(&mut state, WORK, &Err("gone".into())).as_deref(), Some("gone"));
+        // So is a sign-in failure the account's problem does not show (a changed certificate, a keychain
+        // the person did not open while no password is saved): the core answers `error` with its words.
+        let words = tr("The password cannot be read from the keychain.");
+        let declined = Ok(Response::Error { code: "error".into(), message: words.into() });
+        assert_eq!(retried(&mut state, WORK, &declined).as_deref(), Some(words));
+    }
+
     #[test]
     fn the_mail_page_builds_in_every_state() {
         for id in [MAILBOX, "mail:anna@work.example.net"] {
@@ -5563,12 +5764,15 @@ mod tests {
         };
         assert!(answered(&mut state, &Ok(done)));
         assert!(state.password.is_none(), "connected: the dialog closes");
-        // A refusal clears the password too.
+        // A refusal keeps the typed value under its error (issue #1030, draft 5): a typo is fixed in place.
         update(&mut state, Message::ChangePassword, &data);
         update(&mut state, Message::PasswordEdited(Secret::new("wrong")), &data);
         update(&mut state, Message::SubmitPassword, &data);
         answered(&mut state, &Err(tr("Password was refused").into()));
-        assert!(state.password.as_ref().is_some_and(|change| change.password.is_blank()));
+        let change = state.password.as_ref().expect("the dialog stays");
+        assert_eq!((change.password.expose(), change.error.as_deref()), ("wrong", Some(tr("Password was refused"))));
+        update(&mut state, Message::ClosePassword, &data);
+        assert!(state.password.is_none(), "closing takes the password with it");
     }
 
     #[test]
@@ -5616,10 +5820,14 @@ mod tests {
     #[test]
     fn each_service_says_when_it_synced_and_what_went_wrong() {
         let now = Utc::now();
-        let synced = ServiceState { last_sync: Some(now - TimeDelta::minutes(5)), problem: None };
+        let synced = ServiceState { last_sync: Some(now - TimeDelta::minutes(5)), problem: None, ..Default::default() };
         let (status, line) = service_status(true, &synced, now);
         assert_eq!((status, line), (Status::Ok, last_synced_text(synced.last_sync, now)));
-        let broken = ServiceState { last_sync: synced.last_sync, problem: Some("Password was refused".into()) };
+        let broken = ServiceState {
+            last_sync: synced.last_sync,
+            problem: Some("Password was refused".into()),
+            ..Default::default()
+        };
         let (status, line) = service_status(true, &broken, now);
         assert_eq!(status, Status::Error);
         assert_eq!(line, trf("Problem: {problem}", &[("problem", &"Password was refused")]));

@@ -447,6 +447,7 @@ impl Demo {
                 mail: ServiceState {
                     last_sync: Some(Utc::now() - chrono::Duration::minutes(2)),
                     problem: self.mail_problem.clone(),
+                    ..Default::default()
                 },
                 calendars: None,
                 trusted_certificates: Vec::new(),
@@ -654,7 +655,14 @@ impl Demo {
     /// The sample inbox sources (`inbox.list_sources`, task S.20): Talk is muted, so "Sources"
     /// shows a switch turned off; the others are on.
     fn sources(&self) -> Vec<SourceInfo> {
-        let source = |source: SourceRef, open, muted| SourceInfo { source, open, muted, health: None, notice: None };
+        let source = |source: SourceRef, open, muted| SourceInfo {
+            source,
+            open,
+            muted,
+            health: None,
+            notice: None,
+            repos: None,
+        };
         // The GitHub token of anna-dev is a classic one without `repo` (issue #947), so its row says
         // that only public repositories come.
         let public_only =
@@ -1726,7 +1734,8 @@ pub fn demo_voice_models(models: &mut [torro_ipc::VoiceModel], request: &Request
     }
 }
 
-/// The conversation engines of the demo (issue #838): OpenAI Realtime and its mini, Grok Voice without a key.
+/// The conversation engines of the demo (issue #838): OpenAI Realtime and its mini, Grok Voice without a key, and
+/// Gemini Live (issue #918).
 fn live_engines() -> Vec<torro_ipc::LiveEngineOption> {
     use torro_core::ai::AiProvider;
     let engine = |account: &str, provider, model: &str, name: &str, missing| torro_ipc::LiveEngineOption {
@@ -1736,16 +1745,26 @@ fn live_engines() -> Vec<torro_ipc::LiveEngineOption> {
         model: model.into(),
         name: name.into(),
         missing,
+        assistant: model.starts_with("gpt-live"),
     };
     vec![
         engine("ai:openai@api.openai.com", AiProvider::OpenAi, "gpt-realtime-2.1", "OpenAI Realtime", None),
         engine("ai:openai@api.openai.com", AiProvider::OpenAi, "gpt-realtime-2.1-mini", "OpenAI Realtime mini", None),
+        // In the order the core lists them: by account, then as `live_models` names them.
+        engine("ai:openai@api.openai.com", AiProvider::OpenAi, "gpt-live-1.1", "GPT-Live", None),
         engine(
             "ai:xai@api.x.ai",
             AiProvider::Xai,
             "grok-voice-latest",
             "Grok Voice",
             Some(torro_ipc::LiveMissing::Key),
+        ),
+        engine(
+            "ai:gemini@generativelanguage.googleapis.com",
+            AiProvider::Gemini,
+            "gemini-3.8-live",
+            "Gemini Live",
+            None,
         ),
     ]
 }

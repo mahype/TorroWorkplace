@@ -1844,6 +1844,30 @@ pub enum Request {
         /// Which of its addresses, 0 for the first.
         address: usize,
     },
+    /// Sets the pin of a contact by hand (issue #854, [`Response::Contact`]): writes `lat`/`lon` as the
+    /// vCard's `GEO` (only that line changes) and syncs it to the server. `GEO` is the point of the
+    /// first address, so `address` is 0; a contact without an address takes the point as it is. A
+    /// `GEO` there already is replaced only with `replace: true`, which makes the command `Delete`
+    /// (the old point is gone for good). The point is never logged.
+    ///
+    /// Codes: `not-found` (contact, or an address it does not have), `conflict` (the contact changed
+    /// meanwhile, or it has a `GEO` and `replace` is not set), `unsupported` (read-only book, an
+    /// address after the first, a contact in conflict), `error` (a point off the map).
+    #[serde(rename = "contacts.set_location")]
+    SetContactLocation {
+        /// The contact's id.
+        id: String,
+        /// The version the client showed (`contacts.get_contact`).
+        etag: String,
+        /// Which of its addresses the pin is for: 0, the first (the vCard's `GEO` belongs to it).
+        address: usize,
+        /// Where the pin goes: `lat` -90 to 90, `lon` -180 to 180.
+        #[serde(flatten)]
+        geo: Geo,
+        /// Replace the vCard's `GEO` when it has one; without it a `GEO` there answers `conflict`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replace: bool,
+    },
     /// Imports the cards of a `.vcf` file into `book` (issue #725, [`Response::ContactsImported`]):
     /// the file's text in `data`, or the file at `path` (an absolute path to a file, no link, at most
     /// [`contacts::MAX_IMPORT_BYTES`]; only the suite's own apps, for files larger than a request). A
@@ -2397,6 +2421,29 @@ pub enum Request {
     /// cannot be changed `error`.
     #[serde(rename = "accounts.remove_account")]
     RemoveAccount { id: String },
+    /// Tries the sign-in of the mail account `id` (`mail:<address>`) once now (issue #1030), when
+    /// [`ServiceState::sign_in`] of its mail part names a problem. For a password that cannot be read
+    /// ([`SignInKind::Unreadable`]) or is missing it reads the keychain once, where the system may ask
+    /// the person (on macOS: choose "Always Allow"); once it can be read, every account waiting for
+    /// the keychain fetches mail again. For a refused password ([`SignInKind::Refused`]) it signs in
+    /// to the IMAP server exactly once with the stored password; nothing more is tried on its own.
+    /// Changes no password: a new one goes in with [`Request::ConnectMail`]. Answered with
+    /// [`Response::Ok`] when the password can be read or the server took it (mail is fetched in the
+    /// background then); otherwise the problem stays, and its `last_attempt` is set when the try met it
+    /// once more (refused again, still unreadable or missing), not when the server could not be reached.
+    /// Codes:
+    /// `not-found` for an id that is no mail account with mail on (also one the client's rights do
+    /// not reach); `auth` when the password is still refused, cannot be read or is missing, as the
+    /// account's problem shows (`last_attempt`, or another problem in its place); `error` with the
+    /// core's words for a sign-in failure the problem does not show (the server's certificate changed,
+    /// the person declined the keychain while no password is saved); `offline` when the server cannot
+    /// be reached; `busy` only while another try of this request (the "Retry" of the apps or an agent's
+    /// call) runs for the account; a sign-in of the background fetch is waited for.
+    #[serde(rename = "accounts.retry_mail_sign_in")]
+    RetryMailSignIn {
+        /// The mail account, `mail:<address>` as `accounts.list_accounts` names it.
+        id: String,
+    },
     /// Renames a template; its id stays. While another template is saved or loaded, `busy`.
     #[serde(rename = "workspaces.rename_template")]
     RenameTemplate { id: String, name: String },
@@ -3104,6 +3151,25 @@ pub enum Request {
         source: SourceRef,
         /// `true` mutes, `false` unmutes.
         muted: bool,
+    },
+    /// Chooses the repositories a GitHub source brings notifications from (issue #946,
+    /// `docs/github-mitteilungen.md`): `repos` lists `owner/name` and whole owners as `owner/*`
+    /// ([`torro_inbox::rules::source_repos`]); `null` brings every repository the token reaches
+    /// again, the default. A lasting rule like [`Request::MuteSource`]: from then on notifications of
+    /// other repositories are not filed, and the open and snoozed entries of other repositories are
+    /// done in the inbox at once. Nothing reaches GitHub: the notifications stay there as they are.
+    /// `inbox.list_sources` lists the choice ([`torro_inbox::SourceInfo::repos`]). It holds for the
+    /// whole account, also repositories the client does not reach; a client key limited to some
+    /// repositories may only name those and change a choice that holds none beyond them. Answered
+    /// with [`Response::Ok`]; `not-found` for a source the client may not see (rule 1),
+    /// `unsupported` for a source that is no GitHub account, `error` for a name that is no
+    /// repository or owner, `forbidden` for a name or a kept choice beyond the client's reach.
+    #[serde(rename = "inbox.set_source_repos")]
+    SetSourceRepos {
+        /// The GitHub source, as `inbox.list_sources` lists it (`github:<login>`).
+        source: SourceRef,
+        /// `owner/name` or `owner/*` each; `null` (or left out) for every repository, `[]` for none.
+        repos: Option<Vec<String>>,
     },
     /// Which AI account and model each function of the suite uses ([`Response::AiAssignments`],
     /// task E12.5, `docs/ki.md`): every function, also those nobody set up, with empty fields.
@@ -5472,7 +5538,7 @@ pub enum Request {
     VoiceTimings,
     /// The conversation engines in the cloud the voice chat can talk through (issue #838,
     /// [`Response::LiveEngines`]): one per AI account and model that hears and speaks itself (OpenAI
-    /// Realtime, Grok Voice), with what keeps it from working, and the one chosen. Choosing one is
+    /// Realtime, Grok Voice, Gemini Live, GPT-Live), with what keeps it from working, and the one chosen. Choosing one is
     /// `settings.set_setting live_engine`, for a person only; never a key.
     #[serde(rename = "settings.list_live_engines")]
     ListLiveEngines,
@@ -5916,6 +5982,11 @@ pub struct LiveEngineOption {
     /// What keeps it from working; `None` when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<LiveMissing>,
+    /// The assistant answers behind the engine's voice, with the chat model of the settings, its skills and tools
+    /// (GPT-Live, issue #919); what is said goes to that model as text, and what its tools read goes to its provider.
+    /// Otherwise the engine thinks itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assistant: bool,
 }
 
 impl LiveEngineOption {
@@ -6275,6 +6346,9 @@ pub enum SettingKey {
     /// checks the DKIM signature of new mail and keeps the logo of a sender's domain whose mail
     /// passed; off, it checks and fetches nothing, and mail carries no `logo`.
     MailSenderLogos,
+    /// How long the hint after a change of mail offers "Undo" in the inbox (issue #992): a whole
+    /// number of seconds from 5 to 30, 10 unless changed. Ctrl + Z takes changes back after it too.
+    MailUndoSeconds,
     /// How reminders of events come (task ER1.2), as one object; it changes only the fields it
     /// names, and in `calendars` only the calendars it names (`torro_core::settings::Reminders`);
     /// a calendar the client does not see is `not-found`: `{"enabled": true, "defaultLead": 1 (minutes
@@ -8315,6 +8389,40 @@ pub struct ServiceState {
     /// `None` when nothing is wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The sign-in fails, so no new mail arrives (issue #1030): the password was refused, cannot
+    /// be read from the keychain or is missing. Only for the mail part of a mail account; `None`
+    /// when the sign-in works or the problem is another one (offline, a server error). Fixed with
+    /// [`Request::RetryMailSignIn`] or, for a refused or missing password, [`Request::ConnectMail`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignInProblem>,
+}
+
+/// Why the sign-in of a mail account fails ([`ServiceState::sign_in`], issue #1030).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInProblem {
+    pub kind: SignInKind,
+    /// Since when it fails like this.
+    pub since: DateTime<Utc>,
+    /// When the last [`Request::RetryMailSignIn`] met this problem once more; `None` when none did since
+    /// the account last synced (a try that could not reach the server leaves it as it was).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_attempt: Option<DateTime<Utc>>,
+}
+
+/// What fails at the sign-in of a mail account ([`SignInProblem`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignInKind {
+    /// The mail server refused the stored password. Nothing is tried again on its own (servers lock
+    /// accounts after a few refusals): [`Request::RetryMailSignIn`] tries once, signing in again
+    /// ([`Request::ConnectMail`]) stores a new password.
+    Refused,
+    /// The password cannot be read from the system keychain now (on macOS: access not allowed yet,
+    /// or the keychain is locked). The core reads it again quietly every few minutes;
+    /// [`Request::RetryMailSignIn`] reads it once so that the system may ask the person.
+    Unreadable,
+    /// This device has no password for the account: sign in again ([`Request::ConnectMail`]).
+    Missing,
 }
 
 /// One screen as [`Request::ListScreens`] reports it (issue #243).
@@ -9096,14 +9204,14 @@ mod tests {
             caldav: None,
             settings: torro_mail::MailSettings::default(),
             open_roles: Vec::new(),
-            mail: ServiceState { last_sync: None, problem: None },
+            mail: ServiceState { last_sync: None, problem: None, ..Default::default() },
             calendars: None,
             trusted_certificates: Vec::new(),
         };
         let mut mail = AccountInfo { mail: Some(view), ..account("mail:anna@example.org", "mail") };
         assert_eq!(used(&mail), ["torro-inbox-mail"], "mail only");
         if let Some(view) = mail.mail.as_mut() {
-            view.calendars = Some(ServiceState { last_sync: None, problem: None });
+            view.calendars = Some(ServiceState { last_sync: None, problem: None, ..Default::default() });
         }
         assert_eq!(used(&mail), ["torro-inbox-mail", "torro-tasks", "torro-calendar"], "with calendars and tasks");
 
@@ -9477,7 +9585,7 @@ mod tests {
                 role: Role::Sent,
                 candidates: vec![FolderChoice { name: "Sent".into(), path: "INBOX.Sent".into() }],
             }],
-            mail: ServiceState { last_sync: None, problem: Some("Password was refused".into()) },
+            mail: ServiceState { last_sync: None, problem: Some("Password was refused".into()), ..Default::default() },
             calendars: None,
             trusted_certificates: vec![format!("AB{}", ":CD".repeat(31))],
         };

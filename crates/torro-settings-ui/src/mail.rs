@@ -1353,7 +1353,11 @@ pub mod accounts {
             crate::accounts::Action::OpenUrl(url) => Action::OpenUrl(url),
             crate::accounts::Action::Focus(field) => Action::Focus(field),
             crate::accounts::Action::ControlCentre(section) => Action::ControlCentre(section),
-            crate::accounts::Action::None | crate::accounts::Action::AskAi(_) => Action::None,
+            // The add-account dialog asks neither: "Retry" is on an account's page, which this section does
+            // not show.
+            crate::accounts::Action::None
+            | crate::accounts::Action::AskAi(_)
+            | crate::accounts::Action::RetrySignIn(_) => Action::None,
         }
     }
 
@@ -1464,7 +1468,8 @@ pub mod accounts {
                 // A switched-off account is never synced: "Turned off" says so (issue #670).
                 let (sync_status, sync_label) = match (on, sync_problem(mail, stats)) {
                     (false, _) => (Status::Inactive, tr("Turned off").to_string()),
-                    (true, Some(_)) => (Status::Error, tr("Sync problem").to_string()),
+                    // A failing sign-in in its short words (issue #1030), as the account menu says it.
+                    (true, Some(_)) => (Status::Error, problem_words(mail)),
                     (true, None) => (Status::Ok, crate::accounts::last_synced_text(sync, now)),
                 };
                 (account, mail, stats, sync_status, sync_label)
@@ -1676,9 +1681,18 @@ pub mod accounts {
         }
         let last_sync = mail.mail.last_sync.or_else(|| stats.and_then(|stats| stats.last_sync));
         match (sync_problem(mail, stats), last_sync) {
-            (Some(_), _) => Some((Status::Error, tr("Sync problem").to_string())),
+            (Some(_), _) => Some((Status::Error, problem_words(mail))),
             (None, Some(at)) => Some((Status::Ok, trf("Synced {when}", &[("when", &format_moment(at, now))]))),
             (None, None) => None,
+        }
+    }
+
+    /// What the pill and the list say of an account that does not sync: a failing sign-in in its short words
+    /// ("Sign-in refused", issue #1030), else "Sync problem".
+    fn problem_words(mail: &MailView) -> String {
+        match &mail.mail.sign_in {
+            Some(problem) => crate::accounts::sign_in::short(problem.kind).to_string(),
+            None => tr("Sync problem").to_string(),
         }
     }
 
@@ -3404,6 +3418,17 @@ pub mod reading {
     pub enum Menu {
         /// "Default sender address".
         Sender,
+        /// "Show hint for" of "Undo" (issue #992).
+        UndoFor,
+    }
+
+    /// The times "Show hint for" offers (issue #992, design): seconds, from
+    /// [`UndoSeconds::MIN`](torro_core::settings::UndoSeconds::MIN) to its `MAX`.
+    pub const UNDO_CHOICES: [u8; 5] = [5, 10, 15, 20, 30];
+
+    /// "{n} seconds" for a choice of "Show hint for".
+    fn seconds(n: u8) -> String {
+        torro_core::i18n::trf("{n} seconds", &[("n", &n)])
     }
 
     fn account<'a>(state: &State, data: &'a Data) -> Option<&'a torro_ipc::AccountInfo> {
@@ -3447,6 +3472,9 @@ pub mod reading {
         Logos(bool),
         /// Account used for a new message without an explicit account choice.
         Sender(String),
+        /// "Show hint for" of "Undo" (issue #992): how many seconds the inbox's hint after a change
+        /// offers "Undo" (`mail_undo_seconds`).
+        UndoFor(u8),
         Compose(ComposeFormat),
         Signature(text_editor::Action),
         FormatSignature(SignatureStyle),
@@ -3474,6 +3502,10 @@ pub mod reading {
             }),
             Message::Logos(on) => {
                 Action::send(Request::SetSetting { key: SettingKey::MailSenderLogos, value: serde_json::json!(on) })
+            }
+            Message::UndoFor(n) => {
+                state.menus.close();
+                Action::send(Request::SetSetting { key: SettingKey::MailUndoSeconds, value: serde_json::json!(n) })
             }
             Message::Sender(id) => {
                 state.menus.close();
@@ -3644,6 +3676,19 @@ pub mod reading {
             }
             blocks.push(widgets::group(tr("Writing"), rows, None));
         }
+        // Issue #992: how long the inbox's hint offers "Undo"; the sentence says that Ctrl + Z goes on
+        // after it, which is where one looks for it.
+        let undo_for = state.menus.button(Menu::UndoFor, seconds(settings.mail_undo_seconds.get()), Message::Menus);
+        let history = torro_core::i18n::trf(
+            "{key} takes back up to 20 actions, even after the hint is gone.",
+            &[("key", &widgets::undo_hint())],
+        );
+        // The sentence is about the whole group, not the time: under it (design review of #992).
+        blocks.push(widgets::group(
+            tr("Undo"),
+            vec![setting_row(None, tr("Show hint for"), None, undo_for)],
+            Some(history),
+        ));
         blocks
     }
 
@@ -3688,6 +3733,15 @@ pub mod reading {
                         let current = chosen.as_deref() == Some(choice.id.as_str());
                         MenuItem::plain(choice.label, Message::Sender(choice.id)).current(current)
                     })
+                    .collect();
+                let sections = vec![MenuSection::new(items)];
+                Some(state.menus.view(key, sections, widgets::menu_width(), Align::End, Message::Menus))
+            }
+            Menu::UndoFor => {
+                let now = data.settings.mail_undo_seconds.get();
+                let items = UNDO_CHOICES
+                    .into_iter()
+                    .map(|n| MenuItem::plain(seconds(n), Message::UndoFor(n)).current(n == now))
                     .collect();
                 let sections = vec![MenuSection::new(items)];
                 Some(state.menus.view(key, sections, widgets::menu_width(), Align::End, Message::Menus))

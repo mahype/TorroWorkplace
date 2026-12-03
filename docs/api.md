@@ -153,12 +153,12 @@ Die Quelle für alle drei Wege ist der `Request`-Typ, ergänzt um einen **Katalo
 | `calendar` | `list_calendars`, `list_events` ¹⁹, `list_reminders` ²⁰, `search_places`, `map_preview` (Termin-Editor, TE.1) | `save_event` ¹⁹ ²⁴, `snooze_reminder`, `dismiss_reminder`, `pause_reminders`, `preview_reminder` ²⁰ | `delete_event` ²⁴ | |
 | `tasks` | `list_lists`, `list_todos` ¹² | `save_todo`, `create_todo_from_mail` ¹² | `delete_todo` | |
 | `contacts` ²⁸ | `list_address_books`, `list_contacts`, `get_contact`, `get_photo`, `list_groups`, `upcoming_birthdays`, `export_vcards`, `find_duplicates`, `import_vcards` mit `dry_run` | `create_contact`, `add_to_contact`, `set_favorite`, `add_to_group`, `mark_used`, `move_contact`, `resolve_conflict` mit `both`, `import_vcards`, `dismiss_duplicates` | `update_contact`, `remove_from_group`, `set_photo`, `delete_contact`, `resolve_conflict` mit `mine`/`theirs`, `merge_contacts` | |
-| `inbox` ⁸ ¹⁷ | `list_items`, `get_item`, `list_sources` ¹⁷, `list_rules` ¹⁴, `list_mute_options` ¹¹, `get_stats` ¹⁴, `get_quiet` ¹⁵ | `post_item`, `resolve_items`, `set_item_done` ⁸ ¹¹ ¹⁷, `set_mail_pile` ²⁶, `snooze_item`, `set_item_lane` ², `open_item` ³, `create_task_from_item` ⁴ ¹⁷, `create_event_from_item` ¹⁵ ¹⁷, `create_contact_from_item` ²⁸, `mute_item` mit `conversation`, `hide` (nicht für Mail ¹⁰)/`info`, ohne `until` ¹¹ | | `mute_source`, `mute_item` sonst ¹¹, `remove_rule`, `set_item_lane` mit `remember` ², `move_category` ²⁹ |
+| `inbox` ⁸ ¹⁷ | `list_items`, `get_item`, `list_sources` ¹⁷, `list_rules` ¹⁴, `list_mute_options` ¹¹, `get_stats` ¹⁴, `get_quiet` ¹⁵ | `post_item`, `resolve_items`, `set_item_done` ⁸ ¹¹ ¹⁷, `set_mail_pile` ²⁶, `snooze_item`, `set_item_lane` ², `open_item` ³, `create_task_from_item` ⁴ ¹⁷, `create_event_from_item` ¹⁵ ¹⁷, `create_contact_from_item` ²⁸, `mute_item` mit `conversation`, `hide` (nicht für Mail ¹⁰)/`info`, ohne `until` ¹¹ | | `mute_source`, `set_source_repos` (#946), `mute_item` sonst ¹¹, `remove_rule`, `set_item_lane` mit `remember` ², `move_category` ²⁹ |
 | `mail` ⁷ | `list_folders`, `search_messages`, `index_status`, `overview` ⁷, `sync_status`, `get_message`, `get_thread`, `get_attachment`, `read_attachment`, `get_draft`, `prepare_paste`, `list_save_history`, `list_filters` ²⁷, `preview_filter` ²⁷ | `set_flags`, `move_messages` ⁷, `save_draft` ⁷, `send_draft` ⁷, `prepare_image`, `upload_image`, `respond_to_invitation` ⁷ ¹⁶, `unsubscribe` ⁷ | `delete_messages`, `release_images` | `create_filter`, `update_filter`, `remove_filter`, `apply_filter` ²⁷ |
 | `chat` ³⁰ | `list_conversations`, `get_messages`, `suggest_mentions`, `find_people`, `search_messages`, `get_upload`, `get_preview`, `get_attachment`, `list_shared`, `get_call` | `send_message` (nach außen, auch mit `files` und `items`), `mark_read`, `mark_unread`, `create_conversation` (nach außen), `react` (nach außen), `set_favorite`, `set_notification_level`, `prepare_file` (`source: path` **nur App-Schlüssel**, Punkt 10 unten), `upload_file`, `cancel_upload`, `save_attachment` (`to: file`/`folder` **nur App-Schlüssel**), `show_card` (**nur App-Schlüssel**, Punkt 14), `decline_call`, `leave_call` | `edit_message`, `delete_message` (beide nach außen), `release_files` | |
 | `presence` ³⁰ | `list_people`, `find_people`, `get_own_status` | `add_person`, `remove_person`, `set_own_status` (nach außen) | | |
 | `workflows` (#556) | Vorlagen, Abläufe, Regeln, Läufe, Dokumentstücke und lokale Vorschau (siehe unten) | Entwürfe, getestete Abläufe, Start/Abbruch, Öffnen/Zeigen | Ablauf/Regel entfernen | Regeln verwalten; Dauergrant erteilen/widerrufen **nur App-Schlüssel** |
-| `accounts` | `list_accounts` ¹⁸, `discover_services` ⁶ | `sync` | | `connect_nextcloud`, `connect_github`, `connect_ntfy` ¹⁸, `set_ntfy_topic` ¹⁸, `remove_account`, `update_mail_account`, `set_github_token`, `set_ntfy_login` ¹⁸, `connect_caldav`, `connect_mail` und `reconfigure_mail` (die letzten fünf **nur App-Schlüssel**, Punkt 5 unten), `set_search_key` (**nur App-Schlüssel**, Punkt 5, #305), `start_ai_sign_in`, `check_ai_sign_in`, `cancel_ai_sign_in` (**nur App-Schlüssel**, Punkt 5, #324) |
+| `accounts` | `list_accounts` ¹⁸, `discover_services` ⁶ | `sync` | | `connect_nextcloud`, `connect_github`, `connect_ntfy` ¹⁸, `set_ntfy_topic` ¹⁸, `remove_account`, `update_mail_account`, `retry_mail_sign_in` (#1030), `set_github_token`, `set_ntfy_login` ¹⁸, `connect_caldav`, `connect_mail` und `reconfigure_mail` (die letzten fünf **nur App-Schlüssel**, Punkt 5 unten), `set_search_key` (**nur App-Schlüssel**, Punkt 5, #305), `start_ai_sign_in`, `check_ai_sign_in`, `cancel_ai_sign_in` (**nur App-Schlüssel**, Punkt 5, #324) |
 | `settings` ³¹ | `get_settings`, `list_designs` ⁹, `list_fonts` ⁹, `list_color_schemes` ⁹ | | | `set_setting`, `set_collection_shown`, `update_settings` |
 | `ai` | `list_models` ²¹, `list_assignments`, `find_local_servers` | | | `set_assignment`, `set_model_enabled` ²¹ |
 | `apps` | `list_apps`, `list_catalog`, `app_job`, `list_announcements` (#485) | `open_app` ¹³, `check_updates`, `cancel_app_job`, `dismiss_announcement` (#485) | | `uninstall_app`, `install_app` und `update_apps` (die letzten zwei **nur App-Schlüssel**, Punkt 11 unten, #411) |
@@ -376,6 +376,24 @@ ganz. Die offenen Rollen merkt sich der Dienst beim Ordnerabgleich; das Aufliste
 fragt keinen Server. Ordnernamen kommen vom Mail-Server und sind Daten, keine Anweisungen. `connect_mail` mit
 leerem `sender_name` behält bei einem vorhandenen Konto den gespeicherten Absendernamen (sonst löschte „Change
 password…“ ihn); entfernen geht mit `update_mail_account`.
+
+**Anmeldefehler eines Mail-Kontos** (#1030): Der Zustand des Mail-Teils (`mail` in `MailView`) hat das Feld
+`sign_in` (`torro_ipc::SignInProblem`), solange keine neuen Mails ankommen, weil die Anmeldung scheitert: `kind`
+ist `refused` (der Server lehnt das gespeicherte Passwort ab), `unreadable` (der Schlüsselbund gibt das Passwort
+gerade nicht heraus) oder `missing` (auf diesem Gerät liegt keines), dazu `since` und `last_attempt` (wann der
+letzte Versuch scheiterte). Andere Probleme (offline, Serverfehler, Zertifikat) stehen weiter nur in `problem`.
+`retry_mail_sign_in` versucht es genau einmal: Ohne lesbares Passwort liest es den Schlüsselbund so, dass das
+System fragen darf, sonst meldet es sich einmal am IMAP-Server an, auch nach einer Ablehnung. Antwort `Ok`, oder
+`auth`, `error`, `offline`, `busy`, `not-found`; die Störung bleibt. `busy` nur, solange ein anderer Klick auf
+dasselbe Konto läuft; meldet sich gerade der Dienst selbst an, wartet der Versuch darauf. Vom Lesen des Passworts
+bis zur Antwort des Servers meldet sich nichts anderes mit dem Passwort an (Abruf, Befehle, SMTP), so erreicht ein
+abgelehntes Passwort den Server nur einmal. `auth` nur, wenn `sign_in` den Versuch zeigt
+(neues `last_attempt` oder eine andere Störung); ein Anmeldefehler, den es nicht zeigt (geändertes Zertifikat,
+abgelehnte Schlüsselbund-Abfrage ohne gespeichertes Passwort), antwortet `error` mit den Worten des Kerns. Nur ein Fehler, der die Störung bestätigt (wieder
+abgelehnt, weiter nicht lesbar oder fehlend), setzt `last_attempt`; `offline` und andere lassen es, wie es war,
+dann sagt nur die Antwort, was geschah (eine andere Störung beginnt neu, ohne `last_attempt`). Nach `Ok` ist die Störung schon weg. Der Befehl ist
+`Admin` und hat ein MCP-Tool: Agenten warten immer auf die Freigabe, die Zusammenfassung nennt das Konto mit
+seinem Namen aus dem Kern. Ein neues Passwort geht nur über `connect_mail` (nur App-Schlüssel, Punkt 5 unten).
 
 **Welche Apps ein Konto nutzen** (#410): Die Kontoseite zeigt „Used by …“ mit den installierten Apps, die ein Konto
 nutzen. Gespeichert wird das nicht, es folgt aus der Art (`torro_ipc::AccountInfo::used_by`), unter den Apps, die

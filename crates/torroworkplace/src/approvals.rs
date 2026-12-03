@@ -1982,6 +1982,10 @@ pub fn summary(request: &Request, facts: &Facts) -> String {
             *subscribed,
         ),
         Request::RemoveAccount { id } => trf("Remove the account {account}", &[("account", &named(id))]),
+        // The account by its label as the core knows it (issue #1030).
+        Request::RetryMailSignIn { id } => {
+            trf("Try the sign-in of the mail account {account} again", &[("account", &named(id))])
+        }
         Request::UpdateMailAccount {
             id,
             sender_name,
@@ -2348,6 +2352,7 @@ pub fn summary(request: &Request, facts: &Facts) -> String {
         | Request::DeleteContact { .. }
         | Request::ResolveContactConflict { .. }
         | Request::OpenContactInMaps { .. }
+        | Request::SetContactLocation { .. }
         | Request::ImportVCards { .. }
         | Request::MergeContacts { .. }
         | Request::DismissDuplicates { .. }) => contact_summary(request, facts.contact.as_deref()),
@@ -2753,6 +2758,33 @@ fn contact_summary(request: &Request, facts: Option<&ContactFacts>) -> String {
         }
         Request::MarkContactUsed { .. } => trf("Note {name} as used", &[("name", &name)]),
         Request::OpenContactInMaps { .. } => trf("Open the address of {name} in Maps", &[("name", &name)]),
+        // Issue #854: the address and the old point from the store, the new point as it will be written.
+        Request::SetContactLocation { address, geo, .. } => {
+            let point = |lat: f64, lon: f64| format!("{lat:.6}, {lon:.6}");
+            let line = facts
+                .contact
+                .as_ref()
+                .and_then(|contact| contact.addresses.get(*address))
+                .map(|labeled| labeled.value.one_line())
+                .filter(|line| !line.trim().is_empty());
+            let at = match line {
+                Some(line) => format!("\"{}\"", quote(&line)),
+                None => tr("no address").to_string(),
+            };
+            // The point as the core writes it, not the client's digits.
+            let written = torro_ipc::contacts::written_point(*geo);
+            let new = point(written.lat, written.lon);
+            match facts.contact.as_ref().and_then(|contact| contact.geo) {
+                Some(old) => trf(
+                    "Move the pin of {name} at {address}: {old} → {new}",
+                    &[("name", &name), ("address", &at), ("old", &point(old.lat, old.lon)), ("new", &new)],
+                ),
+                None => trf(
+                    "Set the pin of {name} at {address} to {new}",
+                    &[("name", &name), ("address", &at), ("new", &new)],
+                ),
+            }
+        }
         Request::SetContactPhoto { data: Some(_), .. } => trf("{name}: photo replaced", &[("name", &name)]),
         Request::SetContactPhoto { data: None, .. } => trf("{name}: photo removed", &[("name", &name)]),
         Request::MoveContact { .. } => trf(
@@ -4232,6 +4264,30 @@ pub fn inbox_summary(request: &Request, facts: &InboxFacts) -> String {
         }
         Request::MuteSource { source, muted: false } => {
             trf("Unmute {source} in the Notification Hub", &[("source", &source_name(source))])
+        }
+        // The names as the core checked them (issue #946, `rules::source_repos`): the person sees
+        // what will come, the first few by name.
+        Request::SetSourceRepos { source, repos: None } => trf(
+            "Bring GitHub notifications of {source} from every repository to the Notification Hub",
+            &[("source", &source_name(source))],
+        ),
+        Request::SetSourceRepos { source, repos: Some(repos) } => {
+            let repos = torro_inbox::rules::source_repos(repos).unwrap_or_else(|_| repos.clone());
+            if repos.is_empty() {
+                trf(
+                    "Bring no GitHub notifications of {source} to the Notification Hub",
+                    &[("source", &source_name(source))],
+                )
+            } else {
+                let mut named: Vec<String> = repos.iter().take(5).map(|name| format!("\"{}\"", quote(name))).collect();
+                if repos.len() > 5 {
+                    named.push(trf("{n} more", &[("n", &(repos.len() - 5))]));
+                }
+                trf(
+                    "Bring GitHub notifications of {source} only from {repos} to the Notification Hub",
+                    &[("source", &source_name(source)), ("repos", &named.join(", "))],
+                )
+            }
         }
         // The trait and its value as the inbox holds them for the entry, never as the client says
         // (task E8.6a): a trait holds for every source of the kind.
@@ -6850,6 +6906,51 @@ pub(crate) mod tests {
         assert_eq!(summary(&request, &Facts::default()), tr("Unsubscribe from an unknown mailing list"));
     }
 
+    /// Issue #854: a pin by hand names the contact and its address from the store, and when it moves the
+    /// vCard's `GEO` the old point and the new.
+    #[test]
+    fn a_pin_by_hand_says_name_address_and_old_to_new() {
+        use torro_contacts::model::{Geo, Labeled, PostalAddress};
+        let pin = Request::SetContactLocation {
+            id: "a/b/c".into(),
+            etag: "\"1\"".into(),
+            address: 0,
+            geo: torro_pim::model::Geo { lat: 48.137_154_4, lon: 11.576_123_9 },
+            replace: true,
+        };
+        let address = PostalAddress { street: "Ringstr. 3".into(), locality: "Leipzig".into(), ..Default::default() };
+        let stored = |geo: Option<Geo>| torro_contacts::Contact {
+            display_name: "Anna Berg".into(),
+            addresses: vec![Labeled::new(address.clone(), torro_contacts::FieldKind::Home)],
+            geo,
+            ..torro_contacts::Contact::default()
+        };
+        let facts = |contact| Facts {
+            contact: Some(Box::new(ContactFacts { contact: Some(contact), ..ContactFacts::default() })),
+            ..Facts::default()
+        };
+        let at = format!("\"{}\"", address.one_line());
+        assert_eq!(
+            summary(&pin, &facts(stored(None))),
+            trf(
+                "Set the pin of {name} at {address} to {new}",
+                &[("name", &"\"Anna Berg\""), ("address", &at), ("new", &"48.137154, 11.576124")]
+            )
+        );
+        assert_eq!(
+            summary(&pin, &facts(stored(Some(Geo { lat: 51.3397, lon: 12.3731 })))),
+            trf(
+                "Move the pin of {name} at {address}: {old} → {new}",
+                &[
+                    ("name", &"\"Anna Berg\""),
+                    ("address", &at),
+                    ("old", &"51.339700, 12.373100"),
+                    ("new", &"48.137154, 11.576124")
+                ]
+            )
+        );
+    }
+
     /// Issue #355: opening an address names the contact from the store, clearing map data says what goes,
     /// and turning the lookup of contact addresses off is said plainly.
     #[test]
@@ -7741,6 +7842,40 @@ pub(crate) mod tests {
             |muted| inbox_summary(&Request::MuteSource { source: source.clone(), muted }, &InboxFacts::default());
         assert_eq!(mute(true), trf("Mute {source} in the Notification Hub", &[("source", &named)]));
         assert_eq!(mute(false), trf("Unmute {source} in the Notification Hub", &[("source", &named)]));
+
+        // Issue #946: the names as the core keeps them, the first five by name.
+        let github = SourceRef::github("anna-berg");
+        let account = "\"GitHub\" (github:anna-berg)";
+        let choose = |repos: Option<Vec<String>>| {
+            inbox_summary(&Request::SetSourceRepos { source: github.clone(), repos }, &InboxFacts::default())
+        };
+        assert_eq!(
+            choose(None),
+            trf(
+                "Bring GitHub notifications of {source} from every repository to the Notification Hub",
+                &[("source", &account)]
+            )
+        );
+        assert_eq!(
+            choose(Some(Vec::new())),
+            trf("Bring no GitHub notifications of {source} to the Notification Hub", &[("source", &account)])
+        );
+        assert_eq!(
+            choose(Some(vec!["torro/*".into(), " anna/notes".into()])),
+            trf(
+                "Bring GitHub notifications of {source} only from {repos} to the Notification Hub",
+                &[("source", &account), ("repos", &"\"anna/notes\", \"torro/*\"")]
+            )
+        );
+        let many: Vec<String> = (1..=7).map(|n| format!("anna/r{n}")).collect();
+        let named_five = "\"anna/r1\", \"anna/r2\", \"anna/r3\", \"anna/r4\", \"anna/r5\"";
+        assert_eq!(
+            choose(Some(many)),
+            trf(
+                "Bring GitHub notifications of {source} only from {repos} to the Notification Hub",
+                &[("source", &account), ("repos", &format!("{named_five}, {}", trf("{n} more", &[("n", &2)])))]
+            )
+        );
 
         let known = InboxFacts { item: Some(inbox_entry("Backup \"done\"")), ..InboxFacts::default() };
         let entry = "\"Backup 'done'\"";

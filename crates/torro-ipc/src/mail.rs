@@ -1325,7 +1325,11 @@ fn mail_ids(request: &Request) -> impl Iterator<Item = &str> {
         Request::PrepareMailImage { source, .. } => image_ids(source),
         Request::UploadMailImage { upload, .. } => upload.iter().map(String::as_str).collect(),
         Request::ReleaseMailImages { ids, .. } => ids.iter().map(String::as_str).collect(),
-        Request::UpdateMailAccount { id, .. } | Request::ReconfigureMail { id, .. } => vec![id],
+        Request::UpdateMailAccount { id, .. }
+        | Request::ReconfigureMail { id, .. }
+        | Request::RetryMailSignIn { id } => {
+            vec![id]
+        }
         Request::SearchMail { folder, cursor, .. } => folder.iter().chain(cursor).map(String::as_str).collect(),
         Request::MoveMail { to: MoveTarget::Folder(folder), .. } => vec![folder],
         Request::GetMailAttachment { attachment, .. } | Request::ReadMailAttachment { attachment, .. } => {

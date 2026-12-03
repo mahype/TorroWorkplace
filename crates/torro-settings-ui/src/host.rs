@@ -393,6 +393,9 @@ pub enum Message {
     AccountAnswered(Box<Result<Response, String>>),
     /// The answer to one request of the group "Models" ([`accounts::ai_answered`]), with what it was for.
     AiAnswered(accounts::Asked, Box<Result<Response, String>>),
+    /// The answer to "Retry" of the mail account with this id (issue #1030, [`accounts::retried`]), as the
+    /// core gave it; then the data is asked for anew.
+    SignInRetried(String, Box<Result<Response, String>>),
     /// The requests of an [`Action::Send`] went through or not (issue #394); the data is then asked
     /// for anew, answer by answer. `changed` as in [`Message::Sent`].
     Done { changed: bool, result: Result<(), String> },
@@ -471,6 +474,9 @@ pub struct Host {
     /// How many [`Message::Loaded`] and [`Message::Sent`] the host handed back and has not seen
     /// again: their data is a copy of its own, which may be older by now than what it holds.
     echoes: usize,
+    /// The load started after the core answered "Retry" of a mail account (issue #1030): its list of
+    /// the accounts, or a later one's, ends the turning of the button ([`accounts::retry_listed`]).
+    retry_listed_from: Option<u64>,
     /// The state of the suite's pages while the host shows them ([`SUITE_SECTIONS`]); `None` with the
     /// main application, where the two links lead to it instead.
     suite: Option<suite::State>,
@@ -564,6 +570,7 @@ impl Host {
             announced: false,
             change: None,
             echoes: 0,
+            retry_listed_from: None,
             suite: suite.then(suite::State::default),
             // Before the core's first answer the main application counts as installed, so the app
             // passes `false`: that is a guess, which the first answer may overturn (issue #419).
@@ -768,6 +775,12 @@ impl Host {
                 let ask = self.backend.ask(request);
                 Task::perform(ask, move |result| Message::AiAnswered(asked.clone(), Box::new(result)))
             }))),
+            // As the core gave it: the page tells a refusal it shows itself from one for the notice.
+            accounts::Action::RetrySignIn(id) => {
+                self.notice = None;
+                let ask = self.backend.ask(accounts::retry_request(&id));
+                Outcome::Work(Task::perform(ask, move |result| Message::SignInRetried(id.clone(), Box::new(result))))
+            }
             accounts::Action::OpenUrl(url) => Outcome::OpenUrl(url),
             accounts::Action::Focus(field) => Outcome::Work(iced::widget::operation::focus(field)),
             // "Open control centre" of an app window's AI section (issue #547).
@@ -994,6 +1007,15 @@ impl Host {
         let mut again = false;
         if let Some(at) = self.flight.iter().position(|(held, sent)| *held == request && *sent == generation) {
             self.flight.remove(at);
+        }
+        // The list of accounts asked after the answer to "Retry" (also one that failed: what the try changed
+        // is not coming then); one asked before it does not know the try's outcome (issue #1030).
+        if request == Request::Accounts
+            && self.retry_listed_from.is_some_and(|from| generation >= from)
+            && let Some(state) = self.accounts.as_mut()
+        {
+            self.retry_listed_from = None;
+            accounts::retry_listed(state);
         }
         let newer = self.applied.iter().any(|(held, put)| *held == request && *put > generation);
         // API and MCP opens its editor only on a list of clients that came back well.
@@ -1223,6 +1245,17 @@ impl Host {
                     Ok(_) => self.change = Some(true),
                 }
                 Outcome::Work(self.reload())
+            }
+            Message::SignInRetried(id, result) => {
+                let Some(state) = self.accounts.as_mut() else { return Outcome::None };
+                if let Some(notice) = accounts::retried(state, &id, &result) {
+                    self.notice = Some(notice);
+                }
+                // A retry that worked changed the account.
+                self.change = Some(true);
+                let load = self.reload();
+                self.retry_listed_from = Some(self.generation);
+                Outcome::Work(load)
             }
             Message::AiAnswered(asked, result) => {
                 let changes = asked.changes();
@@ -2008,6 +2041,78 @@ mod tests {
         let (loading, _) = Host::new(Arc::new(Demo::new()), sections(), vec![Request::Settings]);
         let _: Frame<'_, Message> = loading.view(SizeClass::Wide, page(), |m| m);
         assert!(!loading.loaded());
+    }
+
+    /// The messages `task` gives, as the runtime hands them to `update`.
+    fn messages(task: Task<Message>) -> Vec<Message> {
+        use iced::futures::StreamExt as _;
+        let Some(stream) = iced_test::runtime::task::into_stream(task) else { return Vec::new() };
+        let actions = iced::futures::executor::block_on(stream.collect::<Vec<_>>());
+        actions
+            .into_iter()
+            .filter_map(|action| match action {
+                iced_test::runtime::Action::Output(message) => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs the work of `outcome` as the runtime would: its messages go to `host.update`, and so do
+    /// those of the work they bring, until none is left. How many messages that were.
+    fn follow(host: &mut Host, outcome: Outcome<()>) -> usize {
+        let mut work = match outcome {
+            Outcome::Work(task) => vec![task],
+            _ => Vec::new(),
+        };
+        let mut handed = 0;
+        while let Some(task) = work.pop() {
+            for message in messages(task) {
+                handed += 1;
+                assert!(handed < 1000, "the work comes to an end");
+                if let Outcome::Work(next) = host.update::<()>(message) {
+                    work.push(next);
+                }
+            }
+        }
+        handed
+    }
+
+    /// Issue #1030: "Retry" of a mail account turns until the host has a list of the accounts it asked
+    /// after the core's answer; a list asked before it ends nothing, so a quick second click starts no
+    /// second sign-in. The answer's own reload is followed through `update`, with the demo answering.
+    #[test]
+    fn retry_turns_until_the_list_asked_after_its_answer() {
+        const WORK: &str = "mail:anna@work.example.net";
+        let backend = Arc::new(Demo::new());
+        let (host, _) = Host::with_memory(backend, sections(), vec![Request::Settings], Memory::default(), true);
+        let mut host = host.with_accounts(AppId::CALENDAR, &[Group::Nextcloud, Group::Mail], true);
+        let mut accounts = crate::accounts::demo::demo_data().accounts;
+        crate::accounts::demo::fail_work_sign_in(&mut accounts, torro_ipc::SignInKind::Refused);
+        host.update::<()>(Message::Loaded(Box::new(Data { accounts: accounts.clone(), ..Data::default() })));
+        assert!(host.open("accounts"));
+        let account = |message| Message::Accounts(Box::new(message));
+        let _: Outcome<()> = host.update(account(accounts::Message::Open(WORK.into())));
+        let _: Outcome<()> = host.update(account(accounts::Message::RetrySignIn));
+        let retrying = |host: &Host| host.accounts.as_ref().and_then(|state| state.retrying.clone());
+        assert_eq!(retrying(&host).as_deref(), Some(WORK));
+
+        let before = host.generation;
+        let refused = Ok(Response::Error { code: "auth".into(), message: "Password was refused".into() });
+        let reload = host.update(Message::SignInRetried(WORK.into(), Box::new(refused)));
+        assert_eq!(retrying(&host).as_deref(), Some(WORK), "turns on after the answer");
+        let asked_before = Message::Part {
+            generation: before,
+            request: Box::new(Request::Accounts),
+            result: Box::new(Ok(Response::Accounts { accounts: accounts.clone() })),
+        };
+        let _: Outcome<()> = host.update(asked_before);
+        assert_eq!(retrying(&host).as_deref(), Some(WORK), "a list asked before the answer");
+        let _: Outcome<()> = host.update(account(accounts::Message::RetrySignIn));
+        assert_eq!(retrying(&host).as_deref(), Some(WORK), "a second click starts nothing");
+
+        assert!(follow(&mut host, reload) > 0, "the answer reloads");
+        assert_eq!(retrying(&host), None, "the list after the answer");
+        assert_eq!(host.retry_listed_from, None);
     }
 
     /// Issue #410: Accounts and AI follow the app's own sections, before the suite's; the host
