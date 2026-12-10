@@ -22,8 +22,8 @@
 //! comfortable density mail shows as cards with their buttons always shown ([`App::look`],
 //! `list::Look`); in the wide layout an open mail stands in the reader beside the list
 //! ([`App::wide_reader`], `mail::reader`) instead of in the panel; every action on it stands in the
-//! mail's action rail, which floats over the mail at its right edge (task E14.3, issue #456,
-//! [`App::rail_groups`]). The narrow layout opens the same grouped folder
+//! interaction rail at the window's right edge (issue #899, [`App::interaction_groups`]); the
+//! groups of the former action rail stay the row's context menu ([`App::rail_groups`]). The narrow layout opens the same grouped folder
 //! browser on demand. Nothing is dismissed in the mail window: mail is archived, followed up or put
 //! on a pile. Nothing is hidden either (issue #339): a filter moves mail instead.
 //!
@@ -14763,9 +14763,15 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         (self.launch.kind != Kind::Mail).then(|| overview::width(columns))
     }
 
-    /// The width of the content beside the sidebar or rail and its inset: the room of the list (and
-    /// of the reader beside it). An estimate from the window's size, as [`App::card_width`] needs it.
+    /// The width of the content beside the sidebar or rail and its inset, less the interaction rail at
+    /// the window's edge (issue #899, [`App::interaction_room`]): the room of the list (and of the
+    /// reader beside it). An estimate from the window's size, as [`App::card_width`] needs it.
     fn content_width(&self) -> f32 {
+        self.beside_sidebar() - self.interaction_room()
+    }
+
+    /// The width beside the sidebar or rail and its inset, the whole window's right part.
+    fn beside_sidebar(&self) -> f32 {
         let chrome = match shell::sidebar_mode(self.class(), self.sidebar) {
             Some(SidebarMode::Expanded) => self.sidebar_room() + layout::inset(),
             Some(SidebarMode::Rail) => shell::rail() + layout::inset(),
@@ -14774,12 +14780,33 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         self.size.width - chrome
     }
 
+    /// How much of the window's width the interaction rail takes (issue #899): its width in the mode it
+    /// draws, the collapsed width where the expanded rail lies over the content ([`App::rail_over`]);
+    /// nothing where the window draws none (other windows, mini, the strip, the settings, "Focus &
+    /// reply").
+    fn interaction_room(&self) -> f32 {
+        let class = self.class();
+        let drawn = self.launch.kind == Kind::Mail
+            && matches!(class, SizeClass::Wide | SizeClass::Medium | SizeClass::Narrow)
+            && self.settings.is_none()
+            && self.focusing().is_none();
+        if !drawn {
+            return 0.0;
+        }
+        let mode = self.rail_mode(class);
+        self.rail_over(class, mode).unwrap_or_else(|| interaction_rail::width(class, mode))
+    }
+
     /// What the right edge of the expanded sidebar moves in (issue #376, `shell::sidebar_limits`): the
     /// content keeps room for a list and a reader of at least `split::min_pane()`, the divider between
-    /// them and the mail's collapsed action rail with its gap (`mail::reader`), so the widest sidebar
-    /// still leaves the wide mail window usable.
+    /// them and the mail window's collapsed interaction rail (issue #899), so the widest sidebar still
+    /// leaves the wide mail window usable.
     fn sidebar_limits(&self) -> Limits {
-        let rest = 2.0 * split::min_pane() + split::divider_width();
+        let rail = match self.launch.kind {
+            Kind::Mail => interaction_rail::width(SizeClass::Wide, RailMode::Collapsed),
+            _ => 0.0,
+        };
+        let rest = 2.0 * split::min_pane() + split::divider_width() + rail;
         shell::sidebar_limits(self.size.width, rest)
     }
 
@@ -14803,7 +14830,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     }
 
     /// What the divider before the panel beside the content moves in. The wide mail window shows
-    /// its mail in the reader, so a panel beside the content never has the floating rail there.
+    /// its mail in the reader; the interaction rail stands at the window's edge, not beside the panel.
     fn panel_limits(&self) -> Limits {
         panel::beside_limits(self.panes())
     }
@@ -14820,9 +14847,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     }
 
     /// What the divider between the wide mail window's list and reader moves in (issue #130): the
-    /// list [`size::list()`] wide by default, in the content's width ([`App::content_width`]); the
-    /// split keeps both at least `split::min_pane()`. The mail's action rail floats over the reader
-    /// (issue #456) and takes none of the width.
+    /// list [`size::list()`] wide by default, in the content's width ([`App::content_width`]), which the
+    /// interaction rail at the window's edge has left (issue #899); the split keeps both at least
+    /// `split::min_pane()`.
     fn split_limits(&self) -> Limits {
         Limits::new(size::list(), self.content_width())
     }
@@ -15240,10 +15267,12 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         if class != SizeClass::Wide || mode != RailMode::Expanded {
             return None;
         }
-        // Beside the sidebar as wide as it was dragged (review of #899).
-        let content = self.content_width();
-        let list = if self.right_column { self.split.width(self.split_limits()) } else { 0.0 };
-        let reader = content - list - interaction_rail::width(class, RailMode::Expanded);
+        // Beside the sidebar as wide as it was dragged (review of #899); the list as wide as its divider
+        // puts it beside the collapsed rail – not `content_width`, which asks this function.
+        let beside = self.beside_sidebar();
+        let room = Limits::new(size::list(), beside - interaction_rail::width(class, RailMode::Collapsed));
+        let list = if self.right_column { self.split.width(room) } else { 0.0 };
+        let reader = beside - list - interaction_rail::width(class, RailMode::Expanded);
         (self.right_column && reader < interaction_rail::READER_MIN)
             .then(|| interaction_rail::width(class, RailMode::Collapsed))
     }
@@ -15453,9 +15482,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
     }
 
-    /// How wide the panel over the medium window is, which the top row repeats: a mail's with the
-    /// room of its floating rail ([`App::panel_width`]), the overview's [`size::panel()`] alone – it
-    /// has no rail, and the row's panel stood wider than the panel below it (issue #545).
+    /// How wide the panel over the medium window is, which the top row repeats: a mail's
+    /// ([`App::panel_width`]) or the overview's [`size::panel()`] (issue #545); the interaction rail
+    /// stands beside it at the window's edge since issue #899.
     fn covering_width(&self, class: SizeClass) -> f32 {
         match self.panel_open() {
             true => self.panel_width(class),
@@ -15849,7 +15878,10 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                     let (spot, placement) = context_spot(self.context_point, &rows.row);
                     widgets::floating(&spot, placement, menu, Message::CloseMenu)
                 }
-                false => widgets::floating(&anchors.rail.save, Placement::Beside, menu, Message::CloseMenu),
+                false => {
+                    let at = anchors.rail.save.or(&anchors.rail.more);
+                    widgets::floating(&at, Placement::Beside, menu, Message::CloseMenu)
+                }
             }),
             // At its item of the rail beside it, as "Save attachments (n)"; from the context menu where
             // the formats' menu was.
@@ -15866,7 +15898,8 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                         widgets::floating(&spot, placement, card, Message::CloseMenu)
                     }
                     (false, false) => {
-                        widgets::floating(&anchors.rail.save, Placement::Beside, card, Message::CloseMenu)
+                        let at = anchors.rail.save.or(&anchors.rail.more);
+                        widgets::floating(&at, Placement::Beside, card, Message::CloseMenu)
                     }
                 }
             }),
@@ -28142,7 +28175,9 @@ mod tests {
         assert_eq!(app.card_width(), size::list() - list::cards_side(), "the list beside the reader");
         let _ = app.update(Message::Resized(NARROW));
         assert_eq!(app.look(), Look::Cards);
-        assert_eq!(app.card_width(), NARROW.width - list::cards_side(), "the window's width");
+        // The window less the interaction rail at its edge (issue #899).
+        let rail = interaction_rail::width(SizeClass::Narrow, RailMode::Collapsed);
+        assert_eq!(app.card_width(), NARROW.width - rail - list::cards_side(), "the window's width");
         let compact = mail_window(Density::Compact, &[]);
         assert_eq!(compact.look(), Look::Rows);
         let mut hub = overview_at(&["--view", "hub"]);
@@ -28155,7 +28190,9 @@ mod tests {
     #[test]
     fn the_mail_list_fills_the_window_without_a_reader() {
         let medium = Size::new(1000.0, 700.0);
-        let room = medium.width - shell::rail() - layout::inset();
+        // Less the interaction rail at the window's edge (issue #899).
+        let rail = interaction_rail::width(SizeClass::Medium, RailMode::Collapsed);
+        let room = medium.width - shell::rail() - layout::inset() - rail;
         for density in [Density::Comfortable, Density::Compact] {
             let mut app = mail_window(density, &[]);
             let _ = app.update(Message::Resized(medium));
@@ -28212,7 +28249,7 @@ mod tests {
         let _ = app.update(Message::Resized(WIDE));
         let limits = app.sidebar_limits();
         assert_eq!(app.sidebar_room(), size::sidebar(), "the default");
-        assert_eq!(app.content_width(), WIDE.width - size::sidebar() - layout::inset());
+        assert_eq!(app.beside_sidebar(), WIDE.width - size::sidebar() - layout::inset());
         let _ = app.update(Message::StoredSidebarWidth(Some(300.0)));
         assert_eq!(app.sidebar_room(), 300.0, "as remembered");
         let _ = app.update(Message::SidebarWidth(SplitEvent::Grab));
@@ -28221,7 +28258,7 @@ mod tests {
         let _ = app.update(Message::SidebarWidth(SplitEvent::Drag(360.0)));
         let _ = app.update(Message::SidebarWidth(SplitEvent::Release));
         assert_eq!((app.side.chosen, app.side.dragging), (Some(360.0), false));
-        assert_eq!(app.content_width(), WIDE.width - 360.0 - layout::inset(), "the content follows");
+        assert_eq!(app.beside_sidebar(), WIDE.width - 360.0 - layout::inset(), "the content follows");
         assert_eq!(app.split_limits().total, app.content_width(), "and the list's divider with it");
         let _ = app.update(Message::StoredSidebarWidth(Some(280.0)));
         assert_eq!(app.side.chosen, Some(360.0), "a late answer of the file loses");
@@ -28245,14 +28282,14 @@ mod tests {
 
         // `[` folds to the rail and back to the width chosen; medium and narrow keep theirs.
         let _ = app.update(Message::ToggleSidebar);
-        assert_eq!(app.content_width(), WIDE.width - shell::rail() - layout::inset(), "the rail keeps its width");
+        assert_eq!(app.beside_sidebar(), WIDE.width - shell::rail() - layout::inset(), "the rail keeps its width");
         let _ = app.view();
         let _ = app.update(Message::ToggleSidebar);
         assert_eq!(app.sidebar_room(), 2.0 * size::sidebar(), "back to the width chosen");
         let _ = app.update(Message::Resized(MEDIUM));
-        assert_eq!(app.content_width(), MEDIUM.width - shell::rail() - layout::inset(), "medium: the rail");
+        assert_eq!(app.beside_sidebar(), MEDIUM.width - shell::rail() - layout::inset(), "medium: the rail");
         let _ = app.update(Message::Resized(NARROW));
-        assert_eq!(app.content_width(), NARROW.width, "narrow: the whole window");
+        assert_eq!(app.beside_sidebar(), NARROW.width, "narrow: the whole window");
         let _ = app.update(Message::Resized(WIDE));
 
         // The double click goes back to the default.
@@ -29094,38 +29131,38 @@ mod tests {
         assert_eq!(counted(&app, picked), before + 1, "the sidebar counts it");
     }
 
-    /// Issue #456: the rail floats over the mail in every size of the mail window – the same groups,
-    /// "Display" before "More" –, `]` and the button that expanded it are gone (no stored mode, no key),
-    /// its groups open beside it, and the divider of the list leaves no room for it: it takes none.
+    /// Issue #899: the interaction rail stands in every size of the mail window with a mail open –
+    /// "Display" in "More", its buttons open their cards beside it – and takes its width from the
+    /// content: the divider of the list reckons with what it leaves.
     #[test]
-    fn the_rail_floats_over_the_mail_in_every_size_and_has_no_expanded_form() {
+    fn the_interaction_rail_stands_in_every_size_and_takes_its_width() {
         let mut app = mail_entry_open(Density::Compact);
         let id = app.wanted_letter().expect("its mail");
         deliver_letter(&mut app, &id);
         let _ = app.update(Message::Resized(WIDE));
         let anchors = detail::Anchors::default().with_rail();
-        let groups = app.rail_groups(SizeClass::Wide, &anchors).expect("the reader has the rail");
-        let labels: Vec<String> = groups.iter().map(|group| group.label.to_string()).collect();
-        let at = |label: &str| labels.iter().position(|held| held == label);
-        assert!(at(trc("mail", "Display")).is_some() && at(trc("mail", "Display")) < at(tr("More")), "{labels:?}");
-        assert!(at(tr("Mute")) < at(trc("mail", "Display")), "Mute, Display, More at the foot: {labels:?}");
-        let display = groups.iter().find(|group| group.label == trc("mail", "Display")).expect("Display");
-        assert!(display.foot && display.card, "a click opens its card, the pointer nothing");
-        assert_eq!(display.icon, Icon::Contrast);
-        assert_eq!(app.split_limits().total, app.content_width(), "the rail takes no width");
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        let more = groups.last().expect("More");
+        assert_eq!(more.section, widgets::RailSection::More);
+        assert!(more.items.iter().any(|item| item.label == trc("mail", "Display")), "Display in More");
+        let rail = interaction_rail::width(SizeClass::Wide, app.rail_mode(SizeClass::Wide));
+        assert_eq!(app.content_width(), app.beside_sidebar() - rail, "the rail takes its width");
+        assert_eq!(app.split_limits().total, app.content_width());
         for size in [WIDE, MEDIUM, NARROW] {
             let _ = app.update(Message::Resized(size));
             let class = app.class();
-            assert!(app.rail_groups(class, &anchors).is_some(), "{class:?}: the rail");
-            let _ = app.update(Message::Rail(RailEvent::Open(1)));
-            assert!(app.rail_layer(class, &anchors).is_some(), "{class:?}: its group opens beside it");
+            let groups = app.interaction_groups(class, &anchors).expect("the rail");
+            let archive = groups.iter().position(|group| group.icon == Icon::Archive).expect("Archive");
+            let _ = app.update(Message::Rail(RailEvent::Open(archive)));
+            assert!(app.rail_layer(class, &anchors).is_some(), "{class:?}: its card opens beside it");
             let _ = app.view();
             let _ = app.update(Message::Rail(RailEvent::Close));
         }
-        // The hub has no rail.
+        // The hub has no rail and gives none of its width.
         let mut hub = overview_at(&["--view", "hub", "--open", "mail-entry"]);
         let _ = hub.update(Message::Resized(WIDE));
-        assert!(hub.rail_groups(SizeClass::Wide, &anchors).is_none(), "the hub keeps its panel");
+        assert!(hub.interaction_groups(SizeClass::Wide, &anchors).is_none(), "the hub keeps its panel");
+        assert_eq!(hub.content_width(), hub.beside_sidebar());
     }
 
     /// Issue #457: over the reader the top row says where the mail stands in the list ("1 of 8", with
@@ -29344,19 +29381,24 @@ mod tests {
         let _ = app.view();
     }
 
-    /// Task E14.3 (finding 1) and issue #456: the reader is never squeezed by the rail – it floats over
-    /// the mail at every width, its groups open beside it, and the divider reckons without it.
+    /// Issue #899 (E7): expanded beside a reader that would keep less than 360, the rail lies over the
+    /// content, which then keeps only the collapsed rail's width clear; beside a wide reader it takes
+    /// its whole width.
     #[test]
-    fn the_floating_rail_leaves_the_reader_its_width() {
+    fn the_expanded_rail_lies_over_a_narrow_reader() {
         let mut app = mail_window(Density::Compact, &["--open", "mail-group"]);
-        let _ = app.update(Message::Resized(Size::new(1024.0, 760.0)));
+        let _ = app.update(Message::Resized(Size::new(1100.0, 760.0)));
         assert_eq!(app.class(), SizeClass::Wide);
-        assert_eq!(app.split_limits().total, app.content_width());
-        let anchors = detail::Anchors::default().with_rail();
-        let _ = app.update(Message::Rail(RailEvent::Open(1)));
-        assert!(app.rail_layer(SizeClass::Wide, &anchors).is_some(), "its groups open beside it");
+        app.actions = Some(RailMode::Expanded);
+        let collapsed = interaction_rail::width(SizeClass::Wide, RailMode::Collapsed);
+        assert_eq!(app.rail_over(SizeClass::Wide, RailMode::Expanded), Some(collapsed));
+        assert_eq!(app.content_width(), app.beside_sidebar() - collapsed, "over: only the collapsed width");
         let _ = app.view();
-        assert!(widgets::floating_rail_room() > size::control_lg(), "the text keeps clear of the card");
+        let _ = app.update(Message::Resized(Size::new(2400.0, 1000.0)));
+        assert_eq!(app.rail_over(SizeClass::Wide, RailMode::Expanded), None, "room enough: beside");
+        let expanded = interaction_rail::width(SizeClass::Wide, RailMode::Expanded);
+        assert_eq!(app.content_width(), app.beside_sidebar() - expanded);
+        let _ = app.view();
     }
 
     /// Review of #241: the open group is an index into the rail's groups, so it goes once the rail
