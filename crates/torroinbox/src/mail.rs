@@ -4399,7 +4399,7 @@ fn sender_block<'a>(
                 words = column![face, words].width(Fill).spacing(space::s());
             }
             words = words.push(date_text());
-            if summary.flags.contains(&Flag::Flagged) {
+            if reading.flags().unwrap_or(&summary.flags).contains(&Flag::Flagged) {
                 words =
                     words.push(widgets::with_tooltip(small_icon(Icon::Flag, Some(reading.attention)), tr("Flagged")));
             }
@@ -4424,7 +4424,7 @@ fn sender_block<'a>(
         ]
         .width(Fill)
         .spacing(space::xs());
-        if summary.flags.contains(&Flag::Flagged) {
+        if reading.flags().unwrap_or(&summary.flags).contains(&Flag::Flagged) {
             names = names.push(widgets::with_tooltip(small_icon(Icon::Flag, Some(reading.attention)), tr("Flagged")));
         }
         let mut dated = column![typo::text(typo::meta().tabular(), date).style(theme::text_3)]
@@ -4440,7 +4440,7 @@ fn sender_block<'a>(
     }
     let date_room = typo::text_width(&date, typo::meta()) + space::m();
     // A flagged mail says so at its sender: the name leaves room for the flag.
-    let flagged = summary.flags.contains(&Flag::Flagged);
+    let flagged = reading.flags().unwrap_or(&summary.flags).contains(&Flag::Flagged);
     let flag_room = if flagged { icon::SIZE_SM + space::s() } else { 0.0 };
     let free = (words_room - date_room - flag_room).max(0.0);
     let name = typo::ellipsize(&name, typo::body_strong(), free);
@@ -5426,8 +5426,8 @@ struct Standards {
 fn standards(reading: &Reading<'_>, summary: &MessageSummary) -> Standards {
     let id = reading.id;
     let mail = |action: MailAction| Some(Message::Mail(action, id.to_owned()));
-    let flagged = summary.flags.contains(&Flag::Flagged);
-    let read = summary.flags.contains(&Flag::Seen);
+    let flagged = reading.flags().unwrap_or(&summary.flags).contains(&Flag::Flagged);
+    let read = reading.flags().unwrap_or(&summary.flags).contains(&Flag::Seen);
     let delete = (!reading.in_trash).then(|| Message::Mail(MailAction::Delete, id.to_owned()));
     let mut lead = if reading.in_drafts {
         vec![ReaderButton::new(Icon::SquarePen, tr("Continue writing"), mail(MailAction::ContinueDraft))]
@@ -5514,7 +5514,7 @@ fn header<'a>(reading: &Reading<'a>, summary: &'a MessageSummary) -> Element<'a,
     if reading.dated {
         meta = meta.push(typo::text(typo::meta().tabular(), when(summary.date, reading.now)).style(theme::text_3));
     }
-    if summary.flags.contains(&Flag::Flagged) {
+    if reading.flags().unwrap_or(&summary.flags).contains(&Flag::Flagged) {
         let flagged = row![small_icon(Icon::Flag, Some(reading.attention)), typo::text(typo::meta(), tr("Flagged"))]
             .spacing(space::xs())
             .align_y(Alignment::Center);

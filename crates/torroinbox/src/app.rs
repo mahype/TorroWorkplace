@@ -5816,7 +5816,13 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         let held =
             self.hint.as_ref().and_then(|hint| hint.undo.clone().map(|undo| Kept { text: hint.text.clone(), undo }));
         let outer = std::mem::replace(&mut self.undid, false);
+        let open_card = self.rail_open;
         let task = self.handle(message);
+        // Another card of the rail, or none: what the last one's scroll said goes with it (PR review of
+        // #899) – a card that does not roll reports nothing.
+        if self.rail_open != open_card {
+            self.rail_scroll = None;
+        }
         let taken = self.undid;
         self.undid = outer || taken;
         if let Some(kept) = held {
@@ -15351,8 +15357,10 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     /// times at Follow up; the lane question at Archive; Task and Event at the first cross-reference;
     /// the categories at Mark; the menus of Save; the bell's menus at Mute; "Display" at More.
     fn rail_active(&self, groups: &[RailGroup<'_, Message>]) -> Option<usize> {
-        if self.rail_open.is_some() {
-            return self.rail_open;
+        let more = || groups.iter().position(|group| group.section == widgets::RailSection::More);
+        if let Some(open) = self.rail_open {
+            // A parked group's card hangs at "More": "More" stands chosen (PR review of #899).
+            return if groups.get(open).is_some_and(|group| group.parked) { more() } else { Some(open) };
         }
         let menu = self.menu?;
         if !self.menu_from_panel() {
@@ -15374,7 +15382,6 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 | Menu::Unsubscribe
                 | Menu::MailDisplay
         );
-        let more = || groups.iter().position(|group| group.section == widgets::RailSection::More);
         let elsewhere = widgets::RailSection::Elsewhere;
         let found = groups.iter().position(|group| {
             !group.parked
@@ -29501,6 +29508,37 @@ mod tests {
         app.folders.clear();
         let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
         assert!(groups[0].items[0].on_press.is_none() && groups[1].items[0].on_press.is_none(), "K1");
+    }
+
+    /// Designer review of #899, N1 (and the PR review after it): at 1440×400 "Save" is one row of
+    /// "More" that opens its own card at "More" – "More" stands chosen –, and what the last card's
+    /// scroll said goes with it, so another card starts without the hint.
+    #[test]
+    fn a_parked_card_opens_at_more_and_forgets_its_scroll() {
+        let mut app = mail_window(Density::Compact, &["--open", "suggestions"]);
+        deliver_letter(&mut app, "m:w2");
+        let _ = app.update(Message::Resized(Size::new(1440.0, 400.0)));
+        let anchors = detail::Anchors::default().with_rail();
+        let (more, open) = {
+            let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+            let more = groups.iter().position(|group| group.section == widgets::RailSection::More).expect("More");
+            let row = groups[more].items.iter().find(|item| item.label == tr("Save")).expect("Save ▸ in More");
+            (more, row.on_press.clone().expect("it goes"))
+        };
+        let Message::Rail(RailEvent::Open(at)) = open.clone() else { panic!("opens a card: {open:?}") };
+        let _ = app.update(Message::Rail(RailEvent::Open(more)));
+        let _ = app.update(Message::RailScrolled(true));
+        assert_eq!(app.rail_scroll, Some((more, true)));
+        let _ = app.update(open);
+        assert_eq!(app.rail_open, Some(at));
+        assert_eq!(app.rail_scroll, None, "another card: no scroll state of the last");
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        assert!(groups[at].parked && groups[at].icon == Icon::Download);
+        assert_eq!(app.rail_active(&groups), Some(more), "More stands chosen for the parked card");
+        assert!(app.rail_layer(SizeClass::Wide, &anchors).is_some(), "its card opens");
+        let _ = app.view();
+        let _ = app.update(Message::Rail(RailEvent::Close));
+        assert_eq!((app.rail_open, app.rail_scroll), (None, None));
     }
 
     /// Designer review of #899, P2: below 1280 the list is 364 wide by default, so the reader keeps a

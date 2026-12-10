@@ -4467,7 +4467,7 @@ fn scrolling_card<'a, M: Clone + 'a>(
     let FlyoutScroll { max_height, more_below, on_scroll } = scroll;
     let inner = (max_height - 2.0 * style::MENU_INSET).max(0.0);
     // Before the first scroll: rows of a menu entry each, the titles about as high.
-    let estimate = rows as f32 * style::MENU_ITEM_HEIGHT > inner;
+    let estimate = rows_overflow(rows, inner);
     let below = more_below.unwrap_or(estimate);
     let hint_room = if estimate { scroll_hint_height() } else { 0.0 };
     let width = rail_flyout_width() - 2.0 * style::MENU_INSET;
@@ -4475,9 +4475,11 @@ fn scrolling_card<'a, M: Clone + 'a>(
         .direction(scrollable::Direction::Vertical(style::scrollbar().spacing(space::xs())))
         .style(style::scrollable)
         .on_scroll(move |viewport| {
-            let (offset, seen, content) =
-                (viewport.absolute_offset().y, viewport.bounds().height, viewport.content_bounds().height);
-            on_scroll(offset + seen + LINE < content - scroll_hint_height())
+            on_scroll(rows_wait_below(
+                viewport.absolute_offset().y,
+                viewport.bounds().height,
+                viewport.content_bounds().height,
+            ))
         })
         .height(Length::Shrink)
         .width(Length::Shrink);
@@ -4509,6 +4511,18 @@ fn scrolling_card<'a, M: Clone + 'a>(
         body.into()
     };
     container(content).width(rail_flyout_width()).padding(style::MENU_INSET).style(style::container::menu).into()
+}
+
+/// Whether `rows` of a card, about a menu entry high each, overflow `room`: the estimate of a rolling
+/// card before its first scroll reports ([`FlyoutScroll::more_below`]).
+fn rows_overflow(rows: usize, room: f32) -> bool {
+    rows as f32 * style::MENU_ITEM_HEIGHT > room
+}
+
+/// Whether rows still wait below in a rolling card scrolled `offset` down, `seen` high of `content`:
+/// the room kept for the hint at the end counts as end, so the hint goes once the last row is in view.
+fn rows_wait_below(offset: f32, seen: f32, content: f32) -> bool {
+    offset + seen + LINE < content - scroll_hint_height()
 }
 
 /// How high the hint "More – scroll" at the foot of a rolling card stands, its fade included.
@@ -9104,6 +9118,19 @@ mod tests {
     }
 
     /// Task E14.1: every group opens equally wide – the width depends on no group – and its layer
+    /// Designer review of #899, N1: a card rolls once its rows overflow the window, and "More – scroll"
+    /// goes once the last row is in view – the room kept for the hint counts as the end.
+    #[test]
+    fn a_rolling_card_says_more_below_until_its_end() {
+        let room = 10.0 * style::MENU_ITEM_HEIGHT;
+        assert!(!rows_overflow(10, room) && rows_overflow(11, room));
+        let content = 600.0;
+        assert!(rows_wait_below(0.0, 300.0, content), "at the top");
+        let end = content - scroll_hint_height() - 300.0;
+        assert!(!rows_wait_below(end, 300.0, content), "the last row in view");
+        assert!(rows_wait_below(end - 2.0 * LINE, 300.0, content), "just before");
+    }
+
     /// lines up with its icon: the top for the groups at the top, the bottom for the foot.
     #[test]
     fn open_groups_are_equally_wide_and_line_up_with_their_icon() {

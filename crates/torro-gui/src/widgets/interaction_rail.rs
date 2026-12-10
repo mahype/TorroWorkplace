@@ -204,7 +204,10 @@ pub fn arrange<'a, M: Clone>(
             None => rows.next().map(|group| {
                 let at = next;
                 next += 1;
-                RailItem::new(group.icon, group.label.clone(), "", Some(on_event(RailEvent::Open(at)))).opens_menu()
+                // Off while nothing in it goes: no card of grey rows (PR review of #899).
+                let goes = group.items.iter().any(|item| item.on_press.is_some());
+                let open = goes.then(|| on_event(RailEvent::Open(at)));
+                RailItem::new(group.icon, group.label.clone(), "", open).opens_menu()
             }),
         })
         .collect();
