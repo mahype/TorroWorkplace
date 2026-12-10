@@ -549,16 +549,21 @@ pub fn summary(previews: &Previews) -> String {
 pub fn header_action<'a>(data: &Data, class: SizeClass) -> Element<'a, super::Message> {
     let open = matches!(data.previews, Previews::Listed { .. }).then(|| msg(Message::OpenAdd));
     let off = open.is_none();
-    let button = match class {
+    // A button that cannot be pressed says why. The icon button already lays a tooltip of its own, so it says it
+    // there instead of taking a second one (review of #791, round 3).
+    let waiting = tr("Available once the list is read");
+    match class {
         SizeClass::Wide | SizeClass::Medium => {
-            widgets::text_button(Some(Icon::Plus), tr("Add file type…"), style::button::secondary, open)
+            let button = widgets::text_button(Some(Icon::Plus), tr("Add file type…"), style::button::secondary, open);
+            match off {
+                true => widgets::with_tooltip(button, waiting),
+                false => button,
+            }
         }
-        _ => widgets::icon_button(Icon::Plus, tr("Add file type…"), open),
-    };
-    // A button that cannot be pressed says why; the icon button has its name as tooltip already.
-    match off {
-        true => widgets::with_tooltip(button, tr("Available once the list is read")),
-        false => button,
+        _ => {
+            let label = if off { waiting } else { tr("Add file type…") };
+            widgets::icon_button(Icon::Plus, label, open)
+        }
     }
 }
 
@@ -654,31 +659,31 @@ pub const SERVICE_SILENT: &str = "The service did not answer.";
 /// The service answered with something this page cannot read: a programming fault, not an outage.
 const UNREADABLE: &str = "The service gave an answer this page could not read.";
 
-/// The title of a kind's group: `*` as "All other file types", a kind people have a word for as that word with the
-/// kind behind it ("PNG image · image/png", the designer's review of #791), every other kind as it is stored.
+/// The title of a kind that has no word of its own: `*` as "All other file types", every other kind as it is
+/// stored. A kind with a word is built by [`kind_head`], which gives its two halves their own weight.
 fn kind_title(kind: &str) -> String {
-    match (kind, kind_word(kind)) {
-        (ANY, _) => tr("All other file types").to_string(),
-        (other, Some(word)) => format!("{} · {other}", tr(word)),
-        (other, None) => other.to_string(),
+    match kind {
+        ANY => tr("All other file types").to_string(),
+        other => other.to_string(),
     }
 }
 
 /// The word people use for `kind`, or `None` for one that has none (then its media type or extension stands alone).
-/// Kept to the kinds the suite's own renderers and the usual cards bring; a word is no help where it only repeats the
-/// extension (`.acproj`).
+/// Kept to the kinds the suite's own renderers and the usual cards bring, each with the extension people write for
+/// it, since [`as_kind`] makes such an entry easy; a word is no help where it only repeats the extension
+/// (`.acproj`).
 fn kind_word(kind: &str) -> Option<&'static str> {
     let word = match kind {
-        "image/png" => "PNG image",
-        "image/jpeg" => "JPEG image",
-        "image/webp" => "WebP image",
-        "image/gif" => "GIF image",
-        "image/avif" => "AVIF image",
+        "image/png" | ".png" => "PNG image",
+        "image/jpeg" | ".jpg" | ".jpeg" => "JPEG image",
+        "image/webp" | ".webp" => "WebP image",
+        "image/gif" | ".gif" => "GIF image",
+        "image/avif" | ".avif" => "AVIF image",
         "image/heic" | ".heic" => "HEIC image",
         "image/svg+xml" | ".svg" => "SVG drawing",
         "application/pdf" | ".pdf" => "PDF document",
         "video/mp4" | ".mp4" => "MP4 video",
-        "text/plain" => "Text file",
+        "text/plain" | ".txt" => "Text file",
         _ => return None,
     };
     Some(word)
@@ -818,7 +823,7 @@ fn add_row<'a>(state: &'a State, data: &'a Data, entry: &'a PreviewKind) -> Elem
         );
     }
     let free = addable(data.previews.providers(), entry);
-    let detail = free.is_empty().then(|| tr("Every provider that can show this type is listed.").to_string());
+    let detail = free.is_empty().then(|| tr("Every provider that can draw this type now is listed.").to_string());
     let key = Menu::Add(entry.kind.clone());
     let press = (!free.is_empty() && !state.busy).then(|| msg(Message::Menus(DropdownEvent::Toggle(key.clone()))));
     let row = setting_row(Some(plus), tr("Add provider…"), detail, Space::new());
@@ -1215,8 +1220,11 @@ mod tests {
         assert_eq!(kind_problem("webp", &data.previews), None, "\"webp\" is the extension \".webp\", a new kind");
         assert_eq!(normalized(&as_kind("WebP")), Some(".webp".to_owned()));
 
-        assert_eq!(kind_title("image/png"), format!("{} · image/png", tr("PNG image")));
-        assert_eq!(kind_title(".acproj"), ".acproj", "a kind without a word stands alone");
+        assert_eq!(kind_word("image/png"), Some("PNG image"));
+        assert_eq!(kind_word(".png"), kind_word("image/png"), "the extension people write means the same");
+        assert_eq!(kind_word(".jpg"), kind_word(".jpeg"));
+        assert_eq!(kind_word(".acproj"), None, "a kind without a word stands alone");
+        assert_eq!(kind_title(".acproj"), ".acproj");
         assert_eq!(kind_title(ANY), tr("All other file types"));
     }
 
@@ -1345,7 +1353,10 @@ mod tests {
         assert!(overlay(&state, &data).is_some());
         for previews in [Previews::Reading, Previews::Failed(Why::Silent("down".into()))] {
             let data = Data { previews, ..Data::default() };
-            let _ = page(&State::default(), &data, true);
+            // Both ways: the narrow failed state stacks its words and "Retry" ([`failed_block`]).
+            for words in [true, false] {
+                let _ = page(&State::default(), &data, words);
+            }
             let _ = builtin_group(&data);
         }
     }
