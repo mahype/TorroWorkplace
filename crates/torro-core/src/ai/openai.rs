@@ -1038,7 +1038,10 @@ mod tests {
             AiError::Server { status: 500, message: "<?xml version=\"1.0\"?><Error>NoSuchBucket</Error>".into() }
         );
         // 404 counts the page as no message too, so the address is what the sentence names.
-        assert!(matches!(error_of(404, b"<html><body>404</body></html>"), AiError::NotFound(_)));
+        assert_eq!(
+            error_of(404, b"<html><body>404</body></html>"),
+            AiError::NotFound(tr("The AI server knows no such address or model. Check the address.").into())
+        );
     }
 
     #[test]
