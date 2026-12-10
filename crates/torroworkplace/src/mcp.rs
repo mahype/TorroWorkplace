@@ -1853,6 +1853,8 @@ mod tests {
             "extensions_list_tools",
             "extensions_set_enabled",
             "extensions_remove_extension",
+            // Issue #791: agents read the preview providers per kind of file, never change them (point 16).
+            "extensions_list_preview_providers",
         ] {
             assert!(names.contains(name), "{name}");
             let hints = tools().iter().find(|t| t.name == name).and_then(|t| t.annotations.clone());
@@ -1865,12 +1867,17 @@ mod tests {
             "extensions_set_secret",
             "extensions_set_folder",
             "extensions_read_logs",
+            "extensions_set_preview_provider",
         ] {
             assert!(!names.contains(name), "{name}");
         }
         let off = request_for("extensions_set_enabled", args(json!({"id": "time", "enabled": false})), &Utc);
         assert_eq!(off, Ok(Request::SetExtensionEnabled { id: "time".into(), enabled: false }));
         assert_eq!(request_for("extensions_list_tools", JsonObject::new(), &Utc), Ok(Request::ListExtensionTools));
+        assert_eq!(
+            request_for("extensions_list_preview_providers", JsonObject::new(), &Utc),
+            Ok(Request::ListPreviewProviders)
+        );
     }
 
     /// Issue #481: a category moves with one tool, to a group and a place; a word that is no group

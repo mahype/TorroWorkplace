@@ -4586,8 +4586,7 @@ pub(crate) mod tests {
             self.asking.fetch_add(1, Ordering::SeqCst);
             let open = self.asking_for.load(Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(u64::try_from(open).unwrap_or(0)));
-            let failed =
-                self.asking_failing.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+            let failed = self.asking_failing.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
             if failed.is_ok() {
                 return Err("the person denied access".into());
             }
@@ -4598,7 +4597,7 @@ pub(crate) mod tests {
             self.quiet.fetch_add(1, Ordering::SeqCst);
             let slow = self.quiet_for.load(Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(u64::try_from(slow).unwrap_or(0)));
-            let failed = self.failing.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+            let failed = self.failing.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
             if failed.is_ok() {
                 return Err("user interaction is not allowed".into());
             }

@@ -706,6 +706,8 @@ pub fn ids(request: &Request) -> Vec<String> {
         // MCP servers (issue #302): a server by its id and a tool by its name when they have their
         // form, never the arguments, a command, an address or a secret.
         Request::ListExtensions | Request::ListCatalog | Request::ListExtensionTools => Vec::new(),
+        // Preview providers per kind of file (issue #791): no kind, no provider.
+        Request::ListPreviewProviders | Request::SetPreviewProvider { .. } => Vec::new(),
         Request::GetExtension { id }
         | Request::SetExtensionEnabled { id, .. }
         | Request::ConfirmExtensionTools { id, .. }
@@ -1193,6 +1195,20 @@ pub(crate) mod tests {
         assert!(ids(&Request::PauseReminders { until: Some(Utc::now()) }).is_empty(), "not even the time");
         let preview = ids(&Request::PreviewReminder { href: "https://cloud.example.org/cal/work/Dinner.ics".into() });
         assert!(preview[0].starts_with("item:") && !preview[0].contains("Dinner"), "{preview:?}");
+    }
+
+    /// Review of #791: the preview providers name neither the kind of file nor the provider in the log, so the
+    /// record cannot say which MCP server a person uses for which files.
+    #[test]
+    fn the_preview_providers_put_no_kind_and_no_provider_in_the_log() {
+        assert!(super::ids(&Request::ListPreviewProviders).is_empty());
+        let set = super::ids(&Request::SetPreviewProvider {
+            kind: "image/heic".into(),
+            provider: Some("ext:wordcraft".into()),
+            position: Some(1),
+            remove: false,
+        });
+        assert!(set.is_empty(), "{set:?}");
     }
 
     #[test]

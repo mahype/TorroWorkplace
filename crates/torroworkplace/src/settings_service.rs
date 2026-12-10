@@ -155,7 +155,30 @@ impl SettingsStore {
         if let Some(bare) = ids.into_iter().find(|id| torro_pim::account::is_legacy_id(id)) {
             return Err(format!("{bare:?} is not a collection id; use the ids from accounts.list_accounts"));
         }
-        self.change(|settings| *settings = Settings { ai_slots_taken: true, ..new })
+        // The preview providers per kind of file (issue #791) change only with `extensions.set_preview_provider`: an
+        // app that sends the settings it loaded before such a change does not undo it.
+        self.change(|settings| {
+            let preview_providers = settings.preview_providers.take();
+            *settings = Settings { ai_slots_taken: true, preview_providers, ..new }
+        })
+    }
+
+    /// Applies `change` to the preview providers per kind of file (issue #791, `extensions.set_preview_provider`),
+    /// starting from the defaults while no person changed them. The inner `Err` says why the change was refused;
+    /// then nothing is written.
+    pub fn change_preview_providers(
+        &self,
+        change: torro_core::previews::Change,
+    ) -> Result<Result<(), torro_core::previews::ChangeError>, String> {
+        let mut outcome = Ok(());
+        self.change(|settings| {
+            let mut kinds = torro_core::previews::effective(settings.preview_providers.as_deref());
+            outcome = torro_core::previews::apply(&mut kinds, change);
+            if outcome.is_ok() {
+                settings.preview_providers = Some(kinds);
+            }
+        })?;
+        Ok(outcome)
     }
 
     /// Like [`SettingsStore::update`], but the hidden collections, the orders of the task lists and
@@ -194,7 +217,7 @@ impl SettingsStore {
     /// (`torro_core::settings::WebSearch::from_client`).
     ///
     /// Nor what loads from other providers (point 14, issue #672): `privacy` stays as stored, whatever
-    /// `new` says.
+    /// `new` says. Nor the preview providers per kind of file (issue #791): `preview_providers` stays as stored.
     pub fn update_keeping_hidden(&self, new: Settings) -> Result<(), String> {
         self.change(|settings| {
             let hidden = std::mem::take(&mut settings.hidden_collections);
@@ -230,6 +253,7 @@ impl SettingsStore {
             let mail_attachments = settings.mail_attachments.from_client(&new.mail_attachments);
             let web_search = settings.web_search.from_client(&new.web_search);
             let privacy = std::mem::take(&mut settings.privacy);
+            let preview_providers = settings.preview_providers.take();
             *settings = Settings {
                 hidden_collections: hidden,
                 ai_assignments: assignments,
@@ -244,6 +268,7 @@ impl SettingsStore {
                 mail_attachments,
                 web_search,
                 privacy,
+                preview_providers,
                 ..new
             };
         })
@@ -2316,6 +2341,7 @@ mod tests {
                     modifiers: torro_core::settings::ShortcutModifiers::CtrlShift,
                 },
                 privacy: Default::default(),
+                preview_providers: None,
             }
         );
         Change::parse(SettingKey::MailContactsPersonal, &json!(false)).expect("valid flag").apply(&mut settings);
