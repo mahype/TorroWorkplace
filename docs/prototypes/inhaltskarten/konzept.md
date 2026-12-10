@@ -36,13 +36,18 @@ Gleicher Rahmen (raised, Rand `line_strong`, Innenrand `panel_padding`, Teileabs
 
 ## 3. Dateien
 
-- Vergleich (alle drei nebeneinander, 6 Arten): `png/vergleich-dunkel.png`, `png/vergleich-hell.png`
-- Vergleich Dichtestufen: `png/vergleich-dicht-dunkel.png` (Dense), `png/vergleich-luftig-hell.png` (Comfort)
-- Schmale Fenster (Karte 320 px): `png/vergleich-schmal-hell.png`
-- Karten mit Entscheidung und Sonderfälle: `png/vergleich-aktionen-dunkel.png`
-- Alle Arten je Variante (17 Karten, Zustände, Kurzform, Chat mit Leuten), hell und dunkel: `png/a-minimal-{hell,dunkel}.png`, `png/b-informationsreich-{hell,dunkel}.png`, `png/c-handlungsorientiert-{hell,dunkel}.png`
-- HTML: `mock/variante.html?v=a|b|c&theme=dunkel|hell&density=dicht|standard|luftig&w=460`, `mock/vergleich.html?theme=…&w=400&ids=mail,event,…`
-- Prüfskript: `shots.py` (Playwright; prüft nebenbei, dass nichts aus der Karte ragt und jede verkürzte Stelle einen Tooltip hat – kein Befund).
+Im Repo liegen die HTML-Dateien neben dieser Datei, die gerenderten Bilder im Zweig `pr-assets/791` mit dem Präfix
+`791-mock-` (sie gehören nicht in den Quellbaum). Die Namen unten sind die des Entwurfs, ohne Präfix.
+
+- HTML (hier im Ordner): [`variante.html`](variante.html)`?v=a|b|c&theme=dunkel|hell&density=dicht|standard|luftig&w=460`,
+  [`vergleich.html`](vergleich.html)`?theme=…&w=400&ids=mail,event,…`
+- Vergleich (alle drei nebeneinander, 6 Arten): `vergleich-dunkel.png`, `vergleich-hell.png`
+- Vergleich Dichtestufen: `vergleich-dicht-dunkel.png` (Dense), `vergleich-luftig-hell.png` (Comfort)
+- Schmale Fenster (Karte 320 px): `vergleich-schmal-hell.png`
+- Karten mit Entscheidung und Sonderfälle: `vergleich-aktionen-dunkel.png`
+- Alle Arten je Variante (17 Karten, Zustände, Kurzform, Chat mit Leuten), hell und dunkel: `a-minimal-{hell,dunkel}.png`, `b-informationsreich-{hell,dunkel}.png`, `c-handlungsorientiert-{hell,dunkel}.png`
+- Prüfskript `shots.py` (Playwright) und `build_sprite.py` liegen beim Designer und nicht im Repo: es sind seine
+  Werkzeuge, keine Prototyp-Dateien.
 
 ## 4. Regeln, wie eingehalten
 
@@ -63,7 +68,11 @@ Gleicher Rahmen (raised, Rand `line_strong`, Innenrand `panel_padding`, Teileabs
 
 **C als Grundlage, mit der Kurzform von A für Listen.** Eine Karte im Assistenten soll etwas auslösen; C hält den Knopf immer an derselben Stelle (unten, volle Breite) und zeigt trotzdem nur zwei Zeilen, damit es nicht voll wirkt. Rot bekommt nur der Knopf, bei dem ein Mensch etwas entscheidet (Send, Accept). B liefert das meiste, wird aber bei Aufgabe und Termin vier Zeilen hoch und passt schlecht, wenn im Chat drei Karten nebeneinander stehen. A ist am ruhigsten und passt zu den Listen mit 4–10 Treffern.
 
-## 7. Offene Fragen an Sven (einfache Worte)
+## 7. Fragen an Sven – am 26.11.2026 beantwortet
+
+Beide Fragen hat Sven am 26.11.2026 um 23:34 Uhr entschieden (Kommentar an Issue #791):
 
 1. Soll der Knopf auf jeder Karte immer sichtbar sein (C), oder reicht dir ein kleiner Pfeil und ein Klick auf die ganze Karte (A)?
+   → **C als Grundlage**, für Listen die Kurzform von A.
 2. Darf der Knopf rot sein, wenn du etwas entscheiden sollst (zum Beispiel „Send“ bei einem Mail-Entwurf oder „Accept“ bei einem Terminvorschlag)? Alle anderen Knöpfe bleiben grau.
+   → **Ja**, rot nur dort; alle anderen Knöpfe grau. Dazu: Radius 4, Knopfhöhe 36 px im Standard.

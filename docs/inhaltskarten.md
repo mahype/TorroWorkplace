@@ -1,6 +1,6 @@
 # Inhaltskarten: eine Gestalt für Assistent, Bots und Chat
 
-Stand: 2026-11-15. **Konzept (Planung #775); erste Welle gebaut (#784: #785, #786, #797, #789, #790).** Entwurf:
+Stand: 2026-12-10. **Konzept (Planung #775); erste Welle gebaut (#784: #785, #786, #797, #789, #790).** Entwurf:
 [`docs/prototypes/inhaltskarten/index.html`](prototypes/inhaltskarten/index.html), Mockups im Artifact
 [„Vorschaukarten im Chat“](https://claude.ai/artifact/5BBebPFaWuBQ3oSPQq22yo). Jede Karte, die hier noch fehlt,
 wird ein eigenes Issue aus der Liste (Abschnitt „Reihenfolge“).
