@@ -421,6 +421,34 @@ mod tests {
         assert_eq!(of(&kinds, "application/pdf"), ["nextcloud"]);
     }
 
+    /// Review of #791: the list keeps at most [`MAX_KINDS`] kinds, both when a person adds one and when a file
+    /// edited by hand is read.
+    #[test]
+    fn the_list_keeps_at_most_a_hundred_kinds() {
+        let mut kinds = kinds();
+        let room = MAX_KINDS - kinds.len();
+        for n in 0..room {
+            apply(&mut kinds, put(&format!(".k{n}"), "nextcloud", None)).expect("room");
+        }
+        assert_eq!(kinds.len(), MAX_KINDS);
+        assert_eq!(apply(&mut kinds, put(".onemore", "nextcloud", None)), Err(ChangeError::TooMany));
+        // A kind already on the list still takes another provider, and removing one makes room again.
+        assert_eq!(apply(&mut kinds, put(".k0", "core", None)), Err(ChangeError::Unsupported), "core has its kinds");
+        apply(&mut kinds, Change::RemoveKind { kind: ".k0".into() }).expect("remove");
+        apply(&mut kinds, put(".onemore", "nextcloud", None)).expect("room again");
+
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(default, deserialize_with = "lenient")]
+            previews: Option<Vec<KindProviders>>,
+        }
+        let entries: Vec<String> =
+            (0..MAX_KINDS + 20).map(|n| format!(r#"{{"kind": ".r{n}", "providers": ["nextcloud"]}}"#)).collect();
+        let json = format!(r#"{{"previews": [{}]}}"#, entries.join(","));
+        let read = serde_json::from_str::<Holder>(&json).expect("reads").previews.expect("a list");
+        assert_eq!(read.len(), MAX_KINDS, "a file edited by hand is cut when it is read");
+    }
+
     /// Review (2) of #791: a server id written by hand must pass the same rule as an installed server
     /// ([`valid_server_id`]), or the app key reads a made-up text as the name of a provider.
     #[test]
