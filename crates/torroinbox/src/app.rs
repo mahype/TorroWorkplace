@@ -225,7 +225,8 @@ use torro_gui::theme::{self, Appearance, palette, size, space};
 use torro_gui::ui_state::{self, UiState};
 use torro_gui::widgets::{
     self, Align, Anchor, CascadeChange, CascadeEvent, CascadeKey, DROPDOWN_SEARCH, Dropdown, DropdownEvent, Mark,
-    MenuItem, MenuSection, PageAction, Placement, RailEvent, RailGroup, SignInBar, SignInLine, ToastAction, Trail,
+    MenuItem, MenuSection, PageAction, Placement, RailEvent, RailGroup, RailMode, RailToggle, SignInBar, SignInLine,
+    ToastAction, Trail, interaction_rail,
 };
 use torro_gui::zoom::{self, Zoom};
 use torro_gui::{datetime, style, typo};
@@ -3852,6 +3853,10 @@ pub struct App<S> {
     /// The group of the collapsed rail whose card is open beside its icon (hover, an index into
     /// [`App::rail_groups`]); closed by every item clicked, a menu opening, another mail and Escape.
     rail_open: Option<usize>,
+    /// The interaction rail expanded or collapsed as the person chose it for the mail window
+    /// (issue #899, `]`), remembered in `ui.json`; `None` until they chose, then the rail starts by
+    /// the window's width ([`interaction_rail::start_mode`]).
+    actions: Option<RailMode>,
     /// The group whose icon the pointer came onto, and when: it opens once the pointer rested
     /// [`RAIL_DELAY`] there ([`Message::RailTick`]), unless it left before.
     rail_pending: Option<(usize, Instant)>,
@@ -4139,6 +4144,14 @@ pub enum Message {
     /// The panel button at the top of the sidebar, or `[`: collapses or expands the sidebar (wide),
     /// opens or closes the drawer (medium, narrow).
     ToggleSidebar,
+    /// The head of the interaction rail, or `]` (issue #899): expands or collapses it and remembers
+    /// the choice for the mail window. Only in the wide window, where the rail has its head.
+    ToggleActions,
+    /// The interaction rail's mode remembered for this window, loaded at start (issue #899).
+    StoredActions(Option<RailMode>),
+    /// The AI button at the bottom of the interaction rail (issue #899): what `i` does – the chat with
+    /// the window's context, or closing it while it shows.
+    ToggleAi,
     /// The switch `panel-right` of the top row (issue #601): shows or hides the right column and
     /// remembers it for this window.
     ToggleRightColumn,
@@ -5498,6 +5511,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             props_split: Split::default(),
             ask_split: Split::default(),
             rail_open: None,
+            actions: None,
             rail_pending: None,
             rail_left: None,
             staged_rail: None,
@@ -5512,8 +5526,13 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             torro_gui::menu_bar::install(),
         ]);
         let order = ui_state::load_order_task(INBOX, app.launch.window_key()).map(Message::StoredOrder);
-        // Only the mail window has a divider (issue #130) and the action rail (task E14.3).
+        // Only the mail window has a divider (issue #130) and the interaction rail (issue #899); the
+        // demo reads none of the user's choices.
         let split = match app.launch.kind {
+            Kind::Mail if !app.launch.demo => Task::batch([
+                ui_state::load_split_task(INBOX, app.launch.window_key()).map(Message::StoredSplit),
+                ui_state::load_actions_task(INBOX, app.launch.window_key()).map(Message::StoredActions),
+            ]),
             Kind::Mail => ui_state::load_split_task(INBOX, app.launch.window_key()).map(Message::StoredSplit),
             _ => Task::none(),
         };
@@ -6698,6 +6717,14 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             Message::Switcher(Switcher::New | Switcher::Search) => self.close_menus(),
             Message::ToggleNav => self.toggle_menu(Menu::Nav),
             Message::ToggleSidebar => return self.toggle_sidebar(),
+            Message::ToggleActions => return self.toggle_actions(),
+            Message::StoredActions(stored) => {
+                // A choice made before the file was read wins.
+                if self.actions.is_none() {
+                    self.actions = stored;
+                }
+            }
+            Message::ToggleAi => return self.toggle_ask(),
             Message::ToggleRightColumn => return self.toggle_right_column(),
             Message::StoredRightColumn(stored) => {
                 // A mail the window started on (`--message`) counts as opened (issue #601): a stored
@@ -12122,6 +12149,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             Command::Confirm if self.menu == Some(Menu::PhishingLink) => self.update(Message::OpenLinkAnyway),
             Command::Confirm => self.update(Message::PickConfirm),
             Command::Sidebar => self.toggle_sidebar(),
+            Command::Actions => self.toggle_actions(),
         }
     }
 
@@ -13487,9 +13515,17 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
     }
 
-    /// What the round AI button sends, `None` where it does not stand (issue #892): the chat about the
-    /// open mail, else over the overview the chat without one. Not outside the mail window, in mini and
-    /// the strip, over the settings, the drawer or "Focus & reply", nor while a chat shows.
+    /// What the AI button of the interaction rail sends (issue #899): [`Message::ToggleAi`] while a
+    /// chat shows (the button closes it, E10) or [`App::ai_button_press`] has one to open; `None` – the
+    /// button off – otherwise.
+    fn ai_press(&self) -> Option<Message> {
+        (self.ask_shown().is_some() || self.ai_button_press().is_some()).then_some(Message::ToggleAi)
+    }
+
+    /// What the AI button of the interaction rail opens, `None` where it has nothing to open (issues
+    /// #892, #899): the chat about the open mail, else over the overview the chat without one. Not
+    /// outside the mail window, in mini and the strip, over the settings, the drawer or "Focus & reply",
+    /// nor while a chat shows (the button closes it then, [`Message::ToggleAi`]).
     fn ai_button_press(&self) -> Option<Message> {
         let room = matches!(self.class(), SizeClass::Wide | SizeClass::Medium | SizeClass::Narrow);
         let quiet = self.launch.kind != Kind::Mail
@@ -13504,21 +13540,6 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             None if self.overview_visible() => Some(Message::AskGeneral),
             None => None,
         }
-    }
-
-    /// The round AI button (issue #892, variant A of `docs/prototypes/mail-ki-knopf/`): red and round
-    /// like the composer's "Send" (`style::button::round_primary`), at the bottom right of the right
-    /// column – over the open mail and over the overview at the same place, `space::m()` from the
-    /// edges; in medium and narrow that is the bottom right of the panel or page. Over the mail it asks
-    /// about it, over the overview without one. Only in the mail window, while no chat shows, never over
-    /// the settings, in "Focus & reply", in mini or in the strip. `layer` (a menu) stays above it.
-    fn with_ai_button<'a>(&self, layer: Option<Element<'a, Message>>) -> Option<Element<'a, Message>> {
-        let Some(pressed) = self.ai_button_press() else { return layer };
-        let button = widgets::floating_round_button(Icon::Sparkles, tr("Ask AI"), "I", pressed);
-        // From the edge of the content, which an inset design draws within the window's edge.
-        let margin = space::m() + layout::inset();
-        let placed = container(button).width(Fill).height(Fill).padding(margin).align_right(Fill).align_bottom(Fill);
-        Some(stack([placed.into()].into_iter().chain(layer)).into())
     }
 
     /// What the chat about a mail reported (issue #605): closing it, its buttons that lead out of it,
@@ -14813,8 +14834,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         if !self.view.is_mail() && entry.is_none() {
             return None;
         }
-        let rail = self.rail(self.rail_groups(class, anchors)?);
-        Some(mail::reader(reading, entry, rail, anchors))
+        Some(mail::reader(reading, entry, anchors))
     }
 
     /// The groups of the mail's action rail (task E14.3, `mail::action_groups`) for the mail the
@@ -15120,34 +15140,130 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         trf("Always for {sender}", &[("sender", &sender)])
     }
 
-    /// The mail's action rail of `groups` (issue #456, `widgets::floating_rail`): a card floating over
-    /// the mail at its right edge, in every size class. The group open beside its icon, or whose menu,
-    /// dialog or card is open, stands selected ([`App::rail_active`]).
-    fn rail<'a>(&self, groups: Vec<RailGroup<'a, Message>>) -> Element<'a, Message> {
-        let active = self.rail_active(&groups);
-        widgets::floating_rail(groups, active, Message::Rail)
+    /// Expands or collapses the interaction rail (issue #899, its head or `]`) and remembers the
+    /// choice for the mail window; only the wide window has the head, elsewhere nothing happens. The
+    /// demo remembers nothing.
+    fn toggle_actions(&mut self) -> Task<Message> {
+        let class = self.class();
+        if self.launch.kind != Kind::Mail || class != SizeClass::Wide || self.is_glance() {
+            return Task::none();
+        }
+        let mode = self.rail_mode(class).toggled();
+        self.actions = Some(mode);
+        self.rail_open = None;
+        self.rail_pending = None;
+        if self.launch.demo {
+            return Task::none();
+        }
+        ui_state::save_actions_task(INBOX, self.launch.window_key(), mode)
     }
 
-    /// The group of `groups` that stands selected in the collapsed rail (finding 14): the one open
-    /// beside its icon, else the one whose menu or dialog is open at the rail – Later, its picker
-    /// and "Move to …" at File; Task, Event and the categories at Torro; the bell's menus and "Move
-    /// to folder" at Mute.
+    /// How the interaction rail draws in `class` (E7): collapsed below the wide window, else as the
+    /// person chose it, without a choice expanded from [`interaction_rail::OPEN_FROM`] wide.
+    fn rail_mode(&self, class: SizeClass) -> RailMode {
+        interaction_rail::start_mode(class, self.size.width, self.actions)
+    }
+
+    /// The groups of the interaction rail of the mail window as it draws them now (issue #899,
+    /// [`interaction_rail::arrange`]): the app's tools, the open mail's actions and cross-references
+    /// ([`mail::rail_groups`]) and "More", fitted to the window's height. `None` outside the mail
+    /// window, over the settings and in "Focus & reply", which have no rail. The same groups make the
+    /// rail and the card of [`App::rail_open`] ([`App::rail_layer`]), so both read the same anchors.
+    fn interaction_groups<'a>(
+        &'a self,
+        class: SizeClass,
+        anchors: &detail::Anchors,
+    ) -> Option<Vec<RailGroup<'a, Message>>> {
+        if self.launch.kind != Kind::Mail || self.settings.is_some() || self.focusing().is_some() {
+            return None;
+        }
+        let compose = (!self.folders.is_empty()).then_some(Message::Switcher(Switcher::New));
+        let mut groups = mail::rail_app_groups(compose);
+        let mut more = Vec::new();
+        if let Some(reading) = self.reading().filter(|_| self.panel_open())
+            && (self.view.is_mail() || self.reader_entry().is_some())
+        {
+            let close = class == SizeClass::Wide;
+            let (context, rare) = mail::rail_groups(&reading, self.reader_entry(), &self.folders, close, anchors);
+            groups.extend(context);
+            more = rare;
+        }
+        let more = RailGroup::new(Icon::Ellipsis, tr("More"), more).at(&anchors.rail.more);
+        let head = class == SizeClass::Wide;
+        Some(interaction_rail::arrange(groups, more, self.size.height, class, head))
+    }
+
+    /// The interaction rail of the mail window (issue #899) and, where it lies over the content (E7:
+    /// expanded while the reader would keep less than [`interaction_rail::READER_MIN`]), the room the
+    /// content keeps clear. `(None, None)` where [`App::interaction_groups`] has none.
+    fn interaction_view<'a>(
+        &'a self,
+        class: SizeClass,
+        anchors: &detail::Anchors,
+    ) -> (Option<Element<'a, Message>>, Option<f32>) {
+        let Some(groups) = self.interaction_groups(class, anchors) else { return (None, None) };
+        let mode = self.rail_mode(class);
+        let active = self.rail_active(&groups);
+        let toggle = match class {
+            SizeClass::Wide => RailToggle::On(Message::ToggleActions),
+            _ => RailToggle::Hidden,
+        };
+        let shown = self.ask_shown().is_some();
+        let ai = self.ai_press();
+        let context = match self.reading().filter(|_| self.panel_open()) {
+            Some(_) => tr("This mail").to_owned(),
+            None => self.view_label(),
+        };
+        let rail = interaction_rail::interaction_rail(interaction_rail::Rail {
+            groups,
+            mode,
+            class,
+            active,
+            on_event: Message::Rail,
+            toggle,
+            ai,
+            ai_open: shown,
+            titles: [tr("Mail").to_owned(), context],
+        });
+        (Some(rail), self.rail_over(class, mode))
+    }
+
+    /// Where the expanded rail lies over the content (E7): in the wide window while the reader beside
+    /// the list would keep less than [`interaction_rail::READER_MIN`]; then the content keeps the
+    /// collapsed rail's width clear. `None`: the rail stands beside the content.
+    fn rail_over(&self, class: SizeClass, mode: RailMode) -> Option<f32> {
+        if class != SizeClass::Wide || mode != RailMode::Expanded {
+            return None;
+        }
+        let content = shell::content_width(class, self.sidebar, self.size.width);
+        let list = if self.right_column { self.split.width(self.split_limits()) } else { 0.0 };
+        let reader = content - list - interaction_rail::width(class, RailMode::Expanded);
+        (self.right_column && reader < interaction_rail::READER_MIN)
+            .then(|| interaction_rail::width(class, RailMode::Collapsed))
+    }
+
+    /// The group of `groups` that stands selected in the interaction rail (finding 14 of E14): the
+    /// one open beside its button, else the one whose menu or dialog is open at the rail – the follow-up
+    /// times at Follow up; the lane question at Archive; Task and Event at the first cross-reference;
+    /// the categories at Mark; the menus of Save; the bell's menus at Mute; "Display" at More.
     fn rail_active(&self, groups: &[RailGroup<'_, Message>]) -> Option<usize> {
         if self.rail_open.is_some() {
             return self.rail_open;
         }
-        let label = match self.menu? {
-            Menu::Snooze | Menu::Pick | Menu::Lane => tr("File"),
-            Menu::SaveAll { rail: true } | Menu::SaveMail(_) => tr("Save"),
-            Menu::Task | Menu::Event | Menu::Category => tr("Torro"),
-            Menu::Hide | Menu::Mute | Menu::Move | Menu::Unsubscribe => tr("Mute"),
-            Menu::MailDisplay => trc("mail", "Display"),
-            _ => return None,
-        };
+        let menu = self.menu?;
         if !self.menu_from_panel() {
             return None;
         }
-        groups.iter().position(|group| group.label == label)
+        groups.iter().position(|group| match menu {
+            Menu::Snooze | Menu::Pick => group.icon == Icon::CalendarClock,
+            Menu::Lane => group.icon == Icon::Archive,
+            Menu::SaveAll { rail: true } | Menu::SaveMail(_) => group.icon == Icon::Download,
+            Menu::Task | Menu::Event => group.section == widgets::RailSection::Elsewhere,
+            Menu::Category => group.icon == Icon::Flag,
+            Menu::Hide | Menu::Mute | Menu::Move | Menu::Unsubscribe => group.icon == Icon::BellOff,
+            Menu::MailDisplay => group.section == widgets::RailSection::More,
+            _ => false,
+        })
     }
 
     /// What the rail looks like now, as far as an open or waiting group depends on it: the size
@@ -15159,7 +15275,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             return None;
         }
         let class = self.class();
-        let groups = self.rail_groups(class, &detail::Anchors::default()).unwrap_or_default();
+        let groups = self.interaction_groups(class, &detail::Anchors::default()).unwrap_or_default();
         Some(RailShape {
             class,
             icons: groups.iter().map(|group| group.icon).collect(),
@@ -15201,30 +15317,15 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
     }
 
-    /// `panel` with the mail's action rail at its right (task E14.3, `Panel::side`): the mail window's
-    /// panel in medium and narrow, the rail collapsed ([`App::rail`]); unchanged where
-    /// [`App::rail_groups`] has none.
-    fn with_rail<'a>(
-        &'a self,
-        class: SizeClass,
-        anchors: &detail::Anchors,
-        panel: panel::Panel<'a, Message>,
-    ) -> panel::Panel<'a, Message> {
-        match self.rail_groups(class, anchors) {
-            Some(groups) => panel.floating(self.rail(groups), widgets::floating_rail_room()),
-            None => panel,
-        }
-    }
-
-    /// The card of the rail's open group ([`App::rail_open`], `widgets::rail_flyout`) as a layer over
-    /// the whole window, at the group's icon in `anchors.rail` – the groups are built again from the
-    /// same `anchors` as the rail's ([`App::rail_groups`]). `None` while no group is open, while the
-    /// rail is expanded (its groups stand open in it) and once the group is gone.
+    /// The card of the rail's open group ([`App::rail_open`], [`interaction_rail::flyout`]) as a layer
+    /// over the whole window, beside its button – the groups are built again from the same `anchors` as
+    /// the rail's ([`App::interaction_groups`]). `None` while no group is open and once it is gone.
     fn rail_layer<'a>(&'a self, class: SizeClass, anchors: &detail::Anchors) -> Option<Element<'a, Message>> {
         let open = self.rail_open?;
-        let group = self.rail_groups(class, anchors)?.into_iter().nth(open)?;
-        let anchor = group.anchor.clone().unwrap_or_default();
-        Some(widgets::rail_flyout(group, &anchor, Message::Rail(RailEvent::Close)))
+        let group = self.interaction_groups(class, anchors)?.into_iter().nth(open)?;
+        let anchor = group.anchor.clone().or_else(|| group.items.first().and_then(|item| item.anchor.clone()));
+        let anchor = anchor.unwrap_or_default();
+        Some(interaction_rail::flyout(group, &anchor, Message::Rail(RailEvent::Close), class, self.rail_mode(class)))
     }
 
     /// The entry the mail in the reader belongs to: the one in the panel; `None` for a folder's
@@ -15246,14 +15347,21 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     }
 
     /// How wide the mail window's panel is in `class` (`torro_gui::panel`): over the medium window
-    /// [`size::panel()`] for the mail and the collapsed rail beside it (task E14.3, decision C,
-    /// `Panel::side`), the whole window in a narrow one.
+    /// [`size::panel()`], in a narrow one the window less the interaction rail at its edge (issue #899),
+    /// which no longer lies over the panel.
     fn panel_width(&self, class: SizeClass) -> f32 {
         match class {
             // Beside the content as wide as it was dragged (issue #604).
-            SizeClass::Wide => self.panel_room() + widgets::floating_rail_room(),
-            SizeClass::Medium => size::panel() + widgets::floating_rail_room(),
-            SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => self.size.width,
+            SizeClass::Wide => self.panel_room(),
+            SizeClass::Medium => size::panel(),
+            SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => {
+                let rail = if self.launch.kind == Kind::Mail {
+                    interaction_rail::width(class, RailMode::Collapsed)
+                } else {
+                    0.0
+                };
+                (self.size.width - rail).max(0.0)
+            }
         }
     }
 
@@ -15760,6 +15868,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 .top_row(self.top_row(class))
                 .into();
         }
+        // The interaction rail at the window's right edge (issue #899), over the list and the reader
+        // alike.
+        let (interaction, over) = self.interaction_view(class, &anchors);
         // The wide mail window reads beside the list (task E8.3), without the panel; while nothing is
         // open the reader's column holds the overview (issue #409).
         // "Drafts" holds the person's own mail (issue #502): no statistics of what comes in, but how to
@@ -15773,11 +15884,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 .drawer(self.drawer, Message::CloseMenu)
                 .overlay(placed.overlay)
                 .top_row(self.top_row(class))
+                .interaction_rail(interaction, over)
                 .into();
         }
-        // The round AI button at the bottom right of the right column, over the mail or the overview
-        // (issue #892).
-        let layer = self.with_ai_button(layer);
         let overview = (class == SizeClass::Wide && self.mail_overview_shown()).then(|| {
             if self.view == View::Drafts {
                 list::empty_state(Icon::FilePenLine, tr("No draft chosen."), tr("Pick a draft to continue writing."))
@@ -15798,9 +15907,11 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 .drawer(self.drawer, Message::CloseMenu)
                 .overlay(placed.overlay)
                 .top_row(self.top_row(class))
+                .interaction_rail(interaction, over)
                 .into();
         }
-        let side = |panel| self.with_rail(class, &anchors, panel);
+        // The panel has no rail of its own: the interaction rail stands at the window's edge (#899).
+        let side = |panel| panel;
         let detail = if self.view.is_mail() {
             // A folder's message: the mail alone, no entry around it.
             self.reading().filter(|_| self.reading).map(|reading| {
@@ -15881,6 +15992,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             .drawer(self.drawer, Message::CloseMenu)
             .overlay(placed.overlay)
             .top_row(self.top_row(class))
+            .interaction_rail(interaction, over)
             .into()
     }
 
@@ -18365,13 +18477,13 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                         self.seen_mail.insert(message);
                     }
                 }
-                // The rail as the picture needs it (task E14.3): "File" open – the second group, after
-                // Reply, for every entry –, or the card "Display" (issue #456).
+                // The rail as the picture needs it (issue #899): "Archive" open – the fourth button,
+                // after New email, Fetch and Reply, for every mail –, or the card "Display" (issue
+                // #456). "Save as contact" is a button of its own in the interaction rail: its states
+                // need no group open.
                 match open {
                     Open::MailActions => self.menu = Some(Menu::MailDisplay),
-                    Open::MailGroup => self.rail_open = Some(1),
-                    // Reply, File, Torro: the third group.
-                    Open::TorroGroup | Open::TorroGroupVcard => self.staged_rail = Some(2),
+                    Open::MailGroup => self.rail_open = Some(3),
                     // The answer the demo gives a first save, without asking it: the picture needs
                     // only the toast.
                     Open::ContactSaved => {
@@ -21578,8 +21690,8 @@ mod tests {
         let _ = app.view();
         let _ = app.update(Message::PanelWidth(SplitEvent::Release));
         assert_eq!(app.panel_room(), 0.75 * size::panel(), "at least three quarters");
-        assert_eq!(app.panel_width(SizeClass::Wide), app.panel_room() + widgets::floating_rail_room());
-        assert_eq!(app.panel_width(SizeClass::Medium), size::panel() + widgets::floating_rail_room(), "over: fixed");
+        assert_eq!(app.panel_width(SizeClass::Wide), app.panel_room());
+        assert_eq!(app.panel_width(SizeClass::Medium), size::panel(), "over: fixed");
         let _ = app.update(Message::PanelWidth(SplitEvent::Reset));
         assert_eq!(app.panel_room(), size::panel());
     }
@@ -29052,9 +29164,11 @@ mod tests {
         assert_eq!((app.mail_format, app.look.colors), (MailFormat::Text, MailAppearance::Light), "the demo holds it");
         let anchors = detail::Anchors::default().with_rail();
         assert_eq!(app.menu, Some(Menu::MailDisplay), "the card is still open");
-        let groups = app.rail_groups(SizeClass::Wide, &anchors).expect("the rail");
-        let at = groups.iter().position(|group| group.label == trc("mail", "Display"));
-        assert_eq!(app.rail_active(&groups), at, "Display stands chosen while its card is open");
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        // Issue #899: "Display" stands in "More".
+        let at = groups.iter().position(|group| group.section == widgets::RailSection::More);
+        assert!(groups[at.expect("More")].items.iter().any(|item| item.label == trc("mail", "Display")));
+        assert_eq!(app.rail_active(&groups), at, "More stands chosen while the card of Display is open");
         let _ = app.update(Message::CloseMenu);
         let _ = app.update(Message::CloseMenu);
         if app.html_for_letter().is_some() {
@@ -29063,7 +29177,7 @@ mod tests {
             assert_eq!(app.sent.last(), Some(&Sent::Setting(torro_ipc::SettingKey::MailView, "html".into())));
         }
         let anchors = detail::Anchors::default().with_rail();
-        let groups = app.rail_groups(SizeClass::Wide, &anchors).expect("the rail");
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
         let more = groups.iter().find(|group| group.label == tr("More")).expect("More");
         let words = [tr("Show as text"), tr("Show as HTML"), tr("Dark colours"), tr("Light colours")];
         assert!(more.items.iter().all(|item| !words.contains(&item.label.as_ref())), "More lost them");
@@ -29082,21 +29196,25 @@ mod tests {
         let id = app.wanted_letter().expect("its mail");
         deliver_letter(&mut app, &id);
         let anchors = detail::Anchors::default().with_rail();
-        let _ = app.update(Message::Rail(RailEvent::Open(1)));
-        assert_eq!(app.rail_open, Some(1));
-        assert!(app.rail_layer(SizeClass::Wide, &anchors).is_some(), "File beside its icon");
+        // Issue #899: New email, Fetch, Reply, Archive, Follow up, …
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        let archive = groups.iter().position(|group| group.icon == Icon::Archive).expect("Archive");
+        let follow = groups.iter().position(|group| group.icon == Icon::CalendarClock).expect("Follow up");
+        let _ = app.update(Message::Rail(RailEvent::Open(archive)));
+        assert_eq!(app.rail_open, Some(archive));
+        assert!(app.rail_layer(SizeClass::Wide, &anchors).is_some(), "Archive beside its button");
         let _ = app.view();
         let _ = app.update(Message::Rail(RailEvent::Close));
-        assert_eq!(app.rail_open, None, "the pointer left card and icon");
-        // A click on "Later…" in the card: the snooze menu takes its place, at the rail.
-        let _ = app.update(Message::Rail(RailEvent::Open(1)));
+        assert_eq!(app.rail_open, None, "the pointer left card and button");
+        // A click on "Follow up": the snooze menu opens at the rail.
+        let _ = app.update(Message::Rail(RailEvent::Open(archive)));
         let _ = app.update(Message::AskSnooze(entry.clone()));
         assert_eq!((app.rail_open, app.menu, app.menu_from_panel()), (None, Some(Menu::Snooze), true));
         let _ = app.update(Message::Rail(RailEvent::Enter(2)));
         assert_eq!((app.rail_open, app.rail_pending), (None, None), "no group over an open menu");
         // Finding 14: the group whose menu is open stands selected.
-        let groups = app.rail_groups(SizeClass::Wide, &anchors).expect("the rail");
-        assert_eq!(app.rail_active(&groups), Some(1), "File, the snooze menu's group");
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        assert_eq!(app.rail_active(&groups), Some(follow), "Follow up, the snooze menu's button");
         // The row of the mail keeps its selection while the menu is open (finding 14).
         let rows = detail::Anchors::default();
         assert_eq!(app.rows_data(&rows).selected, Some(entry.as_str()));
@@ -29136,7 +29254,9 @@ mod tests {
         let reading = app.reading().expect("a mail");
         let item = app.detail.clone().expect("the entry");
         for entry in [Some(mail::ReaderEntry { item: &item, hide: true }), None] {
-            for group in mail::action_groups(&reading, entry, &app.folders, true, &anchors) {
+            let (rail, more) = mail::rail_groups(&reading, entry, &app.folders, true, &anchors);
+            let rail = rail.into_iter().chain([RailGroup::new(Icon::Ellipsis, tr("More"), more)]);
+            for group in mail::action_groups(&reading, entry, &app.folders, true, &anchors).into_iter().chain(rail) {
                 // An item that is off sends nothing (the piles while the headers load, review of #315).
                 for item in group.items.into_iter().filter(|item| item.on_press.is_some()) {
                     let sent = item.press().expect("on");
@@ -29238,6 +29358,48 @@ mod tests {
         assert!(shape(&loaded, file, medium).moved(&shape(&loaded, file, SizeClass::Wide)), "another size class");
     }
 
+    /// Issue #899 (E7): the interaction rail starts by the window's width while nothing was chosen,
+    /// `]` and its head expand and collapse it only in the wide window and the choice holds over the
+    /// file read later; it stands in the mail window over the overview too, with the app's tools,
+    /// "More" and the AI, and lies over the content where the reader would keep too little.
+    #[test]
+    fn the_interaction_rail_starts_by_the_width_and_keeps_the_choice() {
+        let mut app = mail_window(Density::Compact, &["--open", "mail-overview"]);
+        let anchors = detail::Anchors::default().with_rail();
+        let _ = app.update(Message::Resized(Size::new(1440.0, 900.0)));
+        assert_eq!(app.rail_mode(SizeClass::Wide), RailMode::Collapsed, "below 1680 without a choice");
+        let _ = app.update(Message::Resized(Size::new(1920.0, 1080.0)));
+        assert_eq!(app.rail_mode(SizeClass::Wide), RailMode::Expanded, "from 1680 without a choice");
+        let _ = app.update(Message::ToggleActions);
+        assert_eq!(app.actions, Some(RailMode::Collapsed), "the head collapses it and remembers");
+        let _ = app.update(Message::StoredActions(Some(RailMode::Expanded)));
+        assert_eq!(app.actions, Some(RailMode::Collapsed), "a later file read does not undo the choice");
+        let _ = press(&mut app, Key::Actions);
+        assert_eq!(app.rail_mode(SizeClass::Wide), RailMode::Expanded, "`]` expands it again");
+        let _ = app.update(Message::Resized(MEDIUM));
+        assert_eq!(app.rail_mode(SizeClass::Medium), RailMode::Collapsed, "collapsed below 1024");
+        let _ = app.update(Message::ToggleActions);
+        assert_eq!(app.actions, Some(RailMode::Expanded), "no head, nothing switches below 1024");
+        // Over the overview: the app's tools, "More" (empty, off) and the AI over the overview.
+        for size in [WIDE, MEDIUM, NARROW] {
+            let _ = app.update(Message::Resized(size));
+            let groups = app.interaction_groups(app.class(), &anchors).expect("the rail over the overview");
+            let labels: Vec<String> = groups.iter().map(|group| group.label.to_string()).collect();
+            assert_eq!(labels, [tr("New email"), tr("Fetch"), tr("More")], "{size:?}");
+            assert!(matches!(app.ai_press(), Some(Message::ToggleAi)), "{size:?}");
+            let _ = app.view();
+        }
+        // Expanded beside a reader that would keep less than 360: over the content.
+        let _ = app.update(Message::Resized(Size::new(1100.0, 800.0)));
+        app.actions = Some(RailMode::Expanded);
+        let over = app.rail_over(SizeClass::Wide, RailMode::Expanded);
+        assert_eq!(over, Some(interaction_rail::width(SizeClass::Wide, RailMode::Collapsed)));
+        let _ = app.view();
+        // Elsewhere: no rail in the hub.
+        let hub = loaded(&[]);
+        assert!(hub.interaction_groups(SizeClass::Wide, &anchors).is_none());
+    }
+
     /// Task E14.3: the demo's states for pictures – the card "Display" open (issue #456: where the
     /// expanded rail was), and "File" open.
     #[test]
@@ -29249,11 +29411,11 @@ mod tests {
         draw_everywhere(&mut display);
         let mut group = mail_window(Density::Compact, &["--open", "mail-group"]);
         let _ = group.update(Message::Resized(WIDE));
-        assert_eq!(group.rail_open, Some(1));
+        assert_eq!(group.rail_open, Some(3));
         assert_eq!(group.cursor, group.wanted_letter(), "its row is the cursor's, as after a click");
         let anchors = detail::Anchors::default().with_rail();
-        let groups = group.rail_groups(SizeClass::Wide, &anchors).expect("the rail");
-        assert_eq!(groups[1].label, tr("File"), "the second group is File");
+        let groups = group.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        assert_eq!(groups[3].icon, Icon::Archive, "the fourth button is Archive (#899)");
         assert!(group.rail_layer(SizeClass::Wide, &anchors).is_some());
         draw_everywhere(&mut group);
     }
@@ -29270,13 +29432,13 @@ mod tests {
         deliver_letter(&mut app, &id);
         let anchors = detail::Anchors::default().with_rail();
         let words = |app: &App<DemoSource>, class| -> Vec<String> {
-            let groups = app.rail_groups(class, &anchors).expect("the rail");
+            let groups = app.interaction_groups(class, &anchors).expect("the rail");
             groups.iter().flat_map(|group| group.items.iter().map(|item| item.label.to_string())).collect()
         };
-        // Decision C: over the medium window the panel keeps 400 for the mail, the rail floats over
-        // the room beside it (issue #456).
-        let medium = size::panel() + widgets::floating_rail_room();
-        for (size, width) in [(MEDIUM, medium), (NARROW, NARROW.width)] {
+        // Issue #899: over the medium window the panel keeps 400 for the mail; in the narrow one the
+        // interaction rail stands beside it at the window's edge.
+        let narrow = NARROW.width - interaction_rail::width(SizeClass::Narrow, RailMode::Collapsed);
+        for (size, width) in [(MEDIUM, size::panel()), (NARROW, narrow)] {
             let _ = app.update(Message::Resized(size));
             let class = app.class();
             match app.panel_bars(class) {
@@ -30927,14 +31089,25 @@ mod tests {
         }
         let mut app = mail_window(Density::Compact, &["--open", "torro-group-vcard"]);
         assert_eq!(app.cursor.as_deref(), Some(mail::DEMO_VCARD_MAIL), "the mail with the card");
-        // Held until the window has its size and the mail is in (design review of #727): a first size
-        // of another class would close a group opened before.
-        assert_eq!(app.rail_open, None, "not before the size and the mail");
-        let _ = app.update(Message::Resized(Size::new(800.0, 600.0)));
+        // Issue #899: "Add contact" is a button of its own among the cross-references, marked with
+        // Contacts; no group needs to open for it. High enough for every button (concept section 4).
+        let _ = app.update(Message::Resized(Size::new(800.0, 1000.0)));
+        let book = block_on(MailSource::writable_book(app.inbox.as_ref())).map_err(|err| err.to_string());
+        let _ = app.update(Message::ContactBook(book));
         deliver_letter(&mut app, mail::DEMO_VCARD_MAIL);
-        assert_eq!(app.rail_open, Some(2), "the group Torro");
-        let _ = app.update(Message::Resized(Size::new(1600.0, 1000.0)));
-        assert_eq!(app.rail_open, None, "a later resize closes it as before");
+        assert_eq!(app.rail_open, None, "no group open");
+        let anchors = detail::Anchors::default().with_rail();
+        let groups = app.interaction_groups(SizeClass::Medium, &anchors).expect("the rail");
+        // A button of its own while at most four cross-references stand, else in "More" (rule 5).
+        let elsewhere = groups.iter().filter(|group| group.section == widgets::RailSection::Elsewhere).count();
+        let contact = groups.iter().find(|group| group.icon == Icon::UserPlus);
+        let listed = groups.iter().flat_map(|group| &group.items).any(|item| item.icon == Icon::UserPlus);
+        let seen: Vec<String> = groups.iter().map(|group| group.label.to_string()).collect();
+        assert!(listed, "Add contact is offered: {seen:?}");
+        match contact {
+            Some(button) => assert_eq!(button.app, Some(widgets::AppMark::Contacts)),
+            None => assert_eq!(elsewhere, 4, "only four cross-references as buttons"),
+        }
     }
 
     #[test]
@@ -31508,14 +31681,14 @@ mod tests {
         assert!(hub.ask.is_none() && hub.general_ask.is_none(), "only the mail window has the chat");
     }
 
-    /// Issue #892: the round AI button stands over the open mail and over the overview at the same place
-    /// (the bottom right of the right column) and asks about the mail or without one; it is gone while
-    /// a chat shows, over the settings and with the wide window's right column hidden.
+    /// Issues #892, #899: the AI button at the bottom of the interaction rail asks about the open mail
+    /// or, over the overview, without one; while a chat shows it closes it (E10); it is off with the
+    /// wide window's right column hidden and over the drawer.
     #[test]
     fn the_ai_button_stands_over_the_mail_and_the_overview() {
-        // What the drawn button sends; it stands exactly where it sends something.
+        // What the button opens; it is on exactly where it opens something.
         let pressed = |app: &App<DemoSource>| -> Option<Message> {
-            assert_eq!(app.with_ai_button(None).is_some(), app.ai_button_press().is_some());
+            assert_eq!(app.ai_press().is_some(), app.ai_button_press().is_some());
             app.ai_button_press()
         };
         let mut app = mail_window(Density::Compact, &["--open", "mail-overview"]);
@@ -31527,19 +31700,22 @@ mod tests {
         let _ = app.update(Message::Resized(Size::new(1600.0, 1000.0)));
         let _ = app.update(Message::AskGeneral);
         assert!(app.ask_shown().is_some_and(|ask| ask.about.is_none()), "the chat without a mail");
-        assert!(app.with_ai_button(None).is_none(), "no button while the chat shows");
+        assert!(matches!(app.ai_press(), Some(Message::ToggleAi)), "the button closes the chat");
+        let _ = app.update(Message::ToggleAi);
+        assert!(app.ask_shown().is_none(), "closed by the button");
+        let _ = app.update(Message::AskGeneral);
         draw_everywhere(&mut app);
 
         let mut app = mail_window(Density::Compact, &["--open", "suggestions"]);
         deliver_letter(&mut app, "m:w2");
         assert!(matches!(pressed(&app), Some(Message::AskAi(id)) if id == "m:w2"), "over the mail");
         let _ = app.update(Message::AskAi("m:w2".into()));
-        assert!(app.with_ai_button(None).is_none(), "no button while the chat shows");
+        assert!(app.ai_button_press().is_none() && app.ai_press().is_some(), "it closes the chat now");
         let _ = app.update(Message::Ask(ask::Event::Close));
-        assert!(app.with_ai_button(None).is_some());
+        assert!(app.ai_press().is_some());
         let _ = app.update(Message::CloseDetail);
         app.right_column = false;
-        assert!(!app.overview_visible() && app.with_ai_button(None).is_none(), "no right column, no button");
+        assert!(!app.overview_visible() && app.ai_press().is_none(), "no right column: off");
         let _ = app.update(Message::AskGeneral);
         assert!(app.general_ask.is_none(), "nothing to open without the overview");
         app.right_column = true;

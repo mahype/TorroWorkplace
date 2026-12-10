@@ -139,6 +139,8 @@ pub enum Key {
     Digit(u8),
     /// `[` ([`shell::is_sidebar_key`]).
     Sidebar,
+    /// `]` ([`shell::is_actions_key`], issue #899): expands or collapses the interaction rail.
+    Actions,
 }
 
 /// Where the keys go: what is in front of the list.
@@ -270,6 +272,8 @@ pub enum Command {
     Confirm,
     /// Collapse or expand the sidebar, open or close the drawer.
     Sidebar,
+    /// Expand or collapse the interaction rail of the mail window (`]`, issue #899).
+    Actions,
 }
 
 /// The key of a key press, for `iced::event::listen_with`: `None` for keys a widget took, keys
@@ -409,6 +413,9 @@ pub fn key_on(key: &Name, modifiers: keyboard::Modifiers, system: System) -> Opt
     if shell::is_sidebar_key(key, modifiers) {
         return Some(Key::Sidebar);
     }
+    if shell::is_actions_key(key, modifiers) {
+        return Some(Key::Actions);
+    }
     if modifiers.control() || modifiers.alt() || modifiers.logo() {
         return None;
     }
@@ -465,6 +472,7 @@ pub fn command(focus: Focus, key: Key) -> Option<Command> {
         (Focus::Overview, Key::Right | Key::L) => Some(Command::ColumnRight),
         (Focus::Overview, key) => command(Focus::List, key),
         (Focus::List | Focus::Elsewhere | Focus::Replying, Key::Sidebar) => Some(Command::Sidebar),
+        (Focus::List | Focus::Elsewhere, Key::Actions) => Some(Command::Actions),
         (Focus::Replying, Key::Down) => Some(Command::Next),
         (Focus::Replying, Key::Up) => Some(Command::Previous),
         (Focus::Replying, Key::U) => Some(Command::Undo),
@@ -669,13 +677,15 @@ mod tests {
         }
     }
 
-    /// Issue #456: the action rail floats and has no expanded form, so `]` is no key of the window
-    /// any more (task E14.3 gave it the switch); `[` still is the sidebar's.
+    /// Issue #899: `]` expands and collapses the interaction rail again (it had no expanded form while
+    /// it floated, #456), also typed with AltGr or Option; `[` still is the sidebar's.
     #[test]
-    fn the_closing_bracket_switches_nothing_any_more() {
+    fn the_closing_bracket_switches_the_interaction_rail() {
         for modifiers in [Modifiers::empty(), Modifiers::CTRL | Modifiers::ALT, Modifiers::ALT] {
-            assert_eq!(heard(char("]"), modifiers, Status::Ignored), None, "{modifiers:?}");
+            assert_eq!(heard(char("]"), modifiers, Status::Ignored), Some(Key::Actions), "{modifiers:?}");
         }
+        assert_eq!(command(Focus::List, Key::Actions), Some(Command::Actions));
+        assert_eq!(command(Focus::MailDetail, Key::Actions), Some(Command::Actions));
         assert_eq!(heard(char("["), Modifiers::empty(), Status::Ignored), Some(Key::Sidebar));
     }
 

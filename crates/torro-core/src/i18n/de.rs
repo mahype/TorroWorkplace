@@ -10497,4 +10497,15 @@ pub(super) static TABLE: &[(&str, &str)] = &[
         "Add a key to this engine's account in Settings › AI; until then this computer answers.",
         "Hinterlege unter Einstellungen › KI einen Schlüssel für das Konto dieses Moduls; bis dahin antwortet dieser Rechner.",
     ),
+    // The interaction rail (issue #899, `torro_gui::widgets::interaction_rail`).
+    ("Because of the window height ({n})", "Wegen der Fensterhöhe hier ({n})"),
+    ("Rarely used", "Selten gebraucht"),
+    ("In other apps", "In anderen Apps"),
+    ("AI assistant", "KI-Assistent"),
+    ("Close AI assistant", "KI-Assistent schließen"),
+    ("{name}, {n} hidden", "{name}, {n} ausgeblendet"),
+    ("Fetch", "Abrufen"),
+    ("This mail", "Diese Mail"),
+    // A mail's state in "Mark ▸" (issue #899, E11), not the verb "Read".
+    ("state|Read", "Gelesen"),
 ];

@@ -87,7 +87,7 @@ use torro_gui::panel;
 use torro_gui::selectable::{self, Selectable};
 use torro_gui::source;
 use torro_gui::theme::{self, palette, size, space};
-use torro_gui::widgets::{self, Mark, MenuItem, MenuSection, RailGroup, RailItem, RowAction};
+use torro_gui::widgets::{self, AppMark, Mark, MenuItem, MenuSection, RailGroup, RailItem, RailSection, RowAction};
 use torro_gui::{datetime, style, typo};
 use torro_htmlview::{CidSource, Content, HtmlView, MAX_PICTURE_BYTES, Scheme, Web};
 use torro_inbox::InboxError;
@@ -3884,27 +3884,23 @@ fn command_body<'a>(
     anchors: &detail::Anchors,
 ) -> Element<'a, Message> {
     let line = || rule::horizontal(size::HAIRLINE).style(style::rule);
-    // The head lines up with the title, 16 from the panel's edges (`panel::inset`), and keeps clear of
-    // the floating rail as the mail does (issue #545: the rail covered the time at its end).
+    // The head lines up with the title, 16 from the panel's edges (`panel::inset`); the rail stands
+    // beside the panel since issue #899, so nothing covers its end.
     let room = (width - 2.0 * space::l()).max(0.0);
-    let clearance = (widgets::floating_rail_room() - space::l()).max(0.0);
-    let head = head_in(reading, entry, room, clearance, anchors);
+    let head = head_in(reading, entry, room, 0.0, anchors);
     let mut body = column![panel::inset(head)];
     // An entry keeps its properties (status, lane, source, time), as `detail::panel` shows them.
     if let Some(entry) = entry {
         // "Follow up" in the mail window's words (task E19.4).
         let properties = detail::properties(entry.item, reading.now, true);
-        // Clear of the floating rail, as the mail and the head (review of #467).
-        let section = widgets::prop_section(tr("Properties"), properties);
-        body = body.push(container(section).padding(Padding::new(0.0).right(widgets::floating_rail_room())));
+        body = body.push(widgets::prop_section(tr("Properties"), properties));
     }
     // A HTML mail starts right under the line, so its background meets it (issue #377).
     let gap = if html_filling(reading).is_some() { 0.0 } else { space::l() };
     let documents = reading.workflows.and_then(|state| crate::workflows::documents(state, reading.id));
     // Retrieved files are not MIME attachments. Scrolling this separate block with the mail keeps
-    // the fixed original-attachment footer and the floating action rail usable in low windows.
-    let letter = container(column(panel_letter(reading)).push(documents))
-        .padding(Padding::new(0.0).right(widgets::floating_rail_room()));
+    // the fixed original-attachment footer usable in low windows.
+    let letter = column(panel_letter(reading)).push(documents);
     body.spacing(space::l()).push(column![panel::bleed(line()), letter].spacing(gap)).into()
 }
 
@@ -4044,35 +4040,27 @@ pub struct ReaderEntry<'a> {
 pub fn reader<'a>(
     reading: Reading<'a>,
     entry: Option<ReaderEntry<'a>>,
-    rail: Element<'a, Message>,
     anchors: &detail::Anchors,
 ) -> Element<'a, Message> {
     let anchors = anchors.clone();
     let page = responsive(move |bounds| {
         let widths = reader_widths(bounds.width);
         let side = layout::panel_padding().left;
-        let clearance = (widgets::floating_rail_room() - head_padding().right).max(0.0);
-        let head =
-            container(head_in(&reading, entry, widths.head, clearance, &anchors)).width(Fill).padding(head_padding());
-        // Issue #456: the rail floats at the right edge; the head and the mail's text keep clear of it
-        // (issue #545).
-        let room = widgets::floating_rail_room();
-        let mail = container(reader_mail(&reading, reader_widths((bounds.width - room).max(0.0))))
-            .padding(Padding::new(0.0).right(room));
+        // The interaction rail stands beside the reader since issue #899: head and text keep no room
+        // for a rail over them any more.
+        let head = container(head_in(&reading, entry, widths.head, 0.0, &anchors)).width(Fill).padding(head_padding());
+        let mail = reader_mail(&reading, widths);
         let documents = reading.workflows.and_then(|state| crate::workflows::documents(state, reading.id));
-        let documents = documents.map(|block| container(block).padding(Padding::ZERO.right(room)));
         let page = column![head, rule::horizontal(size::HAIRLINE).style(style::rule), mail].push(documents);
         let page = scrollable(page)
             .direction(scrollable::Direction::Vertical(style::scrollbar()))
             .style(style::scrollable)
             .width(Fill)
             .height(Fill);
-        // The block keeps clear of the floating rail, as the mail's text: in a low window the rail
-        // would cover the last triangle or "Save all ▾" (issue #491).
-        let line = attachment_line(&reading, &anchors, (bounds.width - 2.0 * side - room).max(0.0), side, room);
+        let line = attachment_line(&reading, &anchors, (bounds.width - 2.0 * side).max(0.0), side, 0.0);
         column![page].push(line).into()
     });
-    widgets::with_floating_rail(page, rail)
+    page.into()
 }
 
 /// The padding around the reader's head: the page's above, a little less below, where the line under
@@ -4635,6 +4623,178 @@ pub fn action_groups<'a>(
             .at(&rail.more),
     ];
     groups.into_iter().filter(|group| !group.items.is_empty()).collect()
+}
+
+/// The app's tools in the interaction rail of the mail window (issue #899, concept section 3): "New
+/// email" with the pen (`compose`, off without a mail account) and "Fetch" (`Refresh`), whatever is
+/// chosen. "New email" stays longest (priority 1), "Fetch" goes into "More" first (4).
+pub fn rail_app_groups<'a>(compose: Option<Message>) -> Vec<RailGroup<'a, Message>> {
+    let new = RailItem::new(Icon::SquarePen, tr("New email"), "", compose);
+    let fetch = RailItem::new(Icon::RefreshCw, tr("Fetch"), "", Some(Message::Refresh));
+    vec![
+        RailGroup::new(Icon::SquarePen, tr("New email"), vec![new]).in_section(RailSection::App).priority(1),
+        RailGroup::new(Icon::RefreshCw, tr("Fetch"), vec![fetch]).in_section(RailSection::App).priority(4),
+    ]
+}
+
+/// The most cross-references the rail shows as buttons (concept section 5, rule 5); the rest stand in
+/// "More".
+const RAIL_ELSEWHERE: usize = 4;
+
+/// The groups of the interaction rail for the mail read (issue #899, concept section 3, symbol table
+/// "Mail"), each one button, and the rare items for "More":
+///
+/// - **Context:** Reply ▸ (Reply, Reply all, Forward; for a draft "Continue writing"), Archive ▸
+///   (everything of the former "File" but Follow up: Archive, the piles, "Move to …", Delete), Follow
+///   up ▸, Mark ▸ (Flagged and Read as check boxes, E11, then Category ▸ and Re-categorize), Save ▸,
+///   Mute ▸ – priorities 1, 1, 2, 2, 3, 4.
+/// - **In other apps:** each kind of action (issue #603) and "Save as contact", with the create icon
+///   and the colour of the app they lead to (E12), at most [`RAIL_ELSEWHERE`]; the first task and the
+///   first event priority 2, the others 3.
+/// - **More:** Display, Copy text, Copy sender address, Create filter…, the workflows, the
+///   cross-references beyond [`RAIL_ELSEWHERE`] and with `close` Close.
+///
+/// The anchors are those of [`action_groups`], so every menu and dialog hangs where it did; the context
+/// menu of the row keeps [`action_groups`].
+pub fn rail_groups<'a>(
+    reading: &Reading<'_>,
+    entry: Option<ReaderEntry<'_>>,
+    folders: &[Folder],
+    close: bool,
+    anchors: &detail::Anchors,
+) -> (Vec<RailGroup<'a, Message>>, Vec<RailItem<'a, Message>>) {
+    let rail = &anchors.rail;
+    let mail = |action: MailAction| Some(Message::Mail(action, reading.id.to_owned()));
+    let mut groups = Vec::new();
+    let reply = if reading.in_drafts {
+        let item = RailItem::new(Icon::SquarePen, tr("Continue writing"), "R", mail(MailAction::ContinueDraft));
+        RailGroup::new(Icon::SquarePen, tr("Continue writing"), vec![item.lead()])
+    } else {
+        let reply = vec![
+            RailItem::new(Icon::Reply, tr("Reply"), "R", mail(MailAction::Reply)).lead(),
+            RailItem::new(Icon::ReplyAll, tr("Reply all"), "", mail(MailAction::ReplyAll)),
+            RailItem::new(Icon::Forward, tr("Forward"), "F", mail(MailAction::Forward)),
+        ];
+        RailGroup::new(Icon::Reply, tr("Reply"), reply)
+    };
+    groups.push(reply.priority(1).at(&rail.reply));
+    // Follow up is a button of its own (concept section 3); the rest of "File" stands under Archive.
+    let (follow, file): (Vec<_>, Vec<_>) = file_items(reading, entry, folders, anchors)
+        .into_iter()
+        .partition(|item| matches!(item.on_press, Some(Message::AskSnooze(_))));
+    let only_delete = file.iter().all(|item| item.icon == Icon::Trash2);
+    let (icon, word) =
+        if only_delete { (Icon::Trash2, tr("Delete")) } else { (Icon::Archive, trc("action", "Archive")) };
+    groups.push(RailGroup::new(icon, word, file).priority(1).at(&rail.file));
+    // A follow-up that stood behind Archive as not a click of its own is one here.
+    let follow = follow.into_iter().map(|item| RailItem { danger: false, ..item }).collect();
+    groups.push(RailGroup::new(Icon::CalendarClock, trc("snooze", "Follow up"), follow).priority(2));
+    let flagged = reading.summary().is_some_and(|summary| summary.flags.contains(&Flag::Flagged));
+    let mark = RailGroup::new(Icon::Flag, tr("Mark"), rail_mark_items(reading, entry, anchors)).priority(2);
+    groups.push(if flagged { mark.tinted(reading.attention) } else { mark }.at(&rail.mark));
+    groups.push(RailGroup::new(Icon::Download, tr("Save"), save_items(reading, anchors)).priority(3).at(&rail.save));
+    let mute = if reading.in_drafts { Vec::new() } else { mute_items(reading, entry, anchors) };
+    groups.push(RailGroup::new(Icon::BellOff, tr("Mute"), mute).priority(4).at(&rail.mute));
+    // In other apps: the kinds of action, then "Save as contact".
+    let mut elsewhere = rail_elsewhere(reading, entry, anchors);
+    let rest = elsewhere.split_off(elsewhere.len().min(RAIL_ELSEWHERE));
+    groups.extend(elsewhere);
+    let mut more = display_items(reading);
+    more.extend(more_items(reading.view_tools(), filter_sender(reading), false));
+    more.extend(workflow_items(reading));
+    more.extend(rest.into_iter().flat_map(|group| group.items));
+    if close {
+        more.push(RailItem::new(Icon::X, tr("Close"), "Esc", Some(Message::CloseDetail)));
+    }
+    (groups, more)
+}
+
+/// The items of "Mark ▸" in the interaction rail (E11): "Flagged" and "Read" as check boxes – a click
+/// on the flag flags, as the icon says –, then "Category ▸" and, for an entry with a decision model,
+/// "Re-categorize". Nothing of the flags until they are known.
+fn rail_mark_items<'a>(
+    reading: &Reading<'_>,
+    entry: Option<ReaderEntry<'_>>,
+    anchors: &detail::Anchors,
+) -> Vec<RailItem<'a, Message>> {
+    let mail = |action: MailAction| Some(Message::Mail(action, reading.id.to_owned()));
+    let mut items = Vec::new();
+    if let Some(summary) = reading.summary() {
+        let flagged = summary.flags.contains(&Flag::Flagged);
+        let seen = summary.flags.contains(&Flag::Seen);
+        items.push(RailItem::new(Icon::Flag, tr("Flagged"), "", mail(MailAction::Flag(!flagged))).checked(flagged));
+        items
+            .push(RailItem::new(Icon::MailOpen, trc("state", "Read"), "", mail(MailAction::Read(!seen))).checked(seen));
+    }
+    match entry {
+        Some(ReaderEntry { item, .. }) if item.source.kind == torro_inbox::SourceKind::Mail => {
+            let category = Some(Message::AskCategory(item.id.clone()));
+            items.push(RailItem::new(Icon::Tag, tr("Category"), "", category).opens_menu().at(&anchors.category));
+            if reading.deciding {
+                let again = Some(Message::Reclassify(item.id.clone()));
+                items.push(RailItem::new(Icon::Sparkles, tr("Re-categorize"), "", again).accent());
+            }
+        }
+        Some(_) => {}
+        None => {
+            let category = Some(Message::AskMailCategory(reading.id.to_owned()));
+            items.push(RailItem::new(Icon::Tag, tr("Category"), "", category).opens_menu().at(&anchors.category));
+        }
+    }
+    items
+}
+
+/// The cross-references of the interaction rail (E12, section "In other apps"): each kind of action
+/// as a button of its own with the create icon of the app it leads to – a task's list, an event's
+/// calendar with a plus – and that app's colour, the first task and event with their keys, then
+/// "Save as contact" into Contacts. Only for an open mail; a further kind of a form takes its own icon,
+/// so no icon stands twice.
+fn rail_elsewhere<'a>(
+    reading: &Reading<'_>,
+    entry: Option<ReaderEntry<'_>>,
+    anchors: &detail::Anchors,
+) -> Vec<RailGroup<'a, Message>> {
+    let mut kinds = kinds_or_fallback(reading.kinds);
+    kinds.sort_by_key(|kind| kind.form != ActionForm::Task);
+    let (mut task, mut event) = (true, true);
+    let id = entry.map(|entry| entry.item.id.as_str());
+    let mut groups: Vec<RailGroup<'a, Message>> = kinds
+        .iter()
+        .map(|kind| {
+            let first = match kind.form {
+                ActionForm::Task => std::mem::take(&mut task),
+                ActionForm::Event => std::mem::take(&mut event),
+            };
+            let (key, anchor, form_icon, app) = match kind.form {
+                ActionForm::Task => ("T", &anchors.task, Icon::ListTodo, AppMark::Tasks),
+                ActionForm::Event => ("C", &anchors.event, Icon::CalendarPlus, AppMark::Calendar),
+            };
+            let icon = if first { form_icon } else { kind_icon(&kind.icon) };
+            let ask = Message::AskAction(id.map(str::to_owned), reading.id.to_owned(), kind.id.clone());
+            let word = asks(&kind_label(kind));
+            let item = RailItem::new(icon, word.clone(), if first { key } else { "" }, Some(ask));
+            let item = if first { item.at(anchor) } else { item };
+            RailGroup::new(icon, word, vec![item]).in_section(RailSection::Elsewhere).into_app(app).priority(if first {
+                2
+            } else {
+                3
+            })
+        })
+        .collect();
+    if let Some(contact) = contact_item(reading, id) {
+        let word = contact.label.to_string();
+        groups.push(
+            RailGroup::new(Icon::UserPlus, word, vec![RailItem { icon: Icon::UserPlus, ..contact }])
+                .in_section(RailSection::Elsewhere)
+                .into_app(AppMark::Contacts)
+                .priority(3),
+        );
+    }
+    // The dialogs of the kinds without an anchor of their own hang at the first cross-reference.
+    if let Some(first) = groups.first_mut() {
+        first.anchor = Some(anchors.rail.torro.clone());
+    }
+    groups
 }
 
 /// The items of the rail's group "File" ([`action_groups`]), in this order (task E19.4): Archive ·
@@ -9031,7 +9191,8 @@ mod tests {
     fn the_mail_windows_reader_and_panel_leave_the_actions_to_the_rail() {
         let source = include_str!("mail.rs");
         let reader = function_source(source, "reader");
-        assert!(reader.contains("with_floating_rail(page, rail)"), "the rail floats at the reader's right (#456)");
+        // Issue #899: the interaction rail stands at the window's edge, nothing lies over the reader.
+        assert!(!reader.contains("floating_rail"), "no rail floats over the reader any more");
         for name in ["reader", "sender_block", "command_body", "panel", "entry_panel", "panel_foot"] {
             let body = function_source(source, name);
             for part in [".bar(", "_button(", "segmented(", "view_controls("] {
@@ -9039,15 +9200,16 @@ mod tests {
             }
         }
         let command = function_source(source, "command_body");
-        for part in ["head_in(", "detail::properties(", "panel_letter(", "floating_rail_room()"] {
+        for part in ["head_in(", "detail::properties(", "panel_letter("] {
             assert!(command.contains(part), "{part}");
         }
+        assert!(!command.contains("floating_rail_room()"), "no room for a floating rail (#899)");
         assert!(
-            command.contains("head_in(reading, entry, room, clearance, anchors)"),
+            command.contains("head_in(reading, entry, room, 0.0, anchors)"),
             "the head, which has no subject (#457)"
         );
-        // Issue #545: every head keeps clear of the floating rail, in the panel and in the reader.
-        assert!(reader.contains("head_in(&reading, entry, widths.head, clearance, &anchors)"), "the reader's head too");
+        // Issue #899: no head keeps room for a floating rail any more, in the panel and in the reader.
+        assert!(reader.contains("head_in(&reading, entry, widths.head, 0.0, &anchors)"), "the reader's head too");
         let head_in = function_source(source, "head_in");
         assert!(!head_in.contains("{ clearance } else { 0.0 }"), "not only invitations keep clear");
         assert!(!command.contains("panel_standards") && !command.contains("header("), "none of the split");
@@ -9239,9 +9401,9 @@ mod tests {
                             }
                         }
                         let _ = body(&reading, Bars::Split, &anchors);
-                        let groups = action_groups(&reading, entry, &folders, true, &anchors);
-                        let rail = widgets::floating_rail(groups, None, Message::Rail);
-                        let _ = reader(reading, entry, rail, &anchors);
+                        let _ = action_groups(&reading, entry, &folders, true, &anchors);
+                        let _ = rail_groups(&reading, entry, &folders, true, &anchors);
+                        let _ = reader(reading, entry, &anchors);
                         // The reader's head, which it lays out only once it knows its width.
                         let _ = head(&reading, entry, 900.0);
                     }
