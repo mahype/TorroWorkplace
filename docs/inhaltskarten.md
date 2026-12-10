@@ -5,6 +5,13 @@ Stand: 2026-11-15. **Konzept (Planung #775); erste Welle gebaut (#784: #785, #78
 [„Vorschaukarten im Chat“](https://claude.ai/artifact/5BBebPFaWuBQ3oSPQq22yo). Jede Karte, die hier noch fehlt,
 wird ein eigenes Issue aus der Liste (Abschnitt „Reihenfolge“).
 
+Entwurf des Designers vom 26.11.2026 (drei Beispiellayouts, Grundlage ist Variante C, für Listen die Kurzform
+von A): [`konzept.md`](prototypes/inhaltskarten/konzept.md) beschreibt die Inhalte je Art und die Annahmen,
+[`variante.html`](prototypes/inhaltskarten/variante.html) zeigt eine Variante
+(`?v=a|b|c&theme=dunkel|hell&density=dicht|standard|luftig&w=460`),
+[`vergleich.html`](prototypes/inhaltskarten/vergleich.html) alle drei nebeneinander
+(`?theme=…&w=400&ids=mail,event,…`). Die gerenderten Ansichten liegen am PR zu #791.
+
 ## Ziel
 
 Bestimmte Inhalte bekommen im Chat eine eigene Darstellung statt nur Text oder Link, und zwar **überall
