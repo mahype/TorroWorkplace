@@ -7817,6 +7817,14 @@ impl Core {
                     }
                     // Nor what a person allowed the terminal for good (issue #754): commands and folders of theirs.
                     settings.tools.terminal.always.clear();
+                    // Nor an MCP server it may not see among the preview providers (issue #791, point 16 of
+                    // "Was nie nach außen geht"): `extensions.list_preview_providers` leaves such an entry out,
+                    // so the whole settings must not name it either.
+                    if let Some(kinds) = settings.preview_providers.as_mut() {
+                        for entry in kinds.iter_mut() {
+                            entry.providers.retain(|provider| sees_preview_provider(rights, provider));
+                        }
+                    }
                 }
                 Response::Settings { settings }
             }
@@ -16663,6 +16671,15 @@ fn sees_searxng(rights: &torro_ipc::api::Rights) -> bool {
     rights.reaches_tool(torro_core::settings::ToolId::Web) && rights.extensions_default.is_none()
 }
 
+/// Whether `rights` may see the preview provider `provider` (issue #791): an own renderer always, an MCP server
+/// only with a level for it, as `extensions.list_extensions` and `crate::previews::named` have it.
+fn sees_preview_provider(rights: &torro_ipc::api::Rights, provider: &str) -> bool {
+    match torro_core::previews::extension_of(provider) {
+        Some(id) => rights.extension(id) != torro_ipc::api::Level::NoAccess,
+        None => true,
+    }
+}
+
 /// Whether `request` is a command of the tool `files` (issue #304): `tools.list_folder`, `find_files`,
 /// `create_folder`, `copy_file`, `move_file`, `trash_file`.
 fn is_files_command(request: &Request) -> bool {
@@ -19667,6 +19684,60 @@ mod tests {
         core.settings.update_keeping_hidden(sent.clone()).expect("written");
         core.settings.update(sent).expect("written");
         assert_eq!(png(&kinds(core.handle(Request::ListPreviewProviders).await)), ["nextcloud", "core"], "kept");
+    }
+
+    /// Issue #791, point 16 of "Was nie nach außen geht": a client never learns of an MCP server it has no level
+    /// for, neither through `extensions.list_preview_providers` nor through the whole settings, while a client with
+    /// a level for it sees it on both ways. The app key sees it as entered.
+    #[tokio::test]
+    async fn a_client_sees_a_server_among_the_preview_providers_only_with_a_level_for_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (core, _) = extensions_core(dir.path());
+        crate::extensions::testing::artcraft_installed(&core.extensions, None);
+        let listed = |response: Response| match response {
+            Response::PreviewProviders { kinds, .. } => kinds
+                .into_iter()
+                .find(|kind| kind.kind == "image/png")
+                .map(|kind| kind.providers.into_iter().map(|provider| provider.id).collect::<Vec<_>>())
+                .unwrap_or_default(),
+            other => panic!("expected the preview providers, got {other:?}"),
+        };
+        let stored = |response: Response| match response {
+            Response::Settings { settings } => settings
+                .preview_providers
+                .unwrap_or_default()
+                .into_iter()
+                .find(|entry| entry.kind == "image/png")
+                .map(|entry| entry.providers)
+                .unwrap_or_default(),
+            other => panic!("expected the settings, got {other:?}"),
+        };
+        let enter = Request::SetPreviewProvider {
+            kind: "image/png".into(),
+            provider: Some("ext:wordcraft".into()),
+            position: None,
+            remove: false,
+        };
+        assert!(matches!(core.handle(enter).await, Response::Ok));
+        assert_eq!(listed(core.handle(Request::ListPreviewProviders).await), ["core", "nextcloud", "ext:wordcraft"]);
+        assert_eq!(stored(core.handle(Request::Settings).await), ["core", "nextcloud", "ext:wordcraft"]);
+
+        let mut allowed = RightsTemplate::ReadOnly.rights();
+        allowed.extensions.insert("wordcraft".into(), Level::Read);
+        let (_, inside) = client(&core, allowed).await;
+        assert_eq!(
+            listed(ask(&core, Some(&inside), Request::ListPreviewProviders).await),
+            ["core", "nextcloud", "ext:wordcraft"]
+        );
+        assert_eq!(stored(ask(&core, Some(&inside), Request::Settings).await), ["core", "nextcloud", "ext:wordcraft"]);
+
+        let (_, outsider) = client(&core, RightsTemplate::ReadOnly.rights()).await;
+        assert_eq!(listed(ask(&core, Some(&outsider), Request::ListPreviewProviders).await), ["core", "nextcloud"]);
+        assert_eq!(
+            stored(ask(&core, Some(&outsider), Request::Settings).await),
+            ["core", "nextcloud"],
+            "the whole settings must not name a server the client may not see"
+        );
     }
 
     /// Issue #225, point 9 of "Was nie nach außen geht": no client sets the PDF folder or a

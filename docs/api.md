@@ -163,7 +163,7 @@ Die Quelle für alle drei Wege ist der `Request`-Typ, ergänzt um einen **Katalo
 | `ai` | `list_models` ²¹, `list_assignments`, `find_local_servers` | | | `set_assignment`, `set_model_enabled` ²¹ |
 | `apps` | `list_apps`, `list_catalog`, `app_job`, `list_announcements` (#485) | `open_app` ¹³, `check_updates`, `cancel_app_job`, `dismiss_announcement` (#485) | | `uninstall_app`, `install_app` und `update_apps` (die letzten zwei **nur App-Schlüssel**, Punkt 11 unten, #411) |
 | `tools` ²² | `list_tools`, `web_search`, `fetch_page`, `list_search_providers` ²², `list_folder`, `find_files` | `create_pdf`, `open_file`, `save_file_as` (**nur App-Schlüssel**, Punkt 9 unten), `create_folder`, `copy_file`, `move_file` | `trash_file` | |
-| `extensions` ²⁵ | `list_extensions`, `get_extension`, `list_catalog`, `list_tools`, `read_logs` (**nur App-Schlüssel**, Punkt 10 unten) | `set_enabled` (einschalten **nur App-Schlüssel**) | `call_tool` (Zugriff des Werkzeugs, ²⁵) | `remove_extension`, `install_extension`, `confirm_tools`, `update_extension`, `set_secret`, `set_folder` (die letzten fünf **nur App-Schlüssel**) |
+| `extensions` ²⁵ | `list_extensions`, `get_extension`, `list_catalog`, `list_tools`, `list_preview_providers` (#791), `read_logs` (**nur App-Schlüssel**, Punkt 10 unten) | `set_enabled` (einschalten **nur App-Schlüssel**) | `call_tool` (Zugriff des Werkzeugs, ²⁵) | `remove_extension`, `install_extension`, `confirm_tools`, `update_extension`, `set_secret`, `set_folder`, `set_preview_provider` (die letzten sechs **nur App-Schlüssel**, das letzte Punkt 16 unten) |
 | `clients` | | | | `list_clients`, `create_client`, `update_client`, `new_key`, `remove_client`, `activity`, `detect_clients`, `connect_client`, `disconnect_client` (#538) (**nur App-Schlüssel**, siehe unten) |
 | `approvals` | `list_approvals`, `approval_status` | `ask_permission` ⁵ | | `decide_approval` (**nur App-Schlüssel**) |
 | `assistant` (Karten, #784) | `get_cards`, `get_card_picture` (Bild einer Link-Karte wie `chat.get_preview`: mit dem Recht „Bildinhalte“, nur für Karten, die `get_cards` dem Client zeigt; holt nichts Neues) | `show_items` (Treffer als Karten; nur Kennungen, die der Assistent in dieser Unterhaltung gelesen hat, höchstens 10, auch für Bots), `show_card` (**nur App-Schlüssel**, Punkt 14) | | |
@@ -1520,7 +1520,8 @@ Diese Liste ist abschließend. Alles andere muss es auf allen drei Wegen geben.
     File previews. Jeder Client bekommt `forbidden`, auch mit Admin-Rechten, und niemand wird um eine Freigabe
     gefragt. `settings.update_settings` lässt das gespeicherte `preview_providers`, wie es ist, auch beim
     App-Schlüssel. Lesen dürfen Agenten mit Leserecht in `extensions` (`extensions.list_preview_providers`, MCP
-    `extensions_list_preview_providers`); Server außerhalb ihrer Rechte sehen sie darin nicht. Grund: Ein Eintrag
+    `extensions_list_preview_providers`); Server außerhalb ihrer Rechte sehen sie darin nicht, und auch
+    `settings.get_settings` nennt einem Client einen solchen Server nicht unter `preview_providers`. Grund: Ein Eintrag
     entscheidet, wer welche Dateien zu sehen bekommt; ein Agent könnte sich sonst selbst zum Anbieter für fremde
     Dateien machen (wie die Freigaben in Punkt 3). Entschieden von Sven am 2026-11-25.
 
