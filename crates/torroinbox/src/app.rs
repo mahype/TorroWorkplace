@@ -3869,6 +3869,9 @@ pub struct App<S> {
     /// (issue #899, `]`), remembered in `ui.json`; `None` until they chose, then the rail starts by
     /// the window's width ([`interaction_rail::start_mode`]).
     actions: Option<RailMode>,
+    /// Whether rows wait below in the open card of the interaction rail at this index, as its last
+    /// scroll said ([`Message::RailScrolled`]); another card starts without it.
+    rail_scroll: Option<(usize, bool)>,
     /// The group whose icon the pointer came onto, and when: it opens once the pointer rested
     /// [`RAIL_DELAY`] there ([`Message::RailTick`]), unless it left before.
     rail_pending: Option<(usize, Instant)>,
@@ -4170,6 +4173,9 @@ pub enum Message {
     /// "Move to folder…" in the interaction rail's "Archive ▸" (issue #899, designer review K8): the
     /// folders of the mail's account, as the shortcut "move_to_folder" opens them.
     AskMoveMail(String),
+    /// The open card of the interaction rail scrolled (designer review of #899, N1): whether rows still
+    /// wait below, so "More – scroll" shows or goes.
+    RailScrolled(bool),
     /// The switch `panel-right` of the top row (issue #601): shows or hides the right column and
     /// remembers it for this window.
     ToggleRightColumn,
@@ -5534,6 +5540,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             ask_split: Split::default(),
             rail_open: None,
             actions: None,
+            rail_scroll: None,
             rail_pending: None,
             rail_left: None,
             staged_rail: None,
@@ -6753,6 +6760,11 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             }
             Message::ToggleAi => return self.toggle_ask(),
             Message::FetchMail => return self.fetch_mail(),
+            Message::RailScrolled(below) => {
+                if let Some(open) = self.rail_open {
+                    self.rail_scroll = Some((open, below));
+                }
+            }
             Message::AskMoveMail(id) => {
                 let task = self.ask_move(id);
                 // From the rail: its menu hangs at "Archive" (or "More"), as the rail's other menus.
@@ -15260,7 +15272,15 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
         let more = RailGroup::new(Icon::Ellipsis, tr("More"), more).at(&anchors.rail.more);
         let head = self.rail_head(class);
-        Some(interaction_rail::arrange(groups, more, self.size.height, class, self.rail_mode(class), head))
+        Some(interaction_rail::arrange(
+            groups,
+            more,
+            self.size.height,
+            class,
+            self.rail_mode(class),
+            head,
+            Message::Rail,
+        ))
     }
 
     /// How high the head of the interaction rail stands with its line: as high as the window's top row,
@@ -15356,17 +15376,20 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         );
         let more = || groups.iter().position(|group| group.section == widgets::RailSection::More);
         let elsewhere = widgets::RailSection::Elsewhere;
-        let found = groups.iter().position(|group| match menu {
-            Menu::Snooze | Menu::Pick => group.icon == Icon::CalendarClock,
-            Menu::Lane => group.icon == Icon::Archive,
-            Menu::SaveAll { rail: true } | Menu::SaveMail(_) => group.icon == Icon::Download,
-            Menu::Task => group.section == elsewhere && group.icon == Icon::ListTodo,
-            Menu::Event => group.section == elsewhere && group.icon == Icon::CalendarPlus,
-            Menu::Category => group.icon == Icon::Flag,
-            Menu::Hide | Menu::Mute | Menu::Unsubscribe => group.icon == Icon::BellOff,
-            // "Move to folder…" stands under Archive (designer review of #899, K8).
-            Menu::Move => group.icon == Icon::Archive,
-            _ => false,
+        let found = groups.iter().position(|group| {
+            !group.parked
+                && match menu {
+                    Menu::Snooze | Menu::Pick => group.icon == Icon::CalendarClock,
+                    Menu::Lane => group.icon == Icon::Archive,
+                    Menu::SaveAll { rail: true } | Menu::SaveMail(_) => group.icon == Icon::Download,
+                    Menu::Task => group.section == elsewhere && group.icon == Icon::ListTodo,
+                    Menu::Event => group.section == elsewhere && group.icon == Icon::CalendarPlus,
+                    Menu::Category => group.icon == Icon::Flag,
+                    Menu::Hide | Menu::Mute | Menu::Unsubscribe => group.icon == Icon::BellOff,
+                    // "Move to folder…" stands under Archive (designer review of #899, K8).
+                    Menu::Move => group.icon == Icon::Archive,
+                    _ => false,
+                }
         });
         // A button the window's height moved into "More" (or "Display", which stands there): "More" –
         // only while it holds such a button, so a menu from the panel lights nothing (review of #899).
@@ -15433,7 +15456,20 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         let group = self.interaction_groups(class, anchors)?.into_iter().nth(open)?;
         let anchor = group.anchor.clone().or_else(|| group.items.first().and_then(|item| item.anchor.clone()));
         let anchor = anchor.unwrap_or_default();
-        Some(interaction_rail::flyout(group, &anchor, Message::Rail(RailEvent::Close), class, self.rail_mode(class)))
+        // A low window rolls the card, with "More – scroll" while rows wait below (N1).
+        let scroll = widgets::FlyoutScroll {
+            max_height: (self.size.height - 2.0 * space::s()).max(0.0),
+            more_below: self.rail_scroll.filter(|(at, _)| *at == open).map(|(_, below)| below),
+            on_scroll: Message::RailScrolled,
+        };
+        Some(interaction_rail::flyout(
+            group,
+            &anchor,
+            Message::Rail(RailEvent::Close),
+            class,
+            self.rail_mode(class),
+            scroll,
+        ))
     }
 
     /// The entry the mail in the reader belongs to: the one in the panel; `None` for a folder's
@@ -18973,6 +19009,8 @@ fn closes_rail(message: &Message) -> bool {
             | Message::CopyAddress(_)
             | Message::CloseDetail
             | Message::ToggleMailDisplay
+            | Message::AskMoveMail(_)
+            | Message::FetchMail
     )
 }
 
@@ -29592,7 +29630,9 @@ mod tests {
         let anchors = detail::Anchors::default().with_rail();
         let more = {
             let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
-            assert!(groups.iter().all(|group| group.icon != Icon::Download), "Save is in More at 400 high");
+            // Parked after "More" (designer review, N1): not drawn, its row "Save ▸" in More.
+            let save = groups.iter().find(|group| group.icon == Icon::Download).expect("Save");
+            assert!(save.parked, "Save is in More at 400 high");
             let more = groups.iter().position(|group| group.section == widgets::RailSection::More);
             assert!(groups[more.expect("More")].hidden > 0);
             more

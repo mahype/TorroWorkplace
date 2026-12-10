@@ -10508,4 +10508,5 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     // A mail's state in "Mark ▸" (issue #899, E11), not the verb "Read".
     ("state|Read", "Gelesen"),
     ("Nothing more for this view", "Nichts weiter für diese Ansicht"),
+    ("More – scroll", "Weitere – scrollen"),
 ];

@@ -3676,6 +3676,17 @@ impl<'a> Reading<'a> {
         }
     }
 
+    /// The mail's flags as they are now (designer review of #899, N2): the list's entry, which follows
+    /// every change – "read" comes after the mail loaded –, else the loaded mail's headers, whose
+    /// flags are those of the moment it loaded. `None` until either is known.
+    pub fn flags(&self) -> Option<&'a [Flag]> {
+        let loaded = match self.loaded {
+            Some(Ok(mail)) => Some(&mail.summary),
+            _ => None,
+        };
+        self.summary.or(loaded).map(|summary| summary.flags.as_slice())
+    }
+
     /// The title of the panel: the subject.
     pub fn title(&self) -> String {
         self.summary().map_or_else(String::new, subject)
@@ -4599,7 +4610,7 @@ pub fn action_groups<'a>(
         RailGroup::new(Icon::Reply, tr("Reply"), reply)
     };
     // A flagged mail says so at the group's icon (finding 9), in the colour of the flag in its row.
-    let flagged = reading.summary().is_some_and(|summary| summary.flags.contains(&Flag::Flagged));
+    let flagged = reading.flags().is_some_and(|flags| flags.contains(&Flag::Flagged));
     let mark = RailGroup::new(Icon::Flag, tr("Mark"), mark_items(reading)).at(&rail.mark);
     let groups = [
         write.accent().at(&rail.reply),
@@ -4719,7 +4730,7 @@ pub fn rail_groups<'a>(
     // A follow-up that stood behind Archive as not a click of its own is one here.
     let follow = follow.into_iter().map(|item| RailItem { danger: false, ..item }).collect();
     groups.push(RailGroup::new(Icon::CalendarClock, trc("snooze", "Follow up"), follow).priority(2));
-    let flagged = reading.summary().is_some_and(|summary| summary.flags.contains(&Flag::Flagged));
+    let flagged = reading.flags().is_some_and(|flags| flags.contains(&Flag::Flagged));
     let mark = RailGroup::new(Icon::Flag, tr("Mark"), rail_mark_items(reading, entry, anchors)).priority(2);
     groups.push(if flagged { mark.tinted(reading.attention) } else { mark }.at(&rail.mark));
     groups.push(RailGroup::new(Icon::Download, tr("Save"), save_items(reading, anchors)).priority(3).at(&rail.save));
@@ -4749,9 +4760,9 @@ fn rail_mark_items<'a>(
 ) -> Vec<RailItem<'a, Message>> {
     let mail = |action: MailAction| Some(Message::Mail(action, reading.id.to_owned()));
     let mut items = Vec::new();
-    if let Some(summary) = reading.summary() {
-        let flagged = summary.flags.contains(&Flag::Flagged);
-        let seen = summary.flags.contains(&Flag::Seen);
+    if let Some(flags) = reading.flags() {
+        let flagged = flags.contains(&Flag::Flagged);
+        let seen = flags.contains(&Flag::Seen);
         items.push(RailItem::new(Icon::Flag, tr("Flagged"), "", mail(MailAction::Flag(!flagged))).checked(flagged));
         items
             .push(RailItem::new(Icon::MailOpen, trc("state", "Read"), "", mail(MailAction::Read(!seen))).checked(seen));
@@ -5155,11 +5166,11 @@ fn action_entries<'a>(
 /// The items of the rail's group "Mark" ([`action_groups`]): Flag or Unflag, Mark read or Mark
 /// unread – nothing until the mail's flags are known.
 fn mark_items<'a>(reading: &Reading<'_>) -> Vec<RailItem<'a, Message>> {
-    let Some(summary) = reading.summary() else { return Vec::new() };
+    let Some(flags) = reading.flags() else { return Vec::new() };
     let mail = |action: MailAction| Some(Message::Mail(action, reading.id.to_owned()));
-    let flagged = summary.flags.contains(&Flag::Flagged);
+    let flagged = flags.contains(&Flag::Flagged);
     let flag = if flagged { tr("Unflag") } else { tr("Flag") };
-    let seen = match summary.flags.contains(&Flag::Seen) {
+    let seen = match flags.contains(&Flag::Seen) {
         true => RailItem::new(Icon::Mail, tr("Mark unread"), "", mail(MailAction::Read(false))),
         false => RailItem::new(Icon::MailOpen, tr("Mark read"), "", mail(MailAction::Read(true))),
     };
@@ -8206,13 +8217,23 @@ mod tests {
             // (a click on the flag flags), then the category.
             let marks = &rail[3].items;
             assert_eq!(marks.iter().map(|i| i.checked.is_some()).collect::<Vec<_>>(), [true, true, false]);
-            let flags = &reading.summary().expect("headers").flags;
+            let flags = reading.flags().expect("headers");
             let (flagged, seen) = (flags.contains(&Flag::Flagged), flags.contains(&Flag::Seen));
             assert_eq!((marks[0].checked, marks[1].checked), (Some(flagged), Some(seen)));
             assert!(mail(marks[0].press(), MailAction::Flag(!flagged)), "the flag switches Flagged");
             assert!(mail(marks[1].press(), MailAction::Read(!seen)), "Read switches read");
             assert!(mail(rail[3].first_press(), MailAction::Flag(!flagged)), "a click on Mark flags");
             assert_eq!(marks[2].label, tr("Category"));
+            // Designer review of #899, N2: the boxes show the list's flags, which follow every change –
+            // the mail is marked read only after it loaded –, not those the loaded mail came with.
+            for now in [vec![Flag::Seen], vec![Flag::Flagged], Vec::new()] {
+                let mut listed = reading.summary().expect("headers").clone();
+                listed.flags = now.clone();
+                let current = Reading { summary: Some(&listed), ..*reading };
+                let marks = rail_mark_items(&current, entry, &anchors);
+                let state = (marks[0].checked, marks[1].checked);
+                assert_eq!(state, (Some(now.contains(&Flag::Flagged)), Some(now.contains(&Flag::Seen))), "{now:?}");
+            }
             // At most four cross-references (concept section 5, rule 5): the rest stand in More.
             let kind = |id: &str, form| ActionKind {
                 id: id.to_owned(),
