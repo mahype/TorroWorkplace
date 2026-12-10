@@ -15244,8 +15244,11 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         if self.launch.kind != Kind::Mail || self.settings.is_some() || self.focusing().is_some() {
             return None;
         }
-        let compose = (!self.folders.is_empty()).then_some(Message::Switcher(Switcher::New));
-        let mut groups = mail::rail_app_groups(compose);
+        // Without a mail account there is nothing to write from or to fetch: both off (K1).
+        let account = !self.folders.is_empty();
+        let compose = account.then_some(Message::Switcher(Switcher::New));
+        let fetch = account.then_some(Message::FetchMail);
+        let mut groups = mail::rail_app_groups(compose, fetch);
         let mut more = Vec::new();
         if let Some(reading) = self.reading().filter(|_| self.panel_open())
             && (self.view.is_mail() || self.reader_entry().is_some())
@@ -15260,12 +15263,12 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         Some(interaction_rail::arrange(groups, more, self.size.height, class, self.rail_mode(class), head))
     }
 
-    /// How high the head of the interaction rail stands with its line: the window's top row and its
-    /// line, so the rail's line runs level with the content's (designer review of #899, K2); none
+    /// How high the head of the interaction rail stands with its line: as high as the window's top row,
+    /// whose height holds its line too, so both lines run level (designer review of #899, K2); none
     /// below the wide window, which has no head.
     fn rail_head(&self, class: SizeClass) -> f32 {
         match class {
-            SizeClass::Wide => shell::top_row_height(self.zoom.factor()) + size::HAIRLINE,
+            SizeClass::Wide => shell::top_row_height(self.zoom.factor()),
             _ => 0.0,
         }
     }
@@ -29433,6 +29436,33 @@ mod tests {
         let _ = app.update(Message::Rail(RailEvent::Open(5)));
         assert_eq!((app.rail_open, app.rail_pending), (Some(5), None), "a click opens now");
         let _ = app.view();
+    }
+
+    /// Designer review of #899: the rail's head is as high as the top row, so the lines run level (K2);
+    /// without a mail account New email and Fetch are off (K1); "Move to folder…" under Archive opens
+    /// the folders at the rail, Archive standing chosen (K8).
+    #[test]
+    fn the_rail_heads_level_offs_and_moves() {
+        let mut app = mail_window(Density::Compact, &["--open", "suggestions"]);
+        let _ = app.update(Message::Resized(WIDE));
+        assert_eq!(app.rail_head(SizeClass::Wide), shell::top_row_height(app.zoom.factor()), "K2");
+        assert_eq!(app.rail_head(SizeClass::Medium), 0.0, "no head below the wide window");
+        deliver_letter(&mut app, "m:w2");
+        let anchors = detail::Anchors::default().with_rail();
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        assert!(matches!(groups[1].items[0].on_press, Some(Message::FetchMail)), "Fetch fetches");
+        let archive = groups.iter().position(|group| group.icon == Icon::Archive).expect("Archive");
+        let move_to = groups[archive].items.iter().find(|item| item.icon == Icon::Folder).expect("Move to folder…");
+        let ask = move_to.on_press.clone().expect("on");
+        let _ = app.update(ask);
+        assert_eq!((app.menu, app.menu_from_panel()), (Some(Menu::Move), true), "at the rail");
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        assert_eq!(app.rail_active(&groups), Some(archive), "Archive stands chosen");
+        let _ = app.view();
+        // No mail account: nothing to write or fetch.
+        app.folders.clear();
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        assert!(groups[0].items[0].on_press.is_none() && groups[1].items[0].on_press.is_none(), "K1");
     }
 
     /// Designer review of #899, P2: below 1280 the list is 364 wide by default, so the reader keeps a

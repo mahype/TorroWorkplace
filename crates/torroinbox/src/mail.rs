@@ -4627,12 +4627,11 @@ pub fn action_groups<'a>(
 /// The app's tools in the interaction rail of the mail window (issue #899, concept section 3): "New
 /// email" with the pen (`compose`, off without a mail account) and "Fetch" (`Refresh`), whatever is
 /// chosen. "New email" stays longest (priority 1), "Fetch" goes into "More" first (4).
-pub fn rail_app_groups<'a>(compose: Option<Message>) -> Vec<RailGroup<'a, Message>> {
+pub fn rail_app_groups<'a>(compose: Option<Message>, fetch: Option<Message>) -> Vec<RailGroup<'a, Message>> {
     // Their keys as the system's preset has them (⌘N on macOS, Ctrl+N elsewhere), shown expanded and
     // in the tooltip (designer review of #899, K4).
     let new = RailItem::new(Icon::SquarePen, tr("New email"), shortcut_hint(ShortcutKey::NewMail), compose);
-    let fetch =
-        RailItem::new(Icon::RefreshCw, tr("Fetch"), shortcut_hint(ShortcutKey::Fetch), Some(Message::FetchMail));
+    let fetch = RailItem::new(Icon::RefreshCw, tr("Fetch"), shortcut_hint(ShortcutKey::Fetch), fetch);
     vec![
         RailGroup::new(Icon::SquarePen, tr("New email"), vec![new]).in_section(RailSection::App).priority(1),
         RailGroup::new(Icon::RefreshCw, tr("Fetch"), vec![fetch]).in_section(RailSection::App).priority(4),

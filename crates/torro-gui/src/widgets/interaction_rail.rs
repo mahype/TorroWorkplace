@@ -362,17 +362,7 @@ fn button_of<'a, M: Clone + 'a>(
     let (press, single) = click(&group, at, on_event);
     // A single item speaks with its own words and key; a group with its title and the key of the
     // item its click does; "More" with no key, as its click only opens its card.
-    let (word, key) = match group.items.first() {
-        // "…" where a choice or a dialog follows (designer review, K5): Follow up…, Mute…, Task….
-        Some(item) if single && item.opens_menu && !item.label.ends_with('…') => {
-            (format!("{}…", item.label), if press.is_some() { item.key } else { "" })
-        }
-        Some(item) if single => (item.label.to_string(), if press.is_some() { item.key } else { "" }),
-        Some(item) if !is_more && item.on_press.is_some() && !item.danger && !group.card => {
-            (group.label.to_string(), item.key)
-        }
-        _ => (group.label.to_string(), ""),
-    };
+    let (word, key) = words(&group, single, press.is_some());
     let hidden = if is_more { group.hidden } else { 0 };
     let off = press.is_none();
     let face = face(group.icon, group.tint, group.app, hidden, column, size::rail_button(), !off);
@@ -404,6 +394,24 @@ fn button_of<'a, M: Clone + 'a>(
         .clone()
         .or_else(|| if single { group.items.first().and_then(|item| item.anchor.clone()) } else { None });
     anchored_if(anchor.as_ref(), button)
+}
+
+/// The words and key of the button of `group`: a single item speaks with its own, ending in "…" where
+/// a choice or a dialog follows (designer review of #899, K5: Follow up…, Mute…, Task…); a group with
+/// its title and the key of the item its click does; "More" with no key, as its click only opens its
+/// card. No key while the button is off (`on` false).
+fn words<M>(group: &RailGroup<'_, M>, single: bool, on: bool) -> (String, &'static str) {
+    let is_more = group.section == RailSection::More;
+    match group.items.first() {
+        Some(item) if single && item.opens_menu && !item.label.ends_with('…') => {
+            (format!("{}…", item.label), if on { item.key } else { "" })
+        }
+        Some(item) if single => (item.label.to_string(), if on { item.key } else { "" }),
+        Some(item) if !is_more && item.on_press.is_some() && !item.danger && !group.card => {
+            (group.label.to_string(), item.key)
+        }
+        _ => (group.label.to_string(), ""),
+    }
 }
 
 /// What a click on the button of `group` (at `at`) sends, and whether the button stands for a single
@@ -495,7 +503,7 @@ fn hidden_badge<'a, M: 'a>(hidden: usize, column: f32) -> Element<'a, M> {
     container(pill)
         .width(column)
         .align_right(column)
-        .padding(Padding::ZERO.top(space::xs()).right(badge_inset(column)))
+        .padding(Padding::ZERO.top(space::xs()).right(badge_inset()))
         .into()
 }
 
@@ -508,7 +516,7 @@ fn badge_fill(p: &Palette) -> Color {
 /// How far the badge "+n" keeps from the window's edge: the line and [`space::m()`] (13 in the
 /// standard design), as far as the rail's other content keeps – at the icon's top right in every
 /// width of the rail (designer review, P1).
-fn badge_inset(_column: f32) -> f32 {
+fn badge_inset() -> f32 {
     space::m() + LINE
 }
 
@@ -737,13 +745,35 @@ mod tests {
         }
     }
 
+    /// Designer review of #899, K5: a single item that opens a choice ends in "…", one that acts at once
+    /// and one already ending in "…" keep their words; "More" shows no key.
+    #[test]
+    fn a_button_that_opens_a_choice_ends_in_an_ellipsis() {
+        let follow = RailItem::new(Icon::CalendarClock, "Follow up", "S", Some(Msg::Go)).opens_menu();
+        let follow = RailGroup::new(Icon::CalendarClock, "Follow up", vec![follow]);
+        assert_eq!(words(&follow, true, true), ("Follow up…".to_owned(), "S"));
+        let task =
+            RailGroup::new(Icon::ListTodo, "Task…", vec![RailItem::new(Icon::ListTodo, "Task…", "T", Some(Msg::Go))]);
+        assert_eq!(words(&task, true, true), ("Task…".to_owned(), "T"));
+        assert_eq!(words(&group("Fetch", RailSection::App, 4), true, false), ("Fetch".to_owned(), ""));
+        let more = RailGroup::new(Icon::Ellipsis, "More", vec![RailItem::new(Icon::Copy, "Copy", "C", Some(Msg::Go))])
+            .in_section(RailSection::More);
+        assert_eq!(words(&more, false, true), ("More".to_owned(), ""));
+    }
+
     /// Designer review of #899, P1: "+n" keeps at least 13 from the window's edge in every class and
     /// stands on a neutral surface plainly lighter than the rail, not in the accent.
     #[test]
     fn the_hidden_count_is_a_neutral_badge_clear_of_the_edge() {
+        // In from the edge as far as the rail's other content, its right end right of the icon's
+        // centre – at the icon's top right in both widths – and above the dots in the icon's middle.
+        assert_eq!(badge_inset(), 13.0);
         for class in [SizeClass::Wide, SizeClass::Narrow] {
-            assert!(badge_inset(column_width(class)) >= space::m() + LINE, "{class:?}");
+            let column = column_width(class);
+            assert!(column - badge_inset() > column / 2.0, "{class:?}: at the icon's right");
         }
+        let bottom = space::xs() + typo::line_height(typo::micro());
+        assert!(bottom < size::rail_button() / 2.0, "the pill ends above the dots");
         let theme = theme::theme();
         let p = palette(&theme);
         assert_ne!(badge_fill(&p), p.accent);
