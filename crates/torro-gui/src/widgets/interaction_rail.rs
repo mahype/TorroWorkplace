@@ -352,12 +352,7 @@ fn button_of<'a, M: Clone + 'a>(
     on_event: fn(RailEvent) -> M,
 ) -> Element<'a, M> {
     let is_more = group.section == RailSection::More;
-    let single = group.items.len() == 1 && !group.card && !is_more;
-    let press = match is_more {
-        // "More" opens its card on a click, off while it holds nothing.
-        true => (!group.items.is_empty()).then(|| on_event(RailEvent::Open(at))),
-        false => group.first_press().or_else(|| (!single).then(|| on_event(RailEvent::Open(at)))),
-    };
+    let (press, single) = click(&group, at, on_event);
     let on = press.is_some() && (is_more || group.items.iter().any(|item| item.on_press.is_some()));
     // A single item speaks with its own words and key; a group with its title.
     let (word, key) = match group.items.first() {
@@ -392,6 +387,21 @@ fn button_of<'a, M: Clone + 'a>(
         .clone()
         .or_else(|| if single { group.items.first().and_then(|item| item.anchor.clone()) } else { None });
     anchored_if(anchor.as_ref(), button)
+}
+
+/// What a click on the button of `group` (at `at`) sends, and whether the button stands for a single
+/// item – a tooltip and its item's words instead of a card under the pointer. "More" opens its card,
+/// off while it holds nothing; a group sends its [`RailGroup::first_press`], else opens its card. A
+/// single item that cannot be taken back (Delete of a draft, only "Unsubscribe…") is no click of
+/// its own and opens its card too (PR review of #899).
+fn click<M: Clone>(group: &RailGroup<'_, M>, at: usize, on_event: fn(RailEvent) -> M) -> (Option<M>, bool) {
+    let open = || on_event(RailEvent::Open(at));
+    if group.section == RailSection::More {
+        return ((!group.items.is_empty()).then(open), false);
+    }
+    let first = group.first_press();
+    let single = group.items.len() == 1 && !group.card && first.is_some();
+    (first.or_else(|| Some(open())), single)
 }
 
 /// The words of a tooltip: `word`, then the key as [`kbd`].
@@ -544,6 +554,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq)]
     enum Msg {
         Go,
+        Rail(RailEvent),
     }
 
     fn group(name: &'static str, section: RailSection, priority: u8) -> RailGroup<'static, Msg> {
@@ -654,6 +665,22 @@ mod tests {
         assert_eq!(rest, Some(Background::Color(p.accent)));
         assert_ne!(hover, rest);
         assert_ne!(open, hover);
+    }
+
+    /// PR review of #899: a button whose one item cannot be taken back (Delete of a draft) is no dead
+    /// button – a click opens its card, as for a group.
+    #[test]
+    fn a_dangerous_single_item_opens_its_card() {
+        let delete = RailItem::new(Icon::Trash2, "Delete", "#", Some(Msg::Go)).danger();
+        let draft = RailGroup::new(Icon::Trash2, "Delete", vec![delete]);
+        assert!(draft.first_press().is_none());
+        let more = RailGroup::new(Icon::Ellipsis, "More", Vec::new());
+        let groups = arrange(vec![draft], more, 900.0, SizeClass::Wide, RailMode::Collapsed, true);
+        assert_eq!(click(&groups[0], 0, Msg::Rail), (Some(Msg::Rail(RailEvent::Open(0))), false));
+        // An empty "More" is off; a single item that goes is a click of its own.
+        assert_eq!(click(&groups[1], 1, Msg::Rail), (None, false));
+        let fetch = group("Fetch", RailSection::App, 4);
+        assert_eq!(click(&fetch, 0, Msg::Rail), (Some(Msg::Go), true));
     }
 
     /// Everything draws: collapsed and expanded, with a hidden count and a cross-reference.

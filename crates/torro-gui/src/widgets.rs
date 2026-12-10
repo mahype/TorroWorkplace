@@ -4397,7 +4397,9 @@ pub(crate) fn rail_flyout_in<'a, M: Clone + 'a>(
     };
     let mut list = column![];
     if overflow > 0 {
-        list = list.push(heading(trf("Because of the window height ({n})", &[("n", &overflow)])));
+        // As many as "+n" at the button says: the buttons the height left out (PR review of #899).
+        let hidden = group.hidden.max(1);
+        list = list.push(heading(trf("Because of the window height ({n})", &[("n", &hidden)])));
     } else {
         list = list.push(heading(group.label.to_string()));
     }
