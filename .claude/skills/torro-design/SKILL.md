@@ -141,7 +141,7 @@ aus einem Guss wirkt:
   Leiste. Die **Mail-Zeile** hat zwei Zeilen (Absender · Büroklammer · Zeit, Betreff · Markierungen), Tagesköpfe
   und vorn den Kreis des Absenders (`widgets::sender_circle`, Farbe aus `Palette::sender` über die Adresse). Die **Anhänge**
   stehen unter der Mail, nicht im Kopf (#491): breit als Kacheln (`widgets::split_file_chip`) in einem Block unten im
-  Leser, mit Abstand zur schwebenden Leiste, mittel und schmal als Zeilen im festen Fuß des Paneels.
+  Leser, mittel und schmal als Zeilen im festen Fuß des Paneels.
 - **Eigenschaften-Spalte** 300 breit (Standard, ziehbar) rechts (Linear „Properties“): Gruppen mit `typo::caption()`-Titel in
   `TEXT_3`, Zeilen 32 mit Icon und Wert.
 - **Kleiner werden** in dieser Reihenfolge, nie etwas Funktion verlieren: (1) Seitenleiste ins Menü
@@ -263,7 +263,8 @@ aus einem Guss wirkt:
 | `size::props()` | 300 | Eigenschaften-Spalte (Standard, ziehbar) |
 | `size::panel()` | 400 | Seitenpaneel für Details (`torro_gui::panel`): Breit daneben, in Schmal darüber in voller Höhe (die Aufgaben-App zeigt ihr Detail auch in Mittel daneben, Abschnitt 6) |
 | `shell::rail()` = `size::rail()` | 60 | Eingeklappte Seitenleiste (Leiste, nur Icons) und eingeklappte Aktionsleiste der Mail; mindestens `control_lg()` |
-| `size::rail_wide()` | 248 | Ausgeklappte Aktionsleiste (`RailMode::Expanded`); das Mail-Fenster nutzt seit #456 die schwebende Leiste |
+| `size::rail_wide()` | 248 | Ausgeklappte Interaktionsleiste (`RailMode::Expanded`, #899) |
+| `size::rail_compact()` / `size::rail_button()` | 48 / 44 | Interaktionsleiste in Schmal, Mini und Leiste / Höhe ihrer Knöpfe (#899); abgeleitet aus `control_lg()` und `space`, folgen den Stufen (Dense 42 / 40, Comfort 54 / 48) |
 | `size::reading_max()` | 600 | Lesespalte: so breit steht der Text einer Mail höchstens im Leser (in allen Stufen) |
 | `size::list()` / `size::list_medium()` | 440 / 364 | Liste neben dem Detail (Breit / Mittel) |
 | `size::hour()` | 48 | Stundenhöhe im Kalender, Zeitachse 52 (Schmal 44) |
@@ -449,36 +450,14 @@ ist kein Knopf: Geklickt wird die Zeile, geändert wird über ihr Menü.
   App gemerkte Wahl (`ui_state::save_actions_task`), ohne Wahl ab 1680 offen. Behielte die Lesespalte neben der
   ausgeklappten Leiste weniger als 360, legt sie sich mit Schatten über den Inhalt. Anschauen:
   `cargo run -p torro-gui --example gallery -- --mailbar`.
-- **Aktionsleiste der Mail** (E14, bis #899 das Mail-Fenster, jetzt durch die Interaktionsleiste ersetzt; die Gruppen
-  bleiben das Kontextmenü der Zeile; Entwurf
-  `docs/prototypes/inbox/mail-aktionsleiste.html#d`): Alles, was man mit der geöffneten Mail tun kann, steht in
-  **einer Leiste, die seit #456 über der Mail schwebt** (`widgets::floating_rail`, Entwurf
-  `docs/prototypes/mail-layout/`): eine Karte im Menü-Stil mit Schatten, Radius `lg`, senkrecht mittig, `space::s()`
-  vom rechten Rand des Lesers bzw. Paneels (`widgets::with_floating_rail`, `Panel::floating`); der Text der Mail hält
-  `widgets::floating_rail_room()` Abstand, ebenso ihr Kopf (#545). Die Liste hat keine Knöpfe. Gruppen
-  (`widgets::RailGroup`) in fester Reihenfolge Reply · File · Torro · Mark · Save, unten abgesetzt Mute · Display ·
-  More (`RailGroup::foot`), jede nur mit dem, was für die Mail geht; was gerade nicht geht, steht aus (`RailItem` ohne
-  Nachricht, 40 %, ohne `kbd`). **Feste Gruppen-Icons** (Reply, Check, ListTodo, Flag, Save, BellOff, Ellipsis), egal
-  was das erste Item ist. **Save** (#501, Diskette): „Save as PDF“ und „Save as image“ öffnen je ein Menü (Downloads,
-  Save as…, Ablageziele mit Pfad), „Save attachments (n)“ das Menü von „Save all“; eine Zeile, die ein Menü öffnet,
-  endet statt `kbd` mit einem Chevron 12 in `TEXT_3` (`RailItem::opens_menu`). Im Kontextmenü der Liste stehen die
-  beiden Formate als ein „Save mail as ▸“ (`mail::context_groups`), ein Untermenü mit den Formaten, jedes mit seinen
-  Wegen und Ablagezielen als Untermenü (#906). **Reply** ist die Hauptgruppe (`RailGroup::accent`): eingeklappt eine gefüllte rote Fläche wie
-  der Primärknopf, Icon in `on_accent`; ausgeklappt und im Klappfeld rotes Icon und Wort „Reply“ kräftig
-  (`RailItem::lead`, `typo::body_strong()` in `TEXT`). KI-Sparkles nur als Icon in der Akzentfarbe
-  (`RailItem::accent`). Ein Klick aufs Gruppen-Icon tut das erste Item, das geht – **nie ein destruktives**
-  (`RailItem::danger`, Delete): ist es das, öffnet der Klick das Klappfeld. Mark zeigt eine markierte Mail am Icon
-  (`RailGroup::tinted`, `attention`). More beginnt mit Copy text (ein Klick auf „…“ kopiert).
-  Ein Icon je Gruppe (`size::control_lg()`, `space::xs()` Abstand); `SELECTED`, solange ihr Klappfeld, ein Menü/Dialog
-  ihrer Items oder ihre Karte offen ist. Das Klappfeld (`widgets::rail_flyout`) öffnet erst, wenn der Zeiger **ca.
-  150 ms** auf dem Icon ruht (die App hält Zeitpunkt und Timer, `widgets::RailEvent`); von einem offenen Feld zur
-  Nachbargruppe sofort; Verlassen schließt sofort. Es liegt links neben dem Icon, für alle Gruppen gleich breit
-  (`size::sidebar()`), Fläche und Rand wie ein Menü, Gruppenname als Abschnittstitel, Zeilen 30 mit Icon, Wort und
-  `kbd`; die Zeile, die ein Klick aufs Icon auslöst, steht hervorgehoben. **Display** (`RailGroup::card`, Icon
-  `contrast`) öffnet kein Klappfeld, sondern per Klick die Karte „Display“ (HTML/Text, Light/Dark/As app; die Wahl ist
-  die Einstellung `mail_view` bzw. `mail_appearance`), sein Name steht im Tooltip. Die ausgeklappte Leiste
-  (`RailMode::Expanded`), ihr Umschalter und die Taste `]` gibt es im Mail-Fenster nicht mehr. Einladungen (Accept,
-  Maybe, Decline) bleiben als Karte im Kopf der Mail. Anschauen: `cargo run -p torro-gui --example gallery -- --mailbar` (dazu `--light`, `--design comfort`, `--design dense`).
+- **Aktionsleiste der Mail** (E14, #456; **seit #899 im Mail-Fenster durch die Interaktionsleiste ersetzt**, oben): Ihre
+  Gruppen (`mail::action_groups`: Reply · File · Torro · Mark · Save · Mute · Display · More) bleiben das Kontextmenü der
+  Zeile (`widgets::rail_context_menu`, `rail_cascade_menu`). Regeln, die in die Interaktionsleiste übergehen: was gerade
+  nicht geht, steht aus (`RailItem` ohne Nachricht, 40 %, ohne `kbd`); ein Klick tut das erste Item, das geht, **nie ein
+  destruktives** (`RailItem::danger`) – dann öffnet er das Klappfeld; eine Zeile, die ein Menü öffnet, endet mit einem
+  Chevron (`RailItem::opens_menu`); das Klappfeld öffnet, wenn der Zeiger ca. 150 ms ruht (`widgets::RailEvent`), von
+  einem offenen Feld zum Nachbarn sofort. Die schwebende Karte (`widgets::floating_rail`, `with_floating_rail`,
+  `Panel::floating`) nutzt kein Fenster mehr. Einladungen (Accept, Maybe, Decline) bleiben als Karte im Kopf der Mail.
 - **Befehlsleiste und Leiste der Zeile** (E11.1, **mit #241 entfernt**): Die Befehlsleiste oben im Leser
   (`widgets::command_bar` mit `command_split`, `command_cell`, `command_more`, `command_words`), die Leiste der
   gewählten Zeile (`widgets::row_strip`, `row_strip_words`), die Torro-Pillen (`widgets::pill_button`) und der versenkte
