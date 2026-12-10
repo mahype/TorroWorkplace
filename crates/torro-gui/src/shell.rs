@@ -389,39 +389,38 @@ impl<'a, M: Clone + 'a> From<Shell<'a, M>> for Element<'a, M> {
             Some(top) => (None, Some((top, header))),
             None => (Some(header_box(class, header)), None),
         };
-        let mut layers = Vec::new();
         let rail = rail.filter(|_| matches!(class, SizeClass::Wide | SizeClass::Medium));
         // The top row's part over the sidebar: as wide as the expanded sidebar beside the content.
         let lead = (class == SizeClass::Wide && rail.is_none())
             .then(|| side.as_ref().map_or(size::sidebar(), |side| side.width));
-        if class == SizeClass::Wide {
+        // The window, and the drawer over it while it is open.
+        let (base, over) = if class == SizeClass::Wide {
             match rail {
                 Some(rail) => {
-                    layers.push(resizable(inset_window(rail, self::rail(), header, body, props, false), side, false));
+                    (resizable(inset_window(rail, self::rail(), header, body, props, false), side, false), None)
                 }
                 None => {
                     let width = side.as_ref().map_or(size::sidebar(), |side| side.width);
                     let dragging = side.as_ref().is_some_and(|side| side.dragging);
-                    layers.push(resizable(inset_window(sidebar, width, header, body, props, dragging), side, true));
+                    (resizable(inset_window(sidebar, width, header, body, props, dragging), side, true), None)
                 }
             }
         } else if let Some(rail) = rail {
-            layers.push(resizable(inset_window(rail, self::rail(), header, body, props, false), side, false));
-            if let Some(on_dismiss) = on_dismiss {
-                layers.push(drawer(sidebar, on_dismiss));
-            }
+            let base = resizable(inset_window(rail, self::rail(), header, body, props, false), side, false);
+            (base, on_dismiss.map(|on_dismiss| drawer(sidebar, on_dismiss)))
         } else {
             let window = container(column(header).push(container(body).width(Fill).height(Fill)))
                 .width(Fill)
                 .height(Fill)
                 .style(style::container::panel_flush);
-            layers.push(window.into());
-            if let Some(on_dismiss) = on_dismiss {
-                layers.push(drawer(sidebar, on_dismiss));
-            }
-        }
-        layers.extend(overlay);
-        let window = if layers.len() == 1 { layers.remove(0) } else { stack(layers).into() };
+            (window.into(), on_dismiss.map(|on_dismiss| drawer(sidebar, on_dismiss)))
+        };
+        // Always three layers – the window, the drawer, the overlay –, each in its place also while
+        // it is empty: were the window returned alone without a layer over it, a menu, a panel over
+        // the list or a floating button that comes or goes would move it in the widget tree, and
+        // Iced would build it anew – a text field typed into loses the keyboard (issue #1033).
+        let empty = || Element::from(blank());
+        let window = stack![base, over.unwrap_or_else(empty), overlay.unwrap_or_else(empty)].into();
         match top {
             Some((top, header)) => with_top_row(window, top, header, class, lead),
             None => window,
