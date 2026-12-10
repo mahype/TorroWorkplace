@@ -1,5 +1,9 @@
 # Aufgaben: Send to
 
+> **Entwurf, nicht mit `main` abgeglichen** (Abweichungen in
+> [PR #1049](https://github.com/mahype/TorroWorkplace/pull/1049)). Nur Bestandsaufnahme; maßgeblich ist der Plan auf
+> Issue [#260](https://github.com/mahype/TorroWorkplace/issues/260).
+
 Konzept: [send-to.md](../send-to.md). **Planungsstand 2026-10-20; keine Aufgabe begonnen.**
 Die Reihenfolge vermeidet, dass Apps verschiedene Übergabewege erfinden. Jede Aufgabe mit
 Request-Änderung umfasst Katalog, API-Referenz, MCP und Rechteprüfung; jede Oberfläche nutzt

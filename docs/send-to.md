@@ -1,5 +1,10 @@
 # Send to: Inhalte zwischen Komponenten übergeben
 
+> **Entwurf, nicht mit `main` abgeglichen.** Der Text ist vom 2026-10-20 und älter als #605, #643 und #664.
+> Aussagen über den vorhandenen Code (vor allem „Vorhandene Grundlage“) und über die Datenregel sind teils überholt.
+> Die bekannten Abweichungen stehen in [PR #1049](https://github.com/mahype/TorroWorkplace/pull/1049); maßgeblich ist
+> der Plan auf Issue [#260](https://github.com/mahype/TorroWorkplace/issues/260).
+
 Stand: 2026-10-20. **Vorschlag zur Abstimmung, noch keine Implementierung.** Umsetzungsfolge:
 [tasks/send-to.md](tasks/send-to.md). Das bestehende [Teilen-Konzept](teilen.md) ist der Ausgangspunkt;
 dieser Plan erweitert es um freie Texte, Mail, Anhänge, Assistenten, Bots und externe Clients.
