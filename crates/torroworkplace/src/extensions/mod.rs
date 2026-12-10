@@ -1348,7 +1348,8 @@ fn changed_meanwhile() -> Response {
 }
 
 /// Whether `reach` sees the server `id` at all: the app key every one, a client only one it has a level for.
-fn sees(reach: Reach<'_>, id: &str) -> bool {
+/// Says nothing about whether a server of that id is installed; `Extensions::names` and the rest ask the store.
+pub(crate) fn sees(reach: Reach<'_>, id: &str) -> bool {
     match reach {
         Reach::Suite => true,
         Reach::Client(rights) => rights.extension(id) != Level::NoAccess,

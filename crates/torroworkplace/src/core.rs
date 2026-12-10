@@ -7817,9 +7817,10 @@ impl Core {
                     }
                     // Nor what a person allowed the terminal for good (issue #754): commands and folders of theirs.
                     settings.tools.terminal.always.clear();
-                    // Nor an MCP server it may not see among the preview providers (issue #791, point 16 of
+                    // Nor an MCP server it has no level for among the preview providers (issue #791, point 16 of
                     // "Was nie nach außen geht"): `extensions.list_preview_providers` leaves such an entry out,
-                    // so the whole settings must not name it either.
+                    // so the whole settings must not name it either. A kind whose providers all go stays as an
+                    // entry without providers, as it does on the other way and after a person removes the last one.
                     if let Some(kinds) = settings.preview_providers.as_mut() {
                         for entry in kinds.iter_mut() {
                             entry.providers.retain(|provider| sees_preview_provider(rights, provider));
@@ -16672,10 +16673,13 @@ fn sees_searxng(rights: &torro_ipc::api::Rights) -> bool {
 }
 
 /// Whether `rights` may see the preview provider `provider` (issue #791): an own renderer always, an MCP server
-/// only with a level for it, as `extensions.list_extensions` and `crate::previews::named` have it.
+/// only with a level for it ([`crate::extensions::sees`], the rule of `extensions.list_extensions`). The rights
+/// alone, so unlike `crate::previews::named` it keeps an entry whose server is no longer installed: a client with
+/// a level for every server (`extensions_default`) reads such an id here, while the listing leaves it out. That
+/// hides no server from its rights, which is what point 16 of "Was nie nach außen geht" promises.
 fn sees_preview_provider(rights: &torro_ipc::api::Rights, provider: &str) -> bool {
     match torro_core::previews::extension_of(provider) {
-        Some(id) => rights.extension(id) != torro_ipc::api::Level::NoAccess,
+        Some(id) => crate::extensions::sees(Reach::Client(rights), id),
         None => true,
     }
 }
@@ -19694,49 +19698,67 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let (core, _) = extensions_core(dir.path());
         crate::extensions::testing::artcraft_installed(&core.extensions, None);
+        // `kinds` of the listing, and the providers it offers to enter: both name a server.
         let listed = |response: Response| match response {
-            Response::PreviewProviders { kinds, .. } => kinds
-                .into_iter()
-                .find(|kind| kind.kind == "image/png")
-                .map(|kind| kind.providers.into_iter().map(|provider| provider.id).collect::<Vec<_>>())
-                .unwrap_or_default(),
+            Response::PreviewProviders { kinds, providers } => (
+                kinds
+                    .into_iter()
+                    .map(|kind| (kind.kind, kind.providers.into_iter().map(|p| p.id).collect::<Vec<_>>()))
+                    .collect::<Vec<_>>(),
+                providers.into_iter().map(|provider| provider.id).collect::<Vec<_>>(),
+            ),
             other => panic!("expected the preview providers, got {other:?}"),
         };
         let stored = |response: Response| match response {
             Response::Settings { settings } => settings
                 .preview_providers
-                .unwrap_or_default()
+                .expect("the stored list")
                 .into_iter()
-                .find(|entry| entry.kind == "image/png")
-                .map(|entry| entry.providers)
-                .unwrap_or_default(),
+                .map(|entry| (entry.kind, entry.providers))
+                .collect::<Vec<_>>(),
             other => panic!("expected the settings, got {other:?}"),
         };
-        let enter = Request::SetPreviewProvider {
-            kind: "image/png".into(),
+        let of = |kinds: &[(String, Vec<String>)], kind: &str| {
+            kinds.iter().find(|(seen, _)| seen == kind).map(|(_, providers)| providers.clone())
+        };
+        let enter = |kind: &str| Request::SetPreviewProvider {
+            kind: kind.into(),
             provider: Some("ext:wordcraft".into()),
             position: None,
             remove: false,
         };
-        assert!(matches!(core.handle(enter).await, Response::Ok));
-        assert_eq!(listed(core.handle(Request::ListPreviewProviders).await), ["core", "nextcloud", "ext:wordcraft"]);
-        assert_eq!(stored(core.handle(Request::Settings).await), ["core", "nextcloud", "ext:wordcraft"]);
+        // `image/png` keeps its own renderers beside the server; `.dwg` has the server as its only provider.
+        assert!(matches!(core.handle(enter("image/png")).await, Response::Ok));
+        assert!(matches!(core.handle(enter(".dwg")).await, Response::Ok));
+        let entered = [
+            Some(vec!["core".to_string(), "nextcloud".into(), "ext:wordcraft".into()]),
+            Some(vec!["ext:wordcraft".to_string()]),
+        ];
+        let (kinds, offered) = listed(core.handle(Request::ListPreviewProviders).await);
+        assert_eq!([of(&kinds, "image/png"), of(&kinds, ".dwg")], entered, "the app key sees it as entered");
+        assert!(offered.contains(&"ext:wordcraft".to_string()), "and may enter it: {offered:?}");
+        let settings = stored(core.handle(Request::Settings).await);
+        assert_eq!([of(&settings, "image/png"), of(&settings, ".dwg")], entered);
 
         let mut allowed = RightsTemplate::ReadOnly.rights();
         allowed.extensions.insert("wordcraft".into(), Level::Read);
         let (_, inside) = client(&core, allowed).await;
-        assert_eq!(
-            listed(ask(&core, Some(&inside), Request::ListPreviewProviders).await),
-            ["core", "nextcloud", "ext:wordcraft"]
-        );
-        assert_eq!(stored(ask(&core, Some(&inside), Request::Settings).await), ["core", "nextcloud", "ext:wordcraft"]);
+        let (kinds, offered) = listed(ask(&core, Some(&inside), Request::ListPreviewProviders).await);
+        assert_eq!([of(&kinds, "image/png"), of(&kinds, ".dwg")], entered, "a level for it is enough");
+        assert!(offered.contains(&"ext:wordcraft".to_string()), "{offered:?}");
+        let settings = stored(ask(&core, Some(&inside), Request::Settings).await);
+        assert_eq!([of(&settings, "image/png"), of(&settings, ".dwg")], entered);
 
         let (_, outsider) = client(&core, RightsTemplate::ReadOnly.rights()).await;
-        assert_eq!(listed(ask(&core, Some(&outsider), Request::ListPreviewProviders).await), ["core", "nextcloud"]);
+        let hidden = [Some(vec!["core".to_string(), "nextcloud".into()]), Some(Vec::new())];
+        let (kinds, offered) = listed(ask(&core, Some(&outsider), Request::ListPreviewProviders).await);
+        assert_eq!([of(&kinds, "image/png"), of(&kinds, ".dwg")], hidden, "without a level the server goes");
+        assert!(!offered.contains(&"ext:wordcraft".to_string()), "nor is it offered: {offered:?}");
+        let settings = stored(ask(&core, Some(&outsider), Request::Settings).await);
         assert_eq!(
-            stored(ask(&core, Some(&outsider), Request::Settings).await),
-            ["core", "nextcloud"],
-            "the whole settings must not name a server the client may not see"
+            [of(&settings, "image/png"), of(&settings, ".dwg")],
+            hidden,
+            "the whole settings must not name a server the client may not see, and the kind stays without providers"
         );
     }
 
