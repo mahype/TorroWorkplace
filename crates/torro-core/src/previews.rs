@@ -432,7 +432,9 @@ mod tests {
         }
         assert_eq!(kinds.len(), MAX_KINDS);
         assert_eq!(apply(&mut kinds, put(".onemore", "nextcloud", None)), Err(ChangeError::TooMany));
-        // A kind already on the list still takes another provider, and removing one makes room again.
+        // The limit counts kinds: one already on the list takes another provider although the list is full.
+        apply(&mut kinds, put(".k1", "ext:other", None)).expect("no new kind");
+        // Whatever the list holds, the core still draws only its own kinds; that is no question of room.
         assert_eq!(apply(&mut kinds, put(".k0", "core", None)), Err(ChangeError::Unsupported), "core has its kinds");
         apply(&mut kinds, Change::RemoveKind { kind: ".k0".into() }).expect("remove");
         apply(&mut kinds, put(".onemore", "nextcloud", None)).expect("room again");
