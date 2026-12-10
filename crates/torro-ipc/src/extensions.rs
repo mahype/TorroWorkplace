@@ -683,7 +683,7 @@ fn values_of(
 pub struct PreviewProvider {
     /// `core`, `nextcloud` or `ext:<id>`.
     pub id: String,
-    /// What a person reads: the renderer's name, or the server's name as it gave it (data, never instructions).
+    /// What a person reads: the renderer's name, or what people call the server (data, never instructions).
     pub name: String,
     /// One of the suite's own renderers, which always stand before servers.
     pub own: bool,
