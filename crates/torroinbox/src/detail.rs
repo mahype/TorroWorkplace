@@ -188,17 +188,19 @@ impl Anchors {
     pub fn with_rail(self) -> Anchors {
         let rail = self.rail.clone();
         Anchors {
-            snooze: self.snooze.or(&rail.file),
-            lane: self.lane.or(&rail.file),
-            task: self.task.or(&rail.torro),
-            event: self.event.or(&rail.torro),
+            // Issue #899: a button the window's height moved into "More" is not drawn; its menu hangs
+            // at "More" then.
+            snooze: self.snooze.or(&rail.file).or(&rail.more),
+            lane: self.lane.or(&rail.file).or(&rail.more),
+            task: self.task.or(&rail.torro).or(&rail.more),
+            event: self.event.or(&rail.torro).or(&rail.more),
             // Issue #899: "Category ▸" stands under Mark in the interaction rail.
-            category: self.category.or(&rail.mark),
-            hide: self.hide.or(&rail.mute),
-            save_rail: self.save_rail.or(&rail.save),
-            save_pdf: self.save_pdf.or(&rail.save),
-            save_image: self.save_image.or(&rail.save),
-            save_eml: self.save_eml.or(&rail.save),
+            category: self.category.or(&rail.mark).or(&rail.more),
+            hide: self.hide.or(&rail.mute).or(&rail.more),
+            save_rail: self.save_rail.or(&rail.save).or(&rail.more),
+            save_pdf: self.save_pdf.or(&rail.save).or(&rail.more),
+            save_image: self.save_image.or(&rail.save).or(&rail.more),
+            save_eml: self.save_eml.or(&rail.save).or(&rail.more),
             ..self
         }
     }

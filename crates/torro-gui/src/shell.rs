@@ -414,6 +414,9 @@ impl<'a, M: Clone + 'a> From<Shell<'a, M>> for Element<'a, M> {
             None => (Some(header_box(class, header)), None),
         };
         let mut layers = Vec::new();
+        // The drawer's scrim covers the interaction rail at the window's edge too (review of #899):
+        // a click there closes the drawer, as a click anywhere beside it does.
+        let rail_dismiss = on_dismiss.clone().filter(|_| class != SizeClass::Wide);
         let rail = rail.filter(|_| matches!(class, SizeClass::Wide | SizeClass::Medium));
         // The top row's part over the sidebar: as wide as the expanded sidebar beside the content.
         let lead = (class == SizeClass::Wide && rail.is_none())
@@ -450,6 +453,17 @@ impl<'a, M: Clone + 'a> From<Shell<'a, M>> for Element<'a, M> {
             Some((top, header)) => with_top_row(window, top, header, class, lead),
             None => window,
         };
+        let interaction = interaction.map(|(rail, over)| {
+            let rail: Element<'a, M> = match rail_dismiss {
+                Some(dismiss) => {
+                    let catcher =
+                        mouse_area(container(blank().width(Fill).height(Fill)).style(scrim)).on_press(dismiss);
+                    stack![rail, opaque(catcher)].into()
+                }
+                None => rail,
+            };
+            (rail, over)
+        });
         match interaction {
             None => window,
             Some((rail, None)) => row![window, rail].width(Fill).height(Fill).into(),

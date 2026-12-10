@@ -10,7 +10,7 @@
 //! the AI come from here, so they look and sit alike in every app (concept section 5).
 //!
 //! ```ignore
-//! let groups = interaction_rail::arrange(groups, more, self.size.height, class, head);
+//! let groups = interaction_rail::arrange(groups, more, self.size.height, class, mode, head);
 //! let rail = widgets::interaction_rail(Rail { groups: groups.clone(), mode, class, active, … });
 //! let layer = self.rail_open.and_then(|i| groups.get(i).cloned())
 //!     .map(|group| interaction_rail::flyout(group, &anchor, Message::Rail(RailEvent::Close), class, mode));
@@ -129,15 +129,20 @@ fn fixed_height(class: SizeClass, head: bool) -> f32 {
 /// what the fixed parts leave ([`fixed_height`]), each button [`size::rail_button()`] high and a
 /// line between two sections that show. What does not fit goes, lowest priority first (4, then 3,
 /// then 2, then 1) and within one priority from the bottom up (concept section 4). `true` = shown.
-pub fn fit<M>(groups: &[RailGroup<'_, M>], height: f32, class: SizeClass, head: bool) -> Vec<bool> {
+pub fn fit<M>(groups: &[RailGroup<'_, M>], height: f32, class: SizeClass, mode: RailMode, head: bool) -> Vec<bool> {
     let room = height - fixed_height(class, head);
+    // Expanded, every section that shows has its title over it (review of #899).
+    let title = match mode {
+        RailMode::Collapsed => 0.0,
+        RailMode::Expanded => section_title_height(),
+    };
     let mut shown = vec![true; groups.len()];
     let need = |shown: &[bool]| -> f32 {
         let buttons = shown.iter().filter(|on| **on).count() as f32;
         let mut sections: Vec<RailSection> =
             groups.iter().zip(shown).filter(|(_, on)| **on).map(|(group, _)| group.section).collect();
         sections.dedup();
-        buttons * size::rail_button() + sections.len().saturating_sub(1) as f32 * LINE
+        buttons * size::rail_button() + sections.len().saturating_sub(1) as f32 * LINE + sections.len() as f32 * title
     };
     while need(&shown) > room {
         // The lowest priority still shown, the last of them.
@@ -159,12 +164,13 @@ pub fn arrange<'a, M: Clone>(
     more: RailGroup<'a, M>,
     height: f32,
     class: SizeClass,
+    mode: RailMode,
     head: bool,
 ) -> Vec<RailGroup<'a, M>> {
     let mut groups: Vec<RailGroup<'a, M>> =
         groups.into_iter().filter(|group| group.section != RailSection::More && !group.items.is_empty()).collect();
     groups.sort_by_key(|group| group.section);
-    let shown = fit(&groups, height, class, head);
+    let shown = fit(&groups, height, class, mode, head);
     let mut kept = Vec::new();
     let mut left = Vec::new();
     let mut hidden = 0;
@@ -290,10 +296,23 @@ pub fn flyout<'a, M: Clone + 'a>(
     rail_flyout_in(group, anchor, on_close, cover, LINE + space::xs())
 }
 
-/// The title over a section of the expanded rail: `caption` in `text_3`, as the sidebar's.
+/// The title over a section of the expanded rail: `caption` in `text_3`, as the sidebar's,
+/// [`section_title_height`] high.
 fn section_title<'a, M: 'a>(words: String) -> Element<'a, M> {
     let title = typo::text(typo::caption(), words).style(theme::text_3).wrapping(Wrapping::None);
-    container(title).padding(Padding::new(space::s()).left(space::m()).bottom(space::xs())).width(Fill).into()
+    container(title).padding(section_title_padding()).width(Fill).height(section_title_height()).into()
+}
+
+/// The room around a section's title: [`space::s()`] above, [`space::xs()`] below, at the left the
+/// rows' [`space::m()`].
+fn section_title_padding() -> Padding {
+    Padding::new(space::s()).left(space::m()).bottom(space::xs())
+}
+
+/// How high a section's title stands in the expanded rail, which [`fit`] counts.
+fn section_title_height() -> f32 {
+    let padding = section_title_padding();
+    padding.top + typo::line_height(typo::caption()) + padding.bottom
 }
 
 /// The head: the toggle `panel-right` over the whole width, "Expand actions" / "Collapse actions"
@@ -560,16 +579,16 @@ mod tests {
     #[test]
     fn the_height_keeps_the_higher_priorities() {
         let more = || RailGroup::new(Icon::Ellipsis, "More", Vec::new());
-        let all = arrange(mail(), more(), 900.0, SizeClass::Wide, true);
+        let all = arrange(mail(), more(), 900.0, SizeClass::Wide, RailMode::Collapsed, true);
         assert_eq!(all.len(), 12, "all 11 and More");
         assert_eq!(all.last().map(|more| more.hidden), Some(0));
-        let low = arrange(mail(), more(), 400.0, SizeClass::Wide, true);
+        let low = arrange(mail(), more(), 400.0, SizeClass::Wide, RailMode::Collapsed, true);
         assert_eq!(names(&low), ["New", "Reply", "Archive", "Follow up", "Mark", "More"]);
         let more_low = low.last().expect("More");
         assert_eq!(more_low.hidden, 6);
         assert_eq!(more_low.overflow, 6);
         assert_eq!(more_low.section, RailSection::More);
-        let strip = arrange(mail(), more(), 120.0, SizeClass::Strip, false);
+        let strip = arrange(mail(), more(), 120.0, SizeClass::Strip, RailMode::Collapsed, false);
         assert_eq!(names(&strip), ["More"], "only More and the AI");
         assert_eq!(strip[0].hidden, 11);
     }
@@ -578,10 +597,16 @@ mod tests {
     /// Mute and Fetch go (p4), in that order from the bottom.
     #[test]
     fn the_lowest_priority_goes_first_from_the_bottom() {
-        let shown = fit(&mail(), 560.0, SizeClass::Wide, true);
+        let shown = fit(&mail(), 560.0, SizeClass::Wide, RailMode::Collapsed, true);
         let hidden: Vec<usize> = (0..shown.len()).filter(|at| !shown[*at]).collect();
         assert_eq!(hidden, [1, 7], "Fetch and Mute");
         assert_eq!(fixed_height(SizeClass::Wide, true), 2.0 * size::rail_button() + 2.0 * LINE + shell::rail());
+        // Review of #899: expanded, the titles of the three sections count too – at 700 high the
+        // eleven buttons fit collapsed, not with their titles.
+        let collapsed = fit(&mail(), 700.0, SizeClass::Wide, RailMode::Collapsed, true);
+        let expanded = fit(&mail(), 700.0, SizeClass::Wide, RailMode::Expanded, true);
+        assert!(collapsed.iter().all(|on| *on));
+        assert!(expanded.iter().any(|on| !*on), "the titles take room");
     }
 
     /// E7: collapsed below the wide window whatever was chosen; the choice in the wide one; without
@@ -638,7 +663,7 @@ mod tests {
         for mode in [RailMode::Collapsed, RailMode::Expanded] {
             let mut groups = mail();
             groups[8] = groups[8].clone().into_app(AppMark::Tasks);
-            let groups = arrange(groups, more.clone(), 400.0, SizeClass::Wide, true);
+            let groups = arrange(groups, more.clone(), 400.0, SizeClass::Wide, mode, true);
             let _: Element<'_, Msg> = interaction_rail(Rail {
                 groups: groups.clone(),
                 mode,

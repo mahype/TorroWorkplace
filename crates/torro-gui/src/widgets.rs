@@ -4385,8 +4385,10 @@ pub(crate) fn rail_flyout_in<'a, M: Clone + 'a>(
     gap: f32,
 ) -> Element<'a, M> {
     let foot = group.foot;
-    let press = group.first_press();
-    let lit = group.first_index();
+    // "More" of the interaction rail (issue #899) only opens its card: no item is its click.
+    let more = group.section == RailSection::More;
+    let press = if more { None } else { group.first_press() };
+    let lit = if more { None } else { group.first_index() };
     let overflow = group.overflow.min(group.items.len());
     let rare = group.items.len() - overflow;
     let heading = |words: String| -> Element<'a, M> {

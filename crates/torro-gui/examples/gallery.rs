@@ -2881,7 +2881,7 @@ fn interaction_rails() -> Element<'static, Msg> {
         || RailGroup::new(Icon::Ellipsis, "More", vec![RailItem::new(Icon::Copy, "Copy text", "", Some(Msg::Noop))]);
     let frame = |mode: widgets::RailMode, height: f32, ai_open: bool| -> Element<'static, Msg> {
         let class = torro_gui::layout::SizeClass::Wide;
-        let groups = rail::arrange(groups(), more(), height, class, true);
+        let groups = rail::arrange(groups(), more(), height, class, mode, true);
         let drawn = rail::interaction_rail(Rail {
             groups,
             mode,

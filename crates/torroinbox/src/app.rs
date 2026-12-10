@@ -3866,7 +3866,7 @@ pub struct App<S> {
     /// #727), held until the window knows its size and the mail is in: opened before, a resize to
     /// another size class – the window's first size comes late – would close it again
     /// ([`RailShape::moved`]).
-    staged_rail: Option<usize>,
+    staged_rail: Option<Icon>,
     /// The window got its size once ([`Message::Resized`]); until then it draws at its default size.
     sized: bool,
     /// The suite-wide zoom (Ctrl + Plus / Minus / 0), the factor of the whole window.
@@ -5838,9 +5838,14 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         // A demo state's group opens once the rail stands where it will be drawn (issue #727).
         if self.sized
             && self.letter.as_ref().is_some_and(|letter| letter.loaded.is_some())
-            && let Some(at) = self.staged_rail.take()
+            && let Some(icon) = self.staged_rail.take()
         {
-            self.rail_open = Some(at);
+            // By its icon (issue #899): which index a button has depends on the window's height.
+            let anchors = detail::Anchors::default();
+            let at = self
+                .interaction_groups(self.class(), &anchors)
+                .and_then(|groups| groups.iter().position(|group| group.icon == icon));
+            self.rail_open = at;
         }
         // A round of "Focus & reply" at the end of what is loaded loads the pile's next page (decision of
         // #315) – before the letter follows, so the next mail is read once it is in.
@@ -15190,7 +15195,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
         let more = RailGroup::new(Icon::Ellipsis, tr("More"), more).at(&anchors.rail.more);
         let head = class == SizeClass::Wide;
-        Some(interaction_rail::arrange(groups, more, self.size.height, class, head))
+        Some(interaction_rail::arrange(groups, more, self.size.height, class, self.rail_mode(class), head))
     }
 
     /// The interaction rail of the mail window (issue #899) and, where it lies over the content (E7:
@@ -15235,7 +15240,8 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         if class != SizeClass::Wide || mode != RailMode::Expanded {
             return None;
         }
-        let content = shell::content_width(class, self.sidebar, self.size.width);
+        // Beside the sidebar as wide as it was dragged (review of #899).
+        let content = self.content_width();
         let list = if self.right_column { self.split.width(self.split_limits()) } else { 0.0 };
         let reader = content - list - interaction_rail::width(class, RailMode::Expanded);
         (self.right_column && reader < interaction_rail::READER_MIN)
@@ -15254,16 +15260,36 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         if !self.menu_from_panel() {
             return None;
         }
-        groups.iter().position(|group| match menu {
+        let rail_menu = matches!(
+            menu,
+            Menu::Snooze
+                | Menu::Pick
+                | Menu::Lane
+                | Menu::SaveAll { rail: true }
+                | Menu::SaveMail(_)
+                | Menu::Task
+                | Menu::Event
+                | Menu::Category
+                | Menu::Hide
+                | Menu::Mute
+                | Menu::Move
+                | Menu::Unsubscribe
+                | Menu::MailDisplay
+        );
+        let more = || groups.iter().position(|group| group.section == widgets::RailSection::More);
+        let elsewhere = widgets::RailSection::Elsewhere;
+        let found = groups.iter().position(|group| match menu {
             Menu::Snooze | Menu::Pick => group.icon == Icon::CalendarClock,
             Menu::Lane => group.icon == Icon::Archive,
             Menu::SaveAll { rail: true } | Menu::SaveMail(_) => group.icon == Icon::Download,
-            Menu::Task | Menu::Event => group.section == widgets::RailSection::Elsewhere,
+            Menu::Task => group.section == elsewhere && group.icon == Icon::ListTodo,
+            Menu::Event => group.section == elsewhere && group.icon == Icon::CalendarPlus,
             Menu::Category => group.icon == Icon::Flag,
             Menu::Hide | Menu::Mute | Menu::Move | Menu::Unsubscribe => group.icon == Icon::BellOff,
-            Menu::MailDisplay => group.section == widgets::RailSection::More,
             _ => false,
-        })
+        });
+        // A button the window's height moved into "More" (or "Display", which stands there): "More".
+        found.or_else(|| if rail_menu { more() } else { None })
     }
 
     /// What the rail looks like now, as far as an open or waiting group depends on it: the size
@@ -15714,8 +15740,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 Message::CloseMenu,
             )),
             // Issue #456: the card of "Display", beside the rail – to its left at the window's edge.
+            // Issue #899: "Display" stands in "More" of the interaction rail.
             Some(Menu::MailDisplay) => Some(widgets::floating(
-                &anchors.rail.display,
+                &anchors.rail.display.or(&anchors.rail.more),
                 Placement::Beside,
                 self.display_card(),
                 Message::CloseMenu,
@@ -15846,7 +15873,8 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         // never shows with one (`App::update` closes it when a menu opens).
         let layer = layer
             .or_else(|| {
-                self.workflow_mail().and_then(|mail| self.workflow_documents.overlay(&mail, &anchors.rail.save))
+                self.workflow_mail()
+                    .and_then(|mail| self.workflow_documents.overlay(&mail, &anchors.rail.save.or(&anchors.rail.more)))
             })
             .or_else(|| self.rail_layer(class, &anchors));
         // The dropdowns of an invitation's card and of the overview (issue #554), with no menu open.
@@ -18483,7 +18511,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 // need no group open.
                 match open {
                     Open::MailActions => self.menu = Some(Menu::MailDisplay),
-                    Open::MailGroup => self.rail_open = Some(3),
+                    Open::MailGroup => self.staged_rail = Some(Icon::Archive),
                     // The answer the demo gives a first save, without asking it: the picture needs
                     // only the toast.
                     Open::ContactSaved => {
@@ -18530,8 +18558,8 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                         _ => None,
                     };
                     match open {
-                        // Reply, File, Torro, Mark, Save: the fifth group.
-                        Open::SaveGroup => self.rail_open = Some(4),
+                        // The button "Save" (issue #899), found by its icon once the rail stands.
+                        Open::SaveGroup => self.staged_rail = Some(Icon::Download),
                         Open::SaveFormatMenu => self.menu_at = MenuAt::Row,
                         _ => {}
                     }
@@ -23142,11 +23170,16 @@ mod tests {
         assert_eq!(app.context_sub.first(), Some(&Menu::SaveMailFormat), "{:?}", app.context_sub);
         assert!(matches!(app.context_sub.get(1), Some(Menu::SaveMail(_))), "{:?}", app.context_sub);
         let _ = app.view();
-        // Issue #501: the fifth group the demo opens is Save, and the formats hang at the row.
+        // Issue #501: the demo opens Save – since #899 found by its icon once the window has its size
+        // and the mail is in – and the formats hang at the row.
         let mut app = mail_window(Density::Compact, &["--open", "save-group"]);
         load(&mut app);
-        let groups = app.rail_groups(SizeClass::Wide, &detail::Anchors::default()).expect("the rail");
-        assert_eq!((app.rail_open, groups[4].label.as_ref()), (Some(4), tr("Save")));
+        let _ = app.update(Message::Resized(WIDE));
+        let id = app.wanted_letter().expect("the first mail");
+        deliver_letter(&mut app, &id);
+        let groups = app.interaction_groups(SizeClass::Wide, &detail::Anchors::default()).expect("the rail");
+        let open = app.rail_open.expect("a button open");
+        assert_eq!((groups[open].icon, groups[open].label.as_ref()), (Icon::Download, tr("Save")));
         let app = mail_window(Density::Compact, &["--open", "save-format-menu"]);
         assert_eq!((app.menu, app.menu_from_panel()), (Some(Menu::SaveMailFormat), false));
     }
@@ -29400,6 +29433,27 @@ mod tests {
         assert!(hub.interaction_groups(SizeClass::Wide, &anchors).is_none());
     }
 
+    /// Review of #899: in a low window a button that went into "More" stands for its menus there –
+    /// "More" stands chosen while the menu of Save is open, and the menu hangs at "More".
+    #[test]
+    fn a_button_moved_into_more_hands_its_menus_to_more() {
+        let mut app = mail_window(Density::Compact, &["--open", "suggestions"]);
+        deliver_letter(&mut app, "m:w2");
+        let _ = app.update(Message::Resized(Size::new(1440.0, 400.0)));
+        let anchors = detail::Anchors::default().with_rail();
+        let more = {
+            let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+            assert!(groups.iter().all(|group| group.icon != Icon::Download), "Save is in More at 400 high");
+            let more = groups.iter().position(|group| group.section == widgets::RailSection::More);
+            assert!(groups[more.expect("More")].hidden > 0);
+            more
+        };
+        let _ = app.update(Message::AskSaveMailAs("m:w2".into(), ExportFormat::Pdf));
+        let groups = app.interaction_groups(SizeClass::Wide, &anchors).expect("the rail");
+        assert_eq!(app.rail_active(&groups), more, "More stands for the hidden Save");
+        let _ = app.view();
+    }
+
     /// Task E14.3: the demo's states for pictures – the card "Display" open (issue #456: where the
     /// expanded rail was), and "File" open.
     #[test]
@@ -29411,6 +29465,8 @@ mod tests {
         draw_everywhere(&mut display);
         let mut group = mail_window(Density::Compact, &["--open", "mail-group"]);
         let _ = group.update(Message::Resized(WIDE));
+        let id = group.wanted_letter().expect("the first mail");
+        deliver_letter(&mut group, &id);
         assert_eq!(group.rail_open, Some(3));
         assert_eq!(group.cursor, group.wanted_letter(), "its row is the cursor's, as after a click");
         let anchors = detail::Anchors::default().with_rail();
