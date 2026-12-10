@@ -71,13 +71,6 @@ use crate::mail;
 /// pieces, and the panel rests between them.
 pub const FOLLOW: Duration = Duration::from_millis(300);
 
-/// How much room content keeps at the bottom right of the mail window's right column for the round AI
-/// button (issue #892): the button ([`size::control_sm()`], `widgets::round_button`) and its margin
-/// of [`space::m()`] on both sides – the overview's end below, the footer of the panel at the right.
-pub fn button_clearance() -> f32 {
-    size::control_sm() + 2.0 * space::m()
-}
-
 /// How often the overview's chat asks while it is hidden and its answer runs (issue #892): it keeps
 /// following – an approval may wait –, but nobody watches it, so seldom.
 pub const FOLLOW_HIDDEN: Duration = Duration::from_secs(3);

@@ -29,8 +29,8 @@
 //!   #409, `mail_overview.rs`). The panel of the hub and the App Feed splits the buttons (task E9.4): the mail
 //!   standards at the top – Reply · Reply all · Forward | Archive · Delete, Flag, read –, what Torro
 //!   adds in its fixed footer. The mail window has none of them (task E14.3): every action on the
-//!   mail stands in its action rail at the right edge ([`action_groups`]: Reply · File · Torro ·
-//!   Mark, at the foot Mute · More, drawn by `widgets::action_rail`), its head has no buttons and
+//!   mail stands in the interaction rail at the window's right edge (issue #899, [`rail_groups`];
+//!   [`action_groups`] stay the row's context menu), its head has no buttons and
 //!   the attachments stand in their block at the reader's bottom ([`attachment_line`]). Which bars a
 //!   mail in the panel has, [`Bars`] says (task E11.4): the hub and the App Feed keep the split of
 //!   E9.4, the mail window's panel in medium and narrow takes the reader's head without the subject
@@ -3781,11 +3781,10 @@ pub fn entry_panel<'a>(
 /// the mail loads, after an error and for a mail without attachments. `anchors` are the window's, for
 /// the menus of the triangles.
 pub fn panel_foot<'a>(reading: &Reading<'_>, anchors: &detail::Anchors) -> Vec<Element<'a, Message>> {
-    // The round AI button stands at the footer's bottom right (issue #892): the rows end before it,
-    // less the footer's own side padding.
-    let room = (crate::ask::button_clearance() - space::l()).max(0.0);
+    // The AI button stands in the interaction rail since issue #899, beside the panel: the rows take
+    // the footer's whole width.
     let rows = attachment_rows(reading, anchors, FOOT_ROWS);
-    rows.map(|rows| container(rows).width(Fill).padding(Padding::new(0.0).right(room)).into()).into_iter().collect()
+    rows.map(|rows| container(rows).width(Fill).into()).into_iter().collect()
 }
 
 /// The footer of a folder's message in the panel (task E9.4), in the panel's style and in the
@@ -4550,7 +4549,7 @@ fn head_avatar_in(look: torro_core::design::ListLook) -> f32 {
 ///    entry Event (`c`, `AskEvent`) – each kind with "…", as its dialog asks first (issue #906) – and
 ///    – for a mail entry – Category ▸ (`AskCategory`) and, with a decision model set up
 ///    ([`Reading::deciding`]), Re-categorize (`Reclassify`, sparkles in the accent). The chat about
-///    the mail (`i`) is the round AI button over it since issue #892.
+///    the mail (`i`) is the AI button at the bottom of the interaction rail (issues #892, #899).
 /// 4. **Mark**, once the mail's flags are known: Flag or Unflag, Mark read or Mark unread.
 /// 5. **Save** ([`save_items`], issue #501, the floppy disk): "Save as PDF" and "Save as image"
 ///    (`AskSaveMailAs`, each opening the menu of its ways and save targets), off while the mail loads,
@@ -4726,21 +4725,7 @@ fn rail_mark_items<'a>(
         items
             .push(RailItem::new(Icon::MailOpen, trc("state", "Read"), "", mail(MailAction::Read(!seen))).checked(seen));
     }
-    match entry {
-        Some(ReaderEntry { item, .. }) if item.source.kind == torro_inbox::SourceKind::Mail => {
-            let category = Some(Message::AskCategory(item.id.clone()));
-            items.push(RailItem::new(Icon::Tag, tr("Category"), "", category).opens_menu().at(&anchors.category));
-            if reading.deciding {
-                let again = Some(Message::Reclassify(item.id.clone()));
-                items.push(RailItem::new(Icon::Sparkles, tr("Re-categorize"), "", again).accent());
-            }
-        }
-        Some(_) => {}
-        None => {
-            let category = Some(Message::AskMailCategory(reading.id.to_owned()));
-            items.push(RailItem::new(Icon::Tag, tr("Category"), "", category).opens_menu().at(&anchors.category));
-        }
-    }
+    items.extend(category_items(reading, entry, anchors));
     items
 }
 
@@ -4754,26 +4739,18 @@ fn rail_elsewhere<'a>(
     entry: Option<ReaderEntry<'_>>,
     anchors: &detail::Anchors,
 ) -> Vec<RailGroup<'a, Message>> {
-    let mut kinds = kinds_or_fallback(reading.kinds);
-    kinds.sort_by_key(|kind| kind.form != ActionForm::Task);
-    let (mut task, mut event) = (true, true);
     let id = entry.map(|entry| entry.item.id.as_str());
-    let mut groups: Vec<RailGroup<'a, Message>> = kinds
-        .iter()
-        .map(|kind| {
-            let first = match kind.form {
-                ActionForm::Task => std::mem::take(&mut task),
-                ActionForm::Event => std::mem::take(&mut event),
+    let mut groups: Vec<RailGroup<'a, Message>> = action_entries(reading, id, anchors)
+        .into_iter()
+        .map(|(form, first, item)| {
+            let (form_icon, app) = match form {
+                ActionForm::Task => (Icon::ListTodo, AppMark::Tasks),
+                ActionForm::Event => (Icon::CalendarPlus, AppMark::Calendar),
             };
-            let (key, anchor, form_icon, app) = match kind.form {
-                ActionForm::Task => ("T", &anchors.task, Icon::ListTodo, AppMark::Tasks),
-                ActionForm::Event => ("C", &anchors.event, Icon::CalendarPlus, AppMark::Calendar),
-            };
-            let icon = if first { form_icon } else { kind_icon(&kind.icon) };
-            let ask = Message::AskAction(id.map(str::to_owned), reading.id.to_owned(), kind.id.clone());
-            let word = asks(&kind_label(kind));
-            let item = RailItem::new(icon, word.clone(), if first { key } else { "" }, Some(ask));
-            let item = if first { item.at(anchor) } else { item };
+            // The first of a form takes the create icon of the app it leads to (E12); a further kind
+            // keeps its own, so no icon stands twice.
+            let item = if first { RailItem { icon: form_icon, ..item } } else { item };
+            let (icon, word) = (item.icon, item.label.to_string());
             RailGroup::new(icon, word, vec![item]).in_section(RailSection::Elsewhere).into_app(app).priority(if first {
                 2
             } else {
@@ -5032,7 +5009,7 @@ fn pile_items<'a>(reading: &Reading<'_>) -> [RailItem<'a, Message>; 2] {
 /// The items of the rail's group "Torro" ([`action_groups`]): what Torro adds to the mail, as the
 /// reader's pills had it (task E11.3). First the kinds of action (issue #603, [`action_items`]), then
 /// "Category ▸" and – for an entry with a decision model – "Re-categorize". The chat about the mail
-/// (issue #605, `ask.rs`) has its own round button over the mail since issue #892, no item here.
+/// (issue #605, `ask.rs`) has the AI button of the interaction rail (issues #892, #899), no item here.
 fn torro_items<'a>(
     reading: &Reading<'_>,
     entry: Option<ReaderEntry<'_>>,
@@ -5040,26 +5017,35 @@ fn torro_items<'a>(
 ) -> Vec<RailItem<'a, Message>> {
     let mut items = action_items(reading, entry.map(|entry| entry.item.id.as_str()), anchors);
     items.extend(contact_item(reading, entry.map(|entry| entry.item.id.as_str())));
+    items.extend(category_items(reading, entry, anchors));
+    items.extend(workflow_items(reading));
+    items
+}
+
+/// "Category ▸" and "Re-categorize" for the mail read: in the Torro group of the context menu and
+/// under Mark in the interaction rail (issue #899). Mail without an entry (a folder's, the archive's,
+/// older mail) is filed by hand too (issue #500); "Re-categorize" needs an entry, as the model decides
+/// for one, and a decision model – without an AI the function is simply not there (`docs/ki.md`,
+/// principle 1). Only mail has a category (task E12.8).
+fn category_items<'a>(
+    reading: &Reading<'_>,
+    entry: Option<ReaderEntry<'_>>,
+    anchors: &detail::Anchors,
+) -> Vec<RailItem<'a, Message>> {
+    let mut items = Vec::new();
     let Some(ReaderEntry { item, .. }) = entry else {
-        // Mail without an entry (a folder's, the archive's, older mail) is filed by hand too (issue
-        // #500); "Re-categorize" needs an entry, as the model decides for one.
         let category = Some(Message::AskMailCategory(reading.id.to_owned()));
         items.push(RailItem::new(Icon::Tag, tr("Category"), "", category).opens_menu().at(&anchors.category));
-        items.extend(workflow_items(reading));
         return items;
     };
-    let id = || item.id.clone();
-    // What the mail is (task E12.8): only mail has a category. "Re-categorize" only with a decision
-    // model set up – without an AI the function is simply not there (`docs/ki.md`, principle 1).
     if item.source.kind == torro_inbox::SourceKind::Mail {
-        let category = RailItem::new(Icon::Tag, tr("Category"), "", Some(Message::AskCategory(id()))).opens_menu();
-        items.push(category.at(&anchors.category));
+        let category = Some(Message::AskCategory(item.id.clone()));
+        items.push(RailItem::new(Icon::Tag, tr("Category"), "", category).opens_menu().at(&anchors.category));
         if reading.deciding {
-            items
-                .push(RailItem::new(Icon::Sparkles, tr("Re-categorize"), "", Some(Message::Reclassify(id()))).accent());
+            let again = Some(Message::Reclassify(item.id.clone()));
+            items.push(RailItem::new(Icon::Sparkles, tr("Re-categorize"), "", again).accent());
         }
     }
-    items.extend(workflow_items(reading));
     items
 }
 
@@ -5102,6 +5088,16 @@ fn action_items<'a>(
     entry: Option<&str>,
     anchors: &detail::Anchors,
 ) -> Vec<RailItem<'a, Message>> {
+    action_entries(reading, entry, anchors).into_iter().map(|(_, _, item)| item).collect()
+}
+
+/// [`action_items`] with the form of each kind and whether it is the first of its form (which keeps
+/// the key and the anchor), for the cross-references of the interaction rail ([`rail_elsewhere`]).
+fn action_entries<'a>(
+    reading: &Reading<'_>,
+    entry: Option<&str>,
+    anchors: &detail::Anchors,
+) -> Vec<(ActionForm, bool, RailItem<'a, Message>)> {
     let mut kinds = kinds_or_fallback(reading.kinds);
     kinds.sort_by_key(|kind| kind.form != ActionForm::Task);
     let (mut task, mut event) = (true, true);
@@ -5120,7 +5116,7 @@ fn action_items<'a>(
             // Its dialog asks before anything is made (issue #906): "Task…".
             let item =
                 RailItem::new(kind_icon(&kind.icon), asks(&kind_label(kind)), if first { key } else { "" }, Some(ask));
-            if first { item.at(anchor) } else { item }
+            (kind.form, first, if first { item.at(anchor) } else { item })
         })
         .collect()
 }
@@ -8121,7 +8117,7 @@ mod tests {
                 anchored,
                 [
                     trc("snooze", "Follow up").to_owned(),
-                    move_to,
+                    move_to.clone(),
                     asks(tr("Task")),
                     asks(tr("Event")),
                     tr("Category").to_owned(),
@@ -8132,9 +8128,70 @@ mod tests {
                     tr("Mute").to_owned()
                 ]
             );
-            // Floating over the mail (issue #456), a group open or none.
-            for open in [None, Some(1), Some(5)] {
-                let _ = widgets::floating_rail(groups.clone(), open, Message::Rail);
+            // Issue #899: the interaction rail holds the same actions, regrouped after draft v3.
+            let entry = Some(ReaderEntry { item: &item, hide: true });
+            let (rail, more) = rail_groups(reading, entry, &folders, true, &anchors);
+            let icons: Vec<Icon> = rail.iter().map(|group| group.icon).collect();
+            assert_eq!(
+                icons,
+                [
+                    Icon::Reply,
+                    Icon::Archive,
+                    Icon::CalendarClock,
+                    Icon::Flag,
+                    Icon::Download,
+                    Icon::BellOff,
+                    Icon::ListTodo,
+                    Icon::CalendarPlus
+                ],
+                "Context, then In other apps"
+            );
+            let sections: Vec<RailSection> = rail.iter().map(|group| group.section).collect();
+            assert_eq!(sections[..6], [RailSection::Context; 6]);
+            assert_eq!(sections[6..], [RailSection::Elsewhere; 2]);
+            let priorities: Vec<u8> = rail.iter().map(|group| group.priority).collect();
+            assert_eq!(priorities, [1, 1, 2, 2, 3, 4, 2, 2], "concept section 3");
+            assert_eq!(rail[6].app, Some(AppMark::Tasks));
+            assert_eq!(rail[7].app, Some(AppMark::Calendar));
+            assert!(rail.iter().all(|group| !group.accent), "the AI is the rail's one red place");
+            // Archive ▸ keeps the rest of "File"; Follow up stands alone and is its own click.
+            let words = |at: usize| -> Vec<String> { rail[at].items.iter().map(|i| i.label.to_string()).collect() };
+            assert_eq!(
+                words(1),
+                [
+                    trc("action", "Archive").to_owned(),
+                    tr("Reply later").to_owned(),
+                    tr("Set aside").to_owned(),
+                    move_to.clone(),
+                    tr("Delete").to_owned()
+                ]
+            );
+            assert!(matches!(rail[2].first_press(), Some(Message::AskSnooze(id)) if id == item.id));
+            // Mark ▸: Flagged and Read as check boxes (E11), then the category.
+            let marks = &rail[3].items;
+            assert_eq!(marks.iter().map(|i| i.checked.is_some()).collect::<Vec<_>>(), [true, true, false]);
+            assert_eq!(marks[2].label, tr("Category"));
+            // More: Display first, the workflows, Close last; nothing of the old rail is lost.
+            let rare: Vec<String> = more.iter().map(|i| i.label.to_string()).collect();
+            assert_eq!(
+                rare,
+                [
+                    trc("mail", "Display").to_owned(),
+                    tr("Copy text").to_owned(),
+                    tr("Copy sender address").to_owned(),
+                    tr("Create filter…").to_owned(),
+                    tr("Create workflow with AI…").to_owned(),
+                    tr("Run workflow…").to_owned(),
+                    tr("Close").to_owned()
+                ]
+            );
+            let old: Vec<String> =
+                groups.iter().flat_map(|group| group.items.iter().map(|i| i.label.to_string())).collect();
+            let new: Vec<String> =
+                rail.iter().flat_map(|group| group.items.iter().map(|i| i.label.to_string())).chain(rare).collect();
+            let renamed = [tr("Flag"), tr("Unflag"), tr("Mark read"), tr("Mark unread")];
+            for word in old.iter().filter(|word| !renamed.contains(&word.as_str())) {
+                assert!(new.contains(word), "{word} is still in the rail");
             }
         });
     }
