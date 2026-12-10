@@ -9117,7 +9117,6 @@ mod tests {
         );
     }
 
-    /// Task E14.1: every group opens equally wide – the width depends on no group – and its layer
     /// Designer review of #899, N1: a card rolls once its rows overflow the window, and "More – scroll"
     /// goes once the last row is in view – the room kept for the hint counts as the end.
     #[test]
@@ -9131,6 +9130,7 @@ mod tests {
         assert!(rows_wait_below(end - 2.0 * LINE, 300.0, content), "just before");
     }
 
+    /// Task E14.1: every group opens equally wide – the width depends on no group – and its layer
     /// lines up with its icon: the top for the groups at the top, the bottom for the foot.
     #[test]
     fn open_groups_are_equally_wide_and_line_up_with_their_icon() {

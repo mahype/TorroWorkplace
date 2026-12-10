@@ -5817,10 +5817,11 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             self.hint.as_ref().and_then(|hint| hint.undo.clone().map(|undo| Kept { text: hint.text.clone(), undo }));
         let outer = std::mem::replace(&mut self.undid, false);
         let open_card = self.rail_open;
+        let resized = matches!(message, Message::Resized(_));
         let task = self.handle(message);
-        // Another card of the rail, or none: what the last one's scroll said goes with it (PR review of
-        // #899) – a card that does not roll reports nothing.
-        if self.rail_open != open_card {
+        // Another card of the rail, or none, or another window size: what the last scroll said goes
+        // (PR review of #899) – a card that no longer rolls reports nothing, so it would keep the hint.
+        if self.rail_open != open_card || resized {
             self.rail_scroll = None;
         }
         let taken = self.undid;
