@@ -17,6 +17,8 @@ run(){ local ww=$(( $1 < 500 ? 500 : $1 )); $CHROME --headless=new --no-sandbox 
 probe=$(mktemp --suffix=.html); echo '<script>document.write("<i id=v>"+innerHeight+"</i>")</script>' > "$probe"
 got=$($CHROME --headless=new --no-sandbox --disable-gpu --window-size=800,600 --dump-dom "file://$probe" 2>/dev/null | grep -o 'id="v">[0-9]*' | grep -o '[0-9]*$'); rm -f "$probe"
 OFF=$((600-got))
+# The problems of one case, in a file of its own (review of #899: no fixed path in /tmp).
+errs=$(mktemp); trap 'rm -f "$errs"' EXIT
 CASES=(
  # Breite Höhe Zustand
  "390 844 app=mail"            "768 1024 app=mail"          "1024 768 app=mail"          "1440 900 app=mail"   "1920 1080 app=mail"
@@ -33,9 +35,9 @@ for c in "${CASES[@]}"; do
   read -r w h q <<<"$c"
   for t in light dark; do
     res=$(run "$w" "$h" "$q&theme=$t" | python3 -c 'import sys,re,html;d=sys.stdin.read();m=re.search(r"<pre id=\"check-result\">(.*?)</pre>",d,re.S);print(html.unescape(m.group(1)) if m else "{\"problems\":[\"keine Messung\"]}")')
-    n=$(python3 -c 'import sys,json;d=json.loads(sys.argv[1]);p=d.get("problems",[]);f=d.get("frame",[0,0]);p+= [] if f==[int(sys.argv[3]),int(sys.argv[2])] else ["Rahmen %s statt %sx%s"%(f,sys.argv[3],sys.argv[2])];print(len(p));[print("   - "+x,file=sys.stderr) for x in p]' "$res" "$h" "$w" 2>/tmp/messen-p.txt)
+    n=$(python3 -c 'import sys,json;d=json.loads(sys.argv[1]);p=d.get("problems",[]);f=d.get("frame",[0,0]);p+= [] if f==[int(sys.argv[3]),int(sys.argv[2])] else ["Rahmen %s statt %sx%s"%(f,sys.argv[3],sys.argv[2])];print(len(p));[print("   - "+x,file=sys.stderr) for x in p]' "$res" "$h" "$w" 2>"$errs")
     info=$(python3 -c 'import sys,json;d=json.loads(sys.argv[1]);i=d.get("info",{});k=i.get("ki",{});print("%-7s KI %s, Symbol unten %s/rechts %s px, Kontrast %s:1, in Mehr: %d" % (d.get("cls"),k.get("flaeche"),k.get("abstandUnten"),k.get("abstandRechts"),k.get("kontrast"),len(i.get("inMehr",[]))))' "$res")
-    if [ "$n" = "0" ]; then echo "ok    ${w}×${h} $q ($t) · $info"; else echo "FEHLER ${w}×${h} $q ($t): $n"; cat /tmp/messen-p.txt; fail=1; fi
+    if [ "$n" = "0" ]; then echo "ok    ${w}×${h} $q ($t) · $info"; else echo "FEHLER ${w}×${h} $q ($t): $n"; cat "$errs"; fail=1; fi
     [ $first = 1 ] || echo "," >> messung.json; first=0
     printf '{"breite":%s,"hoehe":%s,"zustand":"%s","theme":"%s","ergebnis":%s}' "$w" "$h" "$q" "$t" "$res" >> messung.json
   done

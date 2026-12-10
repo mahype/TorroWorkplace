@@ -176,8 +176,9 @@ impl Anchors {
     }
 
     /// The same anchors with the items' anchors falling back to the icon of their group in the
-    /// mail's action rail (task E14.3, [`RailAnchors`]): Later and "Move to …" to File, Task, Event
-    /// and "Category ▸" to Torro, the bell to Mute. Expanded, an item's row registers its own anchor
+    /// mail's action rail (task E14.3, [`RailAnchors`]): Later and "Move to …" to File (Archive), Task
+    /// and Event to Torro (the first cross-reference), "Category ▸" to Mark (issue #899), the bell to
+    /// Mute. Expanded, an item's row registers its own anchor
     /// and its menu hangs there; collapsed – or once the open group closed on the click – the row
     /// is not on screen and the menu hangs at the group's icon. The rail is fixed beside the mail,
     /// so that icon is always in view. Where no rail is drawn (the hub, the App Feed) the fallbacks
@@ -191,7 +192,8 @@ impl Anchors {
             lane: self.lane.or(&rail.file),
             task: self.task.or(&rail.torro),
             event: self.event.or(&rail.torro),
-            category: self.category.or(&rail.torro),
+            // Issue #899: "Category ▸" stands under Mark in the interaction rail.
+            category: self.category.or(&rail.mark),
             hide: self.hide.or(&rail.mute),
             save_rail: self.save_rail.or(&rail.save),
             save_pdf: self.save_pdf.or(&rail.save),
