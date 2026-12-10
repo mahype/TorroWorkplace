@@ -136,9 +136,9 @@ aus einem Guss wirkt:
   Größe in einer eigenen Zeile direkt über der Liste (#601, `search::mail_bar`): ohne Rahmen und ohne Pillenform, eine
   leicht abgesetzte Fläche (`style::text_input_quiet`: `HOVER`, Hover `SELECTED`, Fokus mit `FOCUS_RING`), bündig mit
   der Liste, ihr Text auf der Achse der Mail-Zeilen, Filter und „Clear search“ rechts im Feld; über dem Leser Betreff, „6 von 9“, ⌃ ⌄
-  (kein Knopf „In neuem Fenster“, #600). Die **Aktionsleiste schwebt** als Karte (Menü-Stil, Radius `lg`) senkrecht mittig am rechten
-  Rand über der Mail (`widgets::floating_rail`); Text und Kopf halten `widgets::floating_rail_room()` Abstand (#545:
-  die Leiste verdeckte sonst die Zeit am Ende des Kopfes). Die **Mail-Zeile** hat zwei Zeilen (Absender · Büroklammer · Zeit, Betreff · Markierungen), Tagesköpfe
+  (kein Knopf „In neuem Fenster“, #600). Rechts steht seit #899 die **Interaktionsleiste** fest am Fensterrand über die
+  volle Höhe (`widgets::interaction_rail`, Abschnitt 5); Text und Kopf brauchen keinen Abstand mehr für eine schwebende
+  Leiste. Die **Mail-Zeile** hat zwei Zeilen (Absender · Büroklammer · Zeit, Betreff · Markierungen), Tagesköpfe
   und vorn den Kreis des Absenders (`widgets::sender_circle`, Farbe aus `Palette::sender` über die Adresse). Die **Anhänge**
   stehen unter der Mail, nicht im Kopf (#491): breit als Kacheln (`widgets::split_file_chip`) in einem Block unten im
   Leser, mit Abstand zur schwebenden Leiste, mittel und schmal als Zeilen im festen Fuß des Paneels.
@@ -190,7 +190,7 @@ aus einem Guss wirkt:
 | `LINE_STRONG` | Weiß 10 % | Schwarz 11 % | Rahmen von Knöpfen, Eingaben, Chips, Menüs |
 | `LINE_SELECTED` | Weiß 28 % | Schwarz 32 % | Kante von Gewähltem (Chip, aktives Segment) und Hover gerahmter Knöpfe (`Palette::line_selected`) |
 | `FOCUS_RING` | Weiß 35 % | Schwarz 50 % | Fokus, 2 px, 1 px Abstand (≥ 3:1) |
-| `ACCENT` | Torro-Rot `#D50C0C` | dto. | **nur** Primärknopf, Heute, Jetzt-Linie, App-Logo |
+| `ACCENT` | Torro-Rot `#D50C0C` | dto. | **nur** Primärknopf, Heute, Jetzt-Linie, App-Logo, KI-Assistent unten rechts in der Interaktionsleiste (#899) |
 | `merged` | `#A78BFA` | `#7C5CE6` | GitHub „gemergt/erledigt geschlossen“ (Violett): **nur** Icon oder Punkt neben einem Wort (≥ 3:1 auf allen Flächen, `Palette::merged`), nie als Text |
 | Kalender/Listen | `#5B8CFF` `#3FB984` `#E8A33D` `#D96CA8` `#A78BFA` | `#3B6EF0` `#1F9D68` `#B06F12` `#C2508F` `#7C5CE6` | Standardfarben, Tönung 18 % (hell 14 %) |
 | `chart` | `#3B78D8` `#C9701E` `#2E9E6B` `#B5509A` | `#2F6BC9` `#B8621A` `#2A9466` `#A8448C` | Diagrammreihen in fester Reihenfolge (E8.8b), mit dem Dataviz-Validator geprüft; nur Marken, nie Text, nie Status oder Rot |
@@ -429,7 +429,28 @@ ist kein Knopf: Geklickt wird die Zeile, geändert wird über ihr Menü.
   `SELECTED` mit Rand `LINE_STRONG`, Zeichen in `TEXT`; mit Farbe des Nutzers nur getönt (`Palette::tinted` über
   `PANEL`, ohne Rand), nie die volle Farbe als Fläche. Alle Bausteine der Dichten anschauen:
   `cargo run -p torro-gui --example gallery -- --cards` (dazu `--light`, `--design comfort`, `--design dense`).
-- **Aktionsleiste der Mail** (E14, nur das Mail-Fenster, alle Größen; Entwurf
+- **Interaktionsleiste** (#899, Entwurf v3 `docs/prototypes/interaktionsleiste/`, zuerst im Mail-Fenster, weitere Apps
+  folgen): eine feste Spalte am rechten Fensterrand über die volle Höhe, auch neben der oberen Zeile
+  (`Shell::interaction_rail`), **immer dunkel** (dunkles Theme des Farbschemas, Fläche `bg`, auch im hellen Fenster), links
+  eine `LINE`. Breite `interaction_rail::column_width`: 60 (`shell::rail()`) in Breit und Mittel, 48
+  (`size::rail_compact()`) in Schmal, Mini und Leiste; ausgeklappt `size::rail_wide()` (248). Von oben: Kopf (nur Breit,
+  `panel-right`, Taste `]`) · **App** (höchstens 2, zuerst „Neu“ mit dem Anlege-Symbol der App) · **Kontext** (höchstens
+  6, Aktionen des gewählten Objekts) · **In anderen Apps** (höchstens 4, Anlege-Symbol der Ziel-App mit 6-px-Punkt in
+  ihrer Farbe, `widgets::AppMark`, Tooltip nennt die App) · Freiraum · **Mehr** · **KI**. Trenner `LINE` über die
+  volle Breite. **Jeder Knopf** ist eine `RailGroup`, so breit wie die Leiste, `size::rail_button()` (44) hoch, eckig;
+  Hover und offenes Menü färben die ganze Fläche (`selected`); Symbol 18 (`icon::SIZE_RAIL`). Ein Knopf mit einem Eintrag
+  hat einen Tooltip links (Wort, Ziel-App, Taste), einer mit mehreren öffnet sein Klappfeld beim Ruhen des Zeigers
+  (`interaction_rail::flyout`). Markierungen stehen dort als Checkboxen (`RailItem::checked`), nie als Schalter.
+  **Priorität** p1–p4 je Knopf (`RailGroup::priority`): Was die Höhe nicht fasst, verschiebt `interaction_rail::arrange`
+  nach „Mehr“ (zuerst p4, innerhalb einer Stufe von unten), „Mehr“ zeigt „+n“ und listet es oben unter „Because of the
+  window height (n)“. **KI-Assistent** immer unten rechts: Quadrat in Leistenbreite auf `accent` (nie `error`),
+  Sparkles 20 (`icon::SIZE_AI`) mittig, Abstand unten = zur Seite; Hover dunkler, offen ✕ auf noch dunklerem Rot; Taste
+  `I`; ausgeklappt mit „AI assistant“. **Start** (E7, `interaction_rail::start_mode`): unter 1024 immer zu; sonst die je
+  App gemerkte Wahl (`ui_state::save_actions_task`), ohne Wahl ab 1680 offen. Behielte die Lesespalte neben der
+  ausgeklappten Leiste weniger als 360, legt sie sich mit Schatten über den Inhalt. Anschauen:
+  `cargo run -p torro-gui --example gallery -- --mailbar`.
+- **Aktionsleiste der Mail** (E14, bis #899 das Mail-Fenster, jetzt durch die Interaktionsleiste ersetzt; die Gruppen
+  bleiben das Kontextmenü der Zeile; Entwurf
   `docs/prototypes/inbox/mail-aktionsleiste.html#d`): Alles, was man mit der geöffneten Mail tun kann, steht in
   **einer Leiste, die seit #456 über der Mail schwebt** (`widgets::floating_rail`, Entwurf
   `docs/prototypes/mail-layout/`): eine Karte im Menü-Stil mit Schatten, Radius `lg`, senkrecht mittig, `space::s()`
