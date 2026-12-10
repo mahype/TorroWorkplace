@@ -2497,4 +2497,67 @@ mod tests {
                 shell(class, side, header, blank(), props).drawer(true, Msg::Close).overlay(layer).into();
         }
     }
+
+    /// Whether the text field `id` holds the keyboard.
+    struct Focused(&'static str, bool);
+
+    impl iced::advanced::widget::Operation for Focused {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+
+        fn focusable(
+            &mut self,
+            id: Option<&iced::widget::Id>,
+            _bounds: iced::Rectangle,
+            state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if id == Some(&iced::widget::Id::new(self.0)) && state.is_focused() {
+                self.1 = true;
+            }
+        }
+    }
+
+    /// Issue #1033: a text field in the body keeps the keyboard while the drawer and a layer over the
+    /// window come and go, in every class with a drawer, with the rail and without – the window stays in
+    /// its place in the widget tree.
+    #[test]
+    fn the_body_keeps_its_state_while_the_drawer_and_layers_come_and_go() {
+        use iced_test::runtime::{UserInterface, user_interface};
+        let _one = one_simulator();
+        const FIELD: &str = "shell-field";
+        let mut renderer = iced::futures::executor::block_on(
+            <iced::Renderer as iced::advanced::renderer::Headless>::new(iced::Font::DEFAULT, iced::Pixels(16.0), None),
+        )
+        .expect("a renderer without a window");
+        let cases = [
+            (SizeClass::Wide, Size::new(1400.0, 900.0), false),
+            (SizeClass::Wide, Size::new(1400.0, 900.0), true),
+            (SizeClass::Medium, Size::new(800.0, 600.0), false),
+            (SizeClass::Medium, Size::new(800.0, 600.0), true),
+            (SizeClass::Narrow, Size::new(480.0, 800.0), false),
+        ];
+        for (class, size, with_rail) in cases {
+            let build = |drawer: bool, layer: bool| -> Element<'static, Msg> {
+                let side = sidebar(sidebar_tools(SidebarMode::Expanded, true, Msg::Switcher), vec![], vec![]);
+                let rail =
+                    with_rail.then(|| sidebar(sidebar_tools(SidebarMode::Rail, true, Msg::Switcher), vec![], vec![]));
+                let header = header_bar([sidebar_toggle(Msg::Close)], header_title(None, "Mail", None), []);
+                let field = iced::widget::text_input("Search", "bud").id(FIELD).on_input(|_| Msg::Close);
+                let layer = layer.then(|| blank().width(Fill).height(Fill).into());
+                shell(class, side, header, field, None).rail(rail).drawer(drawer, Msg::Close).overlay(layer).into()
+            };
+            let mut ui =
+                UserInterface::build(build(false, false), size, user_interface::Cache::default(), &mut renderer);
+            ui.operate(&renderer, &mut iced::advanced::widget::operation::focusable::focus(FIELD.into()));
+            let mut cache = ui.into_cache();
+            for (drawer, layer) in [(false, true), (true, true), (true, false), (false, false), (false, true)] {
+                let mut ui = UserInterface::build(build(drawer, layer), size, cache, &mut renderer);
+                let mut focused = Focused(FIELD, false);
+                ui.operate(&renderer, &mut focused);
+                assert!(focused.1, "{class:?} rail {with_rail}: drawer {drawer}, layer {layer}");
+                cache = ui.into_cache();
+            }
+        }
+    }
 }
