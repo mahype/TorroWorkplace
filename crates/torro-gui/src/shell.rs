@@ -750,6 +750,12 @@ pub fn below_titlebar(size: Size, zoom: f32) -> Size {
 /// system, so the windows of the suite look alike.
 const TOP_ROW: f32 = 40.0;
 
+/// How high the window's top row stands at `zoom`, its line included ([`TOP_ROW`] points): what the
+/// head of the interaction rail beside it takes, so both lines run level (issue #899).
+pub fn top_row_height(zoom: f32) -> f32 {
+    TOP_ROW / zoom
+}
+
 /// Where the top row's own pieces start on macOS, in points from the left edge: the traffic lights
 /// end a light's radius after the third centre ([`LIGHTS`] + 2 × [`LIGHTS_PITCH`]), and half a pitch
 /// more keeps the panel button apart from them.

@@ -2881,7 +2881,8 @@ fn interaction_rails() -> Element<'static, Msg> {
         || RailGroup::new(Icon::Ellipsis, "More", vec![RailItem::new(Icon::Copy, "Copy text", "", Some(Msg::Noop))]);
     let frame = |mode: widgets::RailMode, height: f32, ai_open: bool| -> Element<'static, Msg> {
         let class = torro_gui::layout::SizeClass::Wide;
-        let groups = rail::arrange(groups(), more(), height, class, mode, true);
+        let head = torro_gui::shell::top_row_height(1.0) + size::HAIRLINE;
+        let groups = rail::arrange(groups(), more(), height, class, mode, head);
         let drawn = rail::interaction_rail(Rail {
             groups,
             mode,
@@ -2889,6 +2890,7 @@ fn interaction_rails() -> Element<'static, Msg> {
             active: None,
             on_event: |_| Msg::Noop,
             toggle: widgets::RailToggle::On(Msg::Noop),
+            head,
             ai: Some(Msg::Noop),
             ai_open,
             titles: ["Mail".to_owned(), "This mail".to_owned()],

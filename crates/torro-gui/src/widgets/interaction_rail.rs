@@ -120,8 +120,7 @@ pub fn width(class: SizeClass, mode: RailMode) -> f32 {
 
 /// The room the rail's fixed parts take in a window: the head (where it has one) and its line, the
 /// line above "More", "More" itself and the AI square at the bottom (concept section 4).
-fn fixed_height(class: SizeClass, head: bool) -> f32 {
-    let head = if head { size::rail_button() + LINE } else { 0.0 };
+fn fixed_height(class: SizeClass, head: f32) -> f32 {
     head + LINE + size::rail_button() + column_width(class)
 }
 
@@ -129,7 +128,7 @@ fn fixed_height(class: SizeClass, head: bool) -> f32 {
 /// what the fixed parts leave ([`fixed_height`]), each button [`size::rail_button()`] high and a
 /// line between two sections that show. What does not fit goes, lowest priority first (4, then 3,
 /// then 2, then 1) and within one priority from the bottom up (concept section 4). `true` = shown.
-pub fn fit<M>(groups: &[RailGroup<'_, M>], height: f32, class: SizeClass, mode: RailMode, head: bool) -> Vec<bool> {
+pub fn fit<M>(groups: &[RailGroup<'_, M>], height: f32, class: SizeClass, mode: RailMode, head: f32) -> Vec<bool> {
     let room = height - fixed_height(class, head);
     // Expanded, every section that shows has its title over it (review of #899).
     let title = match mode {
@@ -165,7 +164,7 @@ pub fn arrange<'a, M: Clone>(
     height: f32,
     class: SizeClass,
     mode: RailMode,
-    head: bool,
+    head: f32,
 ) -> Vec<RailGroup<'a, M>> {
     let mut groups: Vec<RailGroup<'a, M>> =
         groups.into_iter().filter(|group| group.section != RailSection::More && !group.items.is_empty()).collect();
@@ -206,8 +205,11 @@ pub struct Rail<'a, M> {
     pub active: Option<usize>,
     /// What the pointer and a click on a button with a card send ([`RailEvent`], index into `groups`).
     pub on_event: fn(RailEvent) -> M,
-    /// The head: the toggle `panel-right` with the key `]` (wide only, concept section 3).
+    /// The head: the toggle `panel-right-open`/`-close` with the key `]` (wide only, concept section 3).
     pub toggle: RailToggle<M>,
+    /// How high the head stands with its line: as high as the window's top row
+    /// (`shell::top_row_height`), so both lines run level (designer review of #899, K2).
+    pub head: f32,
     /// What the AI button sends: the chat with the app's context. `None` shows it off.
     pub ai: Option<M>,
     /// The AI's panel is open: the button shows ✕ on a darker red (E10).
@@ -234,13 +236,13 @@ pub struct Rail<'a, M> {
 ///   the icons in the collapsed rail's column at the right, so they keep their place (concept
 ///   section 0), a title over each section; the AI row says "AI assistant" with `I`.
 pub fn interaction_rail<'a, M: Clone + 'a>(rail: Rail<'a, M>) -> Element<'a, M> {
-    let Rail { groups, mode, class, active, on_event, toggle, ai, ai_open, titles } = rail;
+    let Rail { groups, mode, class, active, on_event, toggle, head: head_height, ai, ai_open, titles } = rail;
     let expanded = mode == RailMode::Expanded;
     let column = column_width(class);
     let line = || rule::horizontal(LINE).style(style::rule);
     let mut top = iced::widget::column![].width(Fill);
     if toggle.has_head() {
-        top = top.push(head(toggle, mode, column)).push(line());
+        top = top.push(head(toggle, mode, column, (head_height - LINE).max(0.0))).push(line());
     }
     let mut foot: Option<Element<'a, M>> = None;
     let mut section: Option<RailSection> = None;
@@ -317,7 +319,7 @@ fn section_title_height() -> f32 {
 
 /// The head: the toggle `panel-right` over the whole width, "Expand actions" / "Collapse actions"
 /// with `]` in its tooltip, expanded as words at the left; off with its reason as the tooltip.
-fn head<'a, M: Clone + 'a>(toggle: RailToggle<M>, mode: RailMode, column: f32) -> Element<'a, M> {
+fn head<'a, M: Clone + 'a>(toggle: RailToggle<M>, mode: RailMode, column: f32, height: f32) -> Element<'a, M> {
     let word = match mode {
         RailMode::Collapsed => tr("Expand actions").to_owned(),
         RailMode::Expanded => tr("Collapse actions").to_owned(),
@@ -328,15 +330,20 @@ fn head<'a, M: Clone + 'a>(toggle: RailToggle<M>, mode: RailMode, column: f32) -
         RailToggle::Hidden => (None, None),
     };
     let key = if press.is_some() { "]" } else { "" };
-    let face = face(Icon::PanelRight, None, None, 0, column);
+    // Its own icon, not the `panel-right` of the right column beside it (designer review, K3).
+    let which = match mode {
+        RailMode::Collapsed => Icon::PanelRightOpen,
+        RailMode::Expanded => Icon::PanelRightClose,
+    };
+    let face = face(which, None, None, 0, column, height, press.is_some());
     match mode {
-        RailMode::Expanded => surface(labelled(word, key, face), press, false),
+        RailMode::Expanded => surface(labelled(word, key, false, face, height), press, false, height),
         RailMode::Collapsed => {
             let hint: Element<'a, M> = match why {
                 Some(why) => typo::text(typo::caption(), why).style(theme::text_2).into(),
                 None => hint(word, key),
             };
-            tip(surface(face, press, false), hint, tooltip::Position::Left)
+            tip(surface(face, press, false, height), hint, tooltip::Position::Left)
         }
     }
 }
@@ -356,6 +363,10 @@ fn button_of<'a, M: Clone + 'a>(
     // A single item speaks with its own words and key; a group with its title and the key of the
     // item its click does; "More" with no key, as its click only opens its card.
     let (word, key) = match group.items.first() {
+        // "…" where a choice or a dialog follows (designer review, K5): Follow up…, Mute…, Task….
+        Some(item) if single && item.opens_menu && !item.label.ends_with('…') => {
+            (format!("{}…", item.label), if press.is_some() { item.key } else { "" })
+        }
         Some(item) if single => (item.label.to_string(), if press.is_some() { item.key } else { "" }),
         Some(item) if !is_more && item.on_press.is_some() && !item.danger && !group.card => {
             (group.label.to_string(), item.key)
@@ -363,10 +374,12 @@ fn button_of<'a, M: Clone + 'a>(
         _ => (group.label.to_string(), ""),
     };
     let hidden = if is_more { group.hidden } else { 0 };
-    let face = face(group.icon, group.tint, group.app, hidden, column);
-    let content = if expanded { labelled(word.clone(), key, face) } else { face };
     let off = press.is_none();
-    let button = surface(content, press, open);
+    let face = face(group.icon, group.tint, group.app, hidden, column, size::rail_button(), !off);
+    // A group with a card of items ends in "▸" in the expanded rail, as a submenu does (K5).
+    let chevron = !single && !group.card && !is_more && !off;
+    let content = if expanded { labelled(word.clone(), key, chevron, face, size::rail_button()) } else { face };
+    let button = surface(content, press, open, size::rail_button());
     let button: Element<'a, M> = if single || group.card {
         if expanded || (group.card && open) {
             button
@@ -379,8 +392,9 @@ fn button_of<'a, M: Clone + 'a>(
         }
     } else if off {
         // Nothing to open (an empty "More", a group of items that are all off): no card under the
-        // pointer, but its name in a tooltip (PR review of #899).
-        if expanded { button } else { tip(button, hint(word, ""), tooltip::Position::Left) }
+        // pointer, but its name – and for "More" why it is off – in a tooltip (PR review of #899, K1).
+        let name = if is_more { format!("{word} · {}", tr("Nothing more for this view")) } else { word };
+        if expanded { button } else { tip(button, hint(name, ""), tooltip::Position::Left) }
     } else {
         mouse_area(button).on_enter(on_event(RailEvent::Enter(at))).on_exit(on_event(RailEvent::Leave(at))).into()
     };
@@ -425,7 +439,15 @@ fn hint<'a, M: 'a>(word: String, key: &'static str) -> Element<'a, M> {
 
 /// The icon of a button in the rail's column: 18 in `text_2` (a `tint` in its colour), with the
 /// app's dot on its corner for a cross-reference and "+n" at the column's top right for "More".
-fn face<'a, M: 'a>(which: Icon, tint: Option<Color>, app: Option<AppMark>, more: usize, column: f32) -> Element<'a, M> {
+fn face<'a, M: 'a>(
+    which: Icon,
+    tint: Option<Color>,
+    app: Option<AppMark>,
+    hidden: usize,
+    column: f32,
+    height: f32,
+    on: bool,
+) -> Element<'a, M> {
     let mark: Element<'a, M> = icon(which, icon::SIZE_RAIL)
         .style(move |t: &Theme, status| {
             let p = palette(t);
@@ -436,24 +458,68 @@ fn face<'a, M: 'a>(which: Icon, tint: Option<Color>, app: Option<AppMark>, more:
             };
             svg::Style { color: Some(colour) }
         })
+        // Off reads off: faded as any button that is off (designer review, K1).
+        .opacity(if on { 1.0 } else { style::DISABLED_ALPHA })
         .into();
     let mark = match app {
         // The dot takes the dark theme's colour, as the rail draws in it.
         Some(app) => badged(mark, app.colour(&theme::palette(&theme::theme()))),
         None => mark,
     };
-    let centred = container(mark).center_x(column).center_y(size::rail_button());
-    if more == 0 {
+    let centred = container(mark).center_x(column).center_y(height);
+    if hidden == 0 {
         return centred.into();
     }
-    let count = typo::text(typo::micro().tabular(), format!("+{more}")).style(theme::text_2);
-    let count =
-        container(count).width(column).padding(Padding::new(space::xs()).right(space::xs())).align_right(column);
-    stack![centred, count].width(column).height(size::rail_button()).into()
+    stack![centred, hidden_badge(hidden, column)].width(column).height(height).into()
+}
+
+/// "+n" at "More" (concept section 9, no. 11; designer review of #899, P1): a neutral badge – a pill
+/// lighter than the rail with its number in `text`, never in the accent, as left-out buttons wait for
+/// nothing – at the top right of the icon, above its dots, and at least [`badge_inset`] in from the
+/// window's edge.
+fn hidden_badge<'a, M: 'a>(hidden: usize, column: f32) -> Element<'a, M> {
+    let number = typo::text(typo::micro().tabular(), format!("+{hidden}"))
+        .wrapping(Wrapping::None)
+        .style(|t: &Theme| iced::widget::text::Style { color: Some(palette(t).text) });
+    let height = typo::line_height(typo::micro());
+    let pill = container(number).padding(Padding::ZERO.horizontal(space::xs())).height(height).center_y(height).style(
+        move |t: &Theme| {
+            let p = palette(t);
+            container::Style {
+                background: Some(Background::Color(badge_fill(&p))),
+                border: iced::border::rounded(height / 2.0),
+                ..container::Style::default()
+            }
+        },
+    );
+    container(pill)
+        .width(column)
+        .align_right(column)
+        .padding(Padding::ZERO.top(space::xs()).right(badge_inset(column)))
+        .into()
+}
+
+/// The surface of the badge "+n": the rail's `bg` lifted towards `text`, plainly lighter than the
+/// rail and neutral.
+fn badge_fill(p: &Palette) -> Color {
+    mix(p.bg, p.text, 0.2)
+}
+
+/// How far the badge "+n" keeps from the window's edge: the line and [`space::m()`] (13 in the
+/// standard design), as far as the rail's other content keeps – at the icon's top right in every
+/// width of the rail (designer review, P1).
+fn badge_inset(_column: f32) -> f32 {
+    space::m() + LINE
 }
 
 /// An expanded row: `word` and `key` at the left, `face` in the collapsed rail's column at the right.
-fn labelled<'a, M: 'a>(word: String, key: &'static str, face: Element<'a, M>) -> Element<'a, M> {
+fn labelled<'a, M: 'a>(
+    word: String,
+    key: &'static str,
+    chevron: bool,
+    face: Element<'a, M>,
+    height: f32,
+) -> Element<'a, M> {
     let mut content = row![
         typo::text(typo::body(), word)
             .wrapping(Wrapping::None)
@@ -465,18 +531,24 @@ fn labelled<'a, M: 'a>(word: String, key: &'static str, face: Element<'a, M>) ->
     if !key.is_empty() {
         content = content.push(kbd(key));
     }
+    if chevron {
+        let mark: Element<'a, M> = icon(Icon::ChevronRight, icon::SIZE_SM)
+            .style(|t: &Theme, _| svg::Style { color: Some(palette(t).text_3) })
+            .into();
+        content = content.push(mark).spacing(space::xs());
+    }
     row![container(content).padding(Padding::ZERO.left(space::m()).right(space::s())).width(Fill), face]
         .align_y(Alignment::Center)
-        .height(size::rail_button())
+        .height(height)
         .into()
 }
 
 /// A button over the rail's whole width, [`size::rail_button()`] high, square: no surface at rest,
 /// `selected` from edge to edge on hover, pressed and while `open` (E1); off at 40 % without `press`.
-fn surface<'a, M: Clone + 'a>(content: Element<'a, M>, press: Option<M>, open: bool) -> Element<'a, M> {
+fn surface<'a, M: Clone + 'a>(content: Element<'a, M>, press: Option<M>, open: bool, height: f32) -> Element<'a, M> {
     button(content)
         .width(Fill)
-        .height(size::rail_button())
+        .height(height)
         .padding(0)
         .style(move |t: &Theme, status| rail_button(t, status, open))
         .on_press_maybe(press)
@@ -559,6 +631,9 @@ mod tests {
     use super::*;
     use crate::widgets::RailItem;
 
+    /// The head as high as the window's top row (40, `shell::top_row_height` at zoom 1).
+    const HEAD: f32 = 40.0;
+
     #[derive(Debug, Clone, PartialEq)]
     enum Msg {
         Go,
@@ -598,16 +673,16 @@ mod tests {
     #[test]
     fn the_height_keeps_the_higher_priorities() {
         let more = || RailGroup::new(Icon::Ellipsis, "More", Vec::new());
-        let all = arrange(mail(), more(), 900.0, SizeClass::Wide, RailMode::Collapsed, true);
+        let all = arrange(mail(), more(), 900.0, SizeClass::Wide, RailMode::Collapsed, HEAD);
         assert_eq!(all.len(), 12, "all 11 and More");
         assert_eq!(all.last().map(|more| more.hidden), Some(0));
-        let low = arrange(mail(), more(), 400.0, SizeClass::Wide, RailMode::Collapsed, true);
+        let low = arrange(mail(), more(), 400.0, SizeClass::Wide, RailMode::Collapsed, HEAD);
         assert_eq!(names(&low), ["New", "Reply", "Archive", "Follow up", "Mark", "More"]);
         let more_low = low.last().expect("More");
         assert_eq!(more_low.hidden, 6);
         assert_eq!(more_low.overflow, 6);
         assert_eq!(more_low.section, RailSection::More);
-        let strip = arrange(mail(), more(), 120.0, SizeClass::Strip, RailMode::Collapsed, false);
+        let strip = arrange(mail(), more(), 120.0, SizeClass::Strip, RailMode::Collapsed, 0.0);
         assert_eq!(names(&strip), ["More"], "only More and the AI");
         assert_eq!(strip[0].hidden, 11);
     }
@@ -616,14 +691,14 @@ mod tests {
     /// Mute and Fetch go (p4), in that order from the bottom.
     #[test]
     fn the_lowest_priority_goes_first_from_the_bottom() {
-        let shown = fit(&mail(), 560.0, SizeClass::Wide, RailMode::Collapsed, true);
+        let shown = fit(&mail(), 560.0, SizeClass::Wide, RailMode::Collapsed, HEAD);
         let hidden: Vec<usize> = (0..shown.len()).filter(|at| !shown[*at]).collect();
         assert_eq!(hidden, [1, 7], "Fetch and Mute");
-        assert_eq!(fixed_height(SizeClass::Wide, true), 2.0 * size::rail_button() + 2.0 * LINE + shell::rail());
+        assert_eq!(fixed_height(SizeClass::Wide, HEAD), HEAD + LINE + size::rail_button() + shell::rail());
         // Review of #899: expanded, the titles of the three sections count too – at 700 high the
         // eleven buttons fit collapsed, not with their titles.
-        let collapsed = fit(&mail(), 700.0, SizeClass::Wide, RailMode::Collapsed, true);
-        let expanded = fit(&mail(), 700.0, SizeClass::Wide, RailMode::Expanded, true);
+        let collapsed = fit(&mail(), 700.0, SizeClass::Wide, RailMode::Collapsed, HEAD);
+        let expanded = fit(&mail(), 700.0, SizeClass::Wide, RailMode::Expanded, HEAD);
         assert!(collapsed.iter().all(|on| *on));
         assert!(expanded.iter().any(|on| !*on), "the titles take room");
     }
@@ -662,6 +737,19 @@ mod tests {
         }
     }
 
+    /// Designer review of #899, P1: "+n" keeps at least 13 from the window's edge in every class and
+    /// stands on a neutral surface plainly lighter than the rail, not in the accent.
+    #[test]
+    fn the_hidden_count_is_a_neutral_badge_clear_of_the_edge() {
+        for class in [SizeClass::Wide, SizeClass::Narrow] {
+            assert!(badge_inset(column_width(class)) >= space::m() + LINE, "{class:?}");
+        }
+        let theme = theme::theme();
+        let p = palette(&theme);
+        assert_ne!(badge_fill(&p), p.accent);
+        assert!(badge_fill(&p).r > p.bg.r + 0.1, "lighter than the rail");
+    }
+
     /// E3: the hover and the open state darken the accent, so white on it gains contrast.
     #[test]
     fn the_ai_darkens_on_hover_and_while_open() {
@@ -683,7 +771,7 @@ mod tests {
         let draft = RailGroup::new(Icon::Trash2, "Delete", vec![delete]);
         assert!(draft.first_press().is_none());
         let more = RailGroup::new(Icon::Ellipsis, "More", Vec::new());
-        let groups = arrange(vec![draft], more, 900.0, SizeClass::Wide, RailMode::Collapsed, true);
+        let groups = arrange(vec![draft], more, 900.0, SizeClass::Wide, RailMode::Collapsed, HEAD);
         assert_eq!(click(&groups[0], 0, Msg::Rail), (Some(Msg::Rail(RailEvent::Open(0))), false));
         // An empty "More" is off; a single item that goes is a click of its own.
         assert_eq!(click(&groups[1], 1, Msg::Rail), (None, false));
@@ -702,7 +790,7 @@ mod tests {
         for mode in [RailMode::Collapsed, RailMode::Expanded] {
             let mut groups = mail();
             groups[8] = groups[8].clone().into_app(AppMark::Tasks);
-            let groups = arrange(groups, more.clone(), 400.0, SizeClass::Wide, mode, true);
+            let groups = arrange(groups, more.clone(), 400.0, SizeClass::Wide, mode, HEAD);
             let _: Element<'_, Msg> = interaction_rail(Rail {
                 groups: groups.clone(),
                 mode,
@@ -710,6 +798,7 @@ mod tests {
                 active: Some(0),
                 on_event: |_| Msg::Go,
                 toggle: RailToggle::On(Msg::Go),
+                head: HEAD,
                 ai: Some(Msg::Go),
                 ai_open: mode == RailMode::Expanded,
                 titles: ["Mail".to_owned(), "This mail".to_owned()],
