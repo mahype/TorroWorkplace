@@ -35,9 +35,7 @@ use torro_gui::{style, typo};
 use torro_ipc::extensions::{PreviewKind, PreviewProvider};
 use torro_ipc::{Request, Response};
 
-use super::{
-    Action, Data, Problem, chevron, dialog, dialog_foot, dialog_head, error_text, failed_row, field, form_field,
-};
+use super::{Action, Data, Problem, chevron, dialog, dialog_foot, dialog_head, error_text, failed_row, field};
 use super::{notice, pressable, said, setting_row};
 
 /// The id of the dialog's field of the kind: it takes the focus when the dialog opens.
@@ -579,18 +577,29 @@ pub fn page<'a>(state: &'a State, data: &'a Data, words: bool) -> Element<'a, su
             column(groups).spacing(layout::section_gap()).into()
         }
     };
-    column![].push(state.problem.clone().map(notice)).push(intro()).push(body).spacing(layout::section_gap()).into()
+    let page = column![]
+        .push(state.problem.clone().map(notice))
+        .push(intro())
+        .push(body)
+        .spacing(layout::section_gap())
+        .width(Fill);
+    // The groups stay as wide as they are readable; wider they only pull the buttons away from the names
+    // (the designer's review of #791, round 2).
+    container(container(page).max_width(GROUPS_MAX)).width(Fill).into()
 }
+
+/// How wide a group of this page may grow, whatever the window holds.
+const GROUPS_MAX: f32 = 896.0;
 
 /// The rule of the page as one sentence above the groups, so a person reads how the list works before the first
 /// group instead of at its foot (issue #791, the designer's review).
 fn intro<'a>() -> Element<'a, super::Message> {
-    let sentence = typo::text(typo::meta(), tr(RULE)).style(theme::text_2).wrapping(Wrapping::WordOrGlyph).width(Fill);
-    container(widgets::reading_cell(sentence)).width(Fill).padding([0.0, space::l()]).into()
+    // No padding of its own: the group titles stand at the page's edge, and the sentence stands with them.
+    typo::text(typo::meta(), tr(RULE)).style(theme::text_2).wrapping(Wrapping::WordOrGlyph).width(Fill).into()
 }
 
 /// How the list works, read above the groups ([`intro`]).
-const RULE: &str = "Cards ask the providers from top to bottom; the first that delivers draws the picture, without one the card shows the file type's symbol. Torro's own come before MCP servers. Only you can change this list.";
+const RULE: &str = "Torro asks the providers from top to bottom. The first that delivers a picture draws it. Delivers none, the card shows the file type's symbol.";
 
 /// The list could not be read. A wide window shows the section's usual row ([`failed_row`]); in a narrow one the
 /// sentence is longer than the room beside a button, so the title wraps and "Retry" stands under the words instead of
@@ -654,6 +663,23 @@ fn kind_word(kind: &str) -> Option<&'static str> {
     Some(word)
 }
 
+/// The head of a kind's group: the word people use in the page's text colour, the media type or extension behind it
+/// in `text_3`, so the eye reads the word first (the designer's review of #791, round 2). A kind without a word, and
+/// `*`, stand alone as a group title does.
+fn kind_head<'a>(kind: &str, buttons: Vec<Element<'a, super::Message>>) -> Element<'a, super::Message> {
+    let Some(word) = kind_word(kind).filter(|_| kind != ANY) else {
+        return widgets::group_title(kind_title(kind), buttons);
+    };
+    let title = row![
+        typo::text(typo::caption(), tr(word)).style(theme::text),
+        typo::text(typo::caption(), format!("· {kind}")).style(theme::text_3),
+    ]
+    .spacing(space::xs())
+    .align_y(iced::Alignment::Center)
+    .width(Fill);
+    row![title].extend(buttons).spacing(space::s()).align_y(iced::Alignment::Center).into()
+}
+
 /// One kind: "Remove" at its title (not at `*`), a row per provider with ↑, ↓ and "Remove", the providers removed
 /// meanwhile at their old places with "Undo", "No provider" when it has none, and "Add provider…".
 fn kind_group<'a>(
@@ -671,7 +697,7 @@ fn kind_group<'a>(
             false => widgets::icon_button(Icon::X, tr("Remove file type"), press),
         }
     });
-    let head = widgets::group_title(kind_title(&entry.kind), remove.into_iter().collect());
+    let head = kind_head(&entry.kind, remove.into_iter().collect());
     let mut rows: Vec<Element<'a, super::Message>> = entry
         .providers
         .iter()
@@ -747,9 +773,9 @@ fn removed_row<'a>(data: &Data, provider: &PreviewProvider, at: usize, busy: boo
 /// A kind removed while the page is open: its group falls to one row with "Undo".
 fn removed_kind_group<'a>(kind: &str, at: usize, busy: bool) -> Element<'a, super::Message> {
     // The group's title names the kind already, so its one row says only what happened to it.
-    let detail = tr("Its files follow All other file types again.").to_string();
+    let detail = tr("Its files follow \"All other file types\" again.").to_string();
     let row = setting_row(None, tr("Removed"), Some(detail), undo_button(at, busy));
-    widgets::group_with(Some(widgets::group_title(kind_title(kind), Vec::new())), vec![row], None)
+    widgets::group_with(Some(kind_head(kind, Vec::new())), vec![row], None)
 }
 
 /// "Undo" of the removed thing at `at`; off while a change runs.
@@ -878,7 +904,7 @@ fn dropdown<'a>(state: &'a State, data: &'a Data, key: &'a Menu) -> Element<'a, 
         sections.push(MenuSection::titled(tr("Torro"), own));
     }
     if !servers.is_empty() {
-        sections.push(MenuSection::titled(tr("MCP servers"), servers));
+        sections.push(MenuSection::titled(tr("MCP servers that deliver previews"), servers));
     }
     let align = match key {
         Menu::Add(_) => Align::Start,
@@ -897,12 +923,12 @@ fn add_dialog<'a>(state: &'a State, adding: &'a Adding, data: &'a Data) -> Eleme
         .on_submit(msg(Message::SubmitAdd));
     let input = column![input].push(problem.map(error_text)).spacing(space::xs());
     let hint = tr("A media type such as image/heic, or an extension such as .heic.").to_string();
-    let kind = form_field(tr("File type"), Some(hint), input.into(), None);
+    let kind = dialog_field(tr("File type"), Some(hint), input.into());
     let name = chosen(adding, &data.previews)
         .and_then(|id| data.previews.providers().iter().find(|provider| provider.id == id))
         .map_or_else(String::new, |provider| provider_name(data, provider));
     let choose = choose_button(state, name);
-    let provider = form_field(tr("Provider"), None, choose, None);
+    let provider = dialog_field(tr("Provider"), None, choose);
     // The dialog is a frame already: the two fields stand in it without a second one around them.
     let body: Element<'a, super::Message> = column![kind, provider].spacing(space::m()).into();
     let primary = match adding.busy {
@@ -913,6 +939,20 @@ fn add_dialog<'a>(state: &'a State, adding: &'a Adding, data: &'a Data) -> Eleme
     let foot = dialog_foot(wrong, None, (tr("Cancel"), msg(Message::CloseAdd)), Some(primary));
     let head = dialog_head(tr("Add file type").to_string(), None, None, msg(Message::CloseAdd));
     dialog(torro_gui::dialog::frame(head, body, foot, space::xl()), size::form_max(), msg(Message::CloseAdd))
+}
+
+/// A field of the dialog: its name, what it takes, and the control. Like `super::form_field`, but without its own
+/// padding — the dialog's frame already holds every edge at 24 (the designer's review of #791, round 2).
+fn dialog_field<'a>(
+    label: &'a str,
+    hint: Option<String>,
+    control: Element<'a, super::Message>,
+) -> Element<'a, super::Message> {
+    let mut lines = column![widgets::ellipsized(typo::body(), label, theme::text)].spacing(space::xs());
+    if let Some(hint) = hint {
+        lines = lines.push(typo::text(typo::meta(), hint).style(theme::text_2).wrapping(Wrapping::WordOrGlyph));
+    }
+    lines.push(control).width(Fill).into()
 }
 
 /// The dialog's provider as a dropdown trigger beside the kind's field: the suite's select button, but with the name

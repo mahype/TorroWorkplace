@@ -1109,6 +1109,7 @@ impl Ui {
             | Open::FilePreviewsAdd
             | Open::FilePreviewsAddValid
             | Open::FilePreviewsMenu
+            | Open::FilePreviewsStates
             | Open::FilePreviewsRemoved
             | Open::FilePreviewsRemovedKind
             | Open::FilePreviewsError => {
@@ -1118,12 +1119,19 @@ impl Ui {
                     let why = connections::previews::SERVICE_SILENT.to_string();
                     self.data.previews = connections::previews::Previews::Failed(why);
                 }
-                // A kind removed stands below every kind still listed: the demo keeps only one, so the group with
-                // "Undo" is in the picture (the designer's review of #791).
-                if open == Open::FilePreviewsRemovedKind
+                // A picture of the page shows only its head, so these states keep the kinds they are about: a kind
+                // removed stands below every kind still listed, and the rows a person must understand (a provider
+                // gone, one switched off, a kind without one, `*` with its footer) sit in `.acproj` and `.heic`
+                // (the designer's review of #791, rounds 1 and 2).
+                let keep: &[&str] = match open {
+                    Open::FilePreviewsRemovedKind => &["image/png", "*"],
+                    Open::FilePreviewsStates | Open::FilePreviewsMenu => &[".acproj", ".heic", "*"],
+                    _ => &[],
+                };
+                if !keep.is_empty()
                     && let connections::previews::Previews::Listed { kinds, .. } = &mut self.data.previews
                 {
-                    kinds.retain(|entry| matches!(entry.kind.as_str(), "image/png" | "*"));
+                    kinds.retain(|entry| keep.contains(&entry.kind.as_str()));
                 }
                 let page = |message| Message::Connections(connections::Message::Previews(message));
                 let mut messages = vec![
@@ -4237,6 +4245,15 @@ mod tests {
         }
         let menu = started(&["--demo", "--open", "file-previews-menu"]);
         assert!(menu.page_overlay().is_some() && menu.page_menu_open(), "a menu dims nothing");
+        assert!(menu.data.previews.kind("image/png").is_none(), "the menu's list is short, so its menu is in frame");
+
+        // One picture with every row a person must understand (the designer's review, round 2).
+        let states = started(&["--demo", "--open", "file-previews-states"]);
+        let acproj = states.data.previews.kind(".acproj").expect("the demo's .acproj");
+        assert!(acproj.providers.iter().any(|provider| provider.missing && !provider.off), "one is gone");
+        assert!(acproj.providers.iter().any(|provider| provider.off), "one is switched off");
+        assert!(states.data.previews.kind(".heic").is_some_and(|entry| entry.providers.is_empty()), "one has none");
+        assert!(states.data.previews.kind("*").is_some(), "and `*` carries the page's footer");
 
         // What was removed stands as a row with "Undo" until the page is left (the designer's review).
         let gone = started(&["--demo", "--open", "file-previews-removed"]);

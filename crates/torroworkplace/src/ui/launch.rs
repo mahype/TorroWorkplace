@@ -167,8 +167,12 @@ pub enum Open {
     FilePreviewsAdd,
     /// The same with `image/heic` typed into the dialog and a provider chosen, before "Add".
     FilePreviewsAddValid,
-    /// The same with "Add provider…" of `.acproj` open.
+    /// The same with "Add provider…" of `.acproj` open, which stands at the head of a short list, so the menu is
+    /// whole in the picture.
     FilePreviewsMenu,
+    /// The same with every row a person must understand in one picture: a provider not installed any more, one
+    /// switched off, a kind without a provider, and `*` with the page's footer.
+    FilePreviewsStates,
     /// The same after ArtCraft was removed from `.acproj`: its row says "Removed" and offers "Undo".
     FilePreviewsRemoved,
     /// The same after the whole kind `.acproj` was removed: its group falls to one row with "Undo".
@@ -276,7 +280,7 @@ impl Open {
 }
 
 impl Open {
-    pub const ALL: [(&'static str, Open); 161] = [
+    pub const ALL: [(&'static str, Open); 162] = [
         ("setup-ai-form", Open::AiSetup("form")),
         ("setup-ai-download", Open::AiSetup("download")),
         ("setup-ai-warning", Open::AiSetup("warning")),
@@ -387,6 +391,7 @@ impl Open {
         ("file-previews-add", Open::FilePreviewsAdd),
         ("file-previews-add-valid", Open::FilePreviewsAddValid),
         ("file-previews-menu", Open::FilePreviewsMenu),
+        ("file-previews-states", Open::FilePreviewsStates),
         ("file-previews-removed", Open::FilePreviewsRemoved),
         ("file-previews-removed-kind", Open::FilePreviewsRemovedKind),
         ("file-previews-error", Open::FilePreviewsError),

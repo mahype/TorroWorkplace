@@ -10520,8 +10520,8 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ),
     ("Built into Torro", "In Torro eingebaut"),
     (
-        "Cards ask the providers from top to bottom; the first that delivers draws the picture, without one the card shows the file type's symbol. Torro's own come before MCP servers. Only you can change this list.",
-        "Karten fragen die Anbieter von oben nach unten; der erste, der liefert, zeichnet das Bild, ohne einen zeigt die Karte das Symbol des Dateityps. Die eigenen von Torro kommen vor den MCP-Servern. Nur du kannst diese Liste ändern.",
+        "Torro asks the providers from top to bottom. The first that delivers a picture draws it. Delivers none, the card shows the file type's symbol.",
+        "Torro fragt die Anbieter von oben nach unten. Der erste, der ein Bild liefert, zeichnet es. Liefert keiner eins, zeigt die Karte das Symbol der Dateiart.",
     ),
     ("Cards show the file type's symbol.", "Karten zeigen das Symbol des Dateityps."),
     ("Could not be read", "Ließ sich nicht lesen"),
@@ -10543,7 +10543,7 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("Switched off, so it is skipped", "Abgeschaltet, darum wird er übersprungen"),
     ("The service could not be asked.", "Der Dienst ließ sich nicht fragen."),
     ("The service did not answer.", "Der Dienst hat nicht geantwortet."),
-    ("Its files follow All other file types again.", "Seine Dateien folgen wieder Alle anderen Dateitypen."),
+    ("Its files follow \"All other file types\" again.", "Seine Dateien folgen wieder „Alle anderen Dateitypen“."),
     ("The file previews could not be read", "Die Dateivorschauen ließen sich nicht lesen"),
     ("The list is full.", "Die Liste ist voll."),
     ("This MCP server isn't installed any more.", "Dieser MCP-Server ist nicht mehr installiert."),
@@ -10580,6 +10580,7 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("SVG drawing", "SVG-Zeichnung"),
     ("Text file", "Textdatei"),
     ("WebP image", "WebP-Bild"),
+    ("MCP servers that deliver previews", "MCP-Server, die Vorschauen liefern"),
     (
         "These providers draw every file type without an entry of its own.",
         "Diese Anbieter zeichnen jeden Dateityp, der keinen eigenen Eintrag hat.",
