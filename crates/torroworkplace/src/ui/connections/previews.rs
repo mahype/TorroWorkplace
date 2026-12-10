@@ -51,16 +51,32 @@ pub enum Previews {
     /// The core's answer: each kind with its providers in the order they are asked (`*` last), and every provider
     /// that can be entered.
     Listed { kinds: Vec<PreviewKind>, providers: Vec<PreviewProvider> },
-    /// The request failed: the core's words, shown with "Retry".
-    Failed(String),
+    /// The list could not be read: why, shown with "Retry".
+    Failed(Why),
+}
+
+/// Why the list could not be read. The two are told apart, because only one of them is the service's own fault:
+/// a person reads "The service did not answer" when nothing came back, and the core's own words when it answered
+/// and refused (review of #791, round 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// Nothing came back: the service was not reached, or it stayed silent. The transport's words, English and
+    /// technical, stand behind a translated sentence.
+    Silent(String),
+    /// The service answered: what it said, as it said it. The core writes those sentences for people.
+    Said(String),
 }
 
 impl Previews {
-    /// `Ok` as [`Previews::Listed`], `Err` as [`Previews::Failed`].
-    pub fn from_result(result: Result<(Vec<PreviewKind>, Vec<PreviewProvider>), String>) -> Self {
-        match result {
-            Ok((kinds, providers)) => Previews::Listed { kinds, providers },
-            Err(why) => Previews::Failed(why),
+    /// The core's answer to `extensions.list_preview_providers`, or why none came: a transport failure is
+    /// [`Why::Silent`], every answer of the service is [`Why::Said`].
+    pub fn from_answer(answer: Result<Response, String>) -> Self {
+        match answer {
+            Ok(Response::PreviewProviders { kinds, providers }) => Previews::Listed { kinds, providers },
+            Ok(Response::Error { message, .. }) => Previews::Failed(Why::Said(message)),
+            // The service is there and answered, only with something this page cannot read.
+            Ok(_) => Previews::Failed(Why::Said(tr(UNREADABLE).to_string())),
+            Err(why) => Previews::Failed(Why::Silent(why)),
         }
     }
 
@@ -619,19 +635,24 @@ fn failed_block<'a>(words: bool, what: &'a str, why: &str) -> Element<'a, super:
     container(lines).width(Fill).padding([space::m(), space::l()]).into()
 }
 
-/// What a person reads below "The file previews could not be read": the answer the core gives when it does not
-/// reach the service, translated; any other text comes from the transport and is English, so a translated sentence
-/// says what happened and the original stays behind it (issue #791, the designer's review).
-pub fn why_text(why: &str) -> String {
-    let why = why.trim();
+/// What a person reads below "The file previews could not be read". The service answered: its own sentence, which
+/// the core writes for people. Nothing came back: a translated sentence, with the transport's English words behind
+/// it when it has any to add (issue #791, the designer's review and review round 3).
+pub fn why_text(why: &Why) -> String {
     match why {
-        "" | SERVICE_SILENT => tr(SERVICE_SILENT).to_string(),
-        other => format!("{} ({other})", tr("The service could not be asked.")),
+        Why::Said(said) => said.trim().to_string(),
+        Why::Silent(detail) => match detail.trim() {
+            "" | SERVICE_SILENT => tr(SERVICE_SILENT).to_string(),
+            other => format!("{} ({other})", tr("The service could not be asked.")),
+        },
     }
 }
 
 /// The answer of the core when the service does not answer; the demo shows this state with it.
 pub const SERVICE_SILENT: &str = "The service did not answer.";
+
+/// The service answered with something this page cannot read: a programming fault, not an outage.
+const UNREADABLE: &str = "The service gave an answer this page could not read.";
 
 /// The title of a kind's group: `*` as "All other file types", a kind people have a word for as that word with the
 /// kind behind it ("PNG image · image/png", the designer's review of #791), every other kind as it is stored.
@@ -1199,6 +1220,29 @@ mod tests {
         assert_eq!(kind_title(ANY), tr("All other file types"));
     }
 
+    /// Review of #791, round 3: only a silent service is told as one; what the core answers stands as it is.
+    #[test]
+    fn a_silent_service_and_an_answered_refusal_read_differently() {
+        let refused = Response::Error { code: "forbidden".into(), message: "You may not read this.".into() };
+        let said = Previews::from_answer(Ok(refused));
+        assert_eq!(said, Previews::Failed(Why::Said("You may not read this.".into())));
+        assert_eq!(why_text(&Why::Said("You may not read this.".into())), "You may not read this.");
+
+        let silent = Previews::from_answer(Err("connection refused".into()));
+        assert_eq!(silent, Previews::Failed(Why::Silent("connection refused".into())));
+        let text = why_text(&Why::Silent("connection refused".into()));
+        assert!(text.starts_with(tr("The service could not be asked.")), "{text}");
+        assert!(text.contains("connection refused"), "the transport's words stay behind it: {text}");
+        assert_eq!(why_text(&Why::Silent(String::new())), tr(SERVICE_SILENT));
+        assert_eq!(why_text(&Why::Silent(SERVICE_SILENT.into())), tr(SERVICE_SILENT));
+
+        // An answer this page cannot read is no outage either: the service was there.
+        let odd = Previews::from_answer(Ok(Response::Ok));
+        assert_eq!(odd, Previews::Failed(Why::Said(tr(UNREADABLE).to_string())));
+        let listed = Previews::from_answer(Ok(Response::PreviewProviders { kinds: vec![], providers: vec![] }));
+        assert!(matches!(listed, Previews::Listed { .. }));
+    }
+
     #[test]
     fn a_full_kind_takes_no_other_provider() {
         let mut data = data();
@@ -1284,7 +1328,7 @@ mod tests {
             )
         );
         assert_eq!(summary(&Previews::Reading), tr("Reading…"));
-        assert_eq!(summary(&Previews::Failed("x".into())), tr("Could not be read"));
+        assert_eq!(summary(&Previews::Failed(Why::Silent("x".into()))), tr("Could not be read"));
         assert_eq!(first_provider(data.previews.providers()).map(|provider| provider.id.as_str()), Some("nextcloud"));
     }
 
@@ -1299,7 +1343,7 @@ mod tests {
         let _ = page(&state, &data, true);
         let _ = update(&mut state, Message::OpenAdd, &data);
         assert!(overlay(&state, &data).is_some());
-        for previews in [Previews::Reading, Previews::Failed("down".into())] {
+        for previews in [Previews::Reading, Previews::Failed(Why::Silent("down".into()))] {
             let data = Data { previews, ..Data::default() };
             let _ = page(&State::default(), &data, true);
             let _ = builtin_group(&data);

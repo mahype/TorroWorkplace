@@ -176,8 +176,8 @@ seines Bildes. Das ist die gefährlichste Quelle, weil ihr Text von außen kommt
 Dateien der eigenen Konten und des eigenen Nextcloud-Servers). Fremde Seiten und fremde Programme kommen danach
 und nur mit den Regeln aus „Datenschutz“ und „MCP als Quelle“.
 
-Welches Bild eine Datei bekommt, entscheidet eine **Zuordnung Dateiart → Anbieter** im Kern. Die Dateiart ist der
-Medientyp (`application/pdf`, `image/png` …), bei unbekanntem Typ die Endung. Je Art gilt der erste Anbieter, der
+Welches Bild eine Datei bekommt, entscheidet eine **Zuordnung Dateityp → Anbieter** im Kern. Der Dateityp ist der
+Medientyp (`application/pdf`, `image/png` …), bei unbekanntem Typ die Endung. Je Typ gilt der erste Anbieter, der
 eine Vorschau liefert:
 
 1. **Eigene Renderer der Suite.** Der Kern selbst (verkleinerte Bilder PNG, JPEG, WebP), die Fotos-App
@@ -249,7 +249,7 @@ und kommt mit dem Issue der jeweiligen Karte in den Befehlskatalog (`torro-ipc`,
 | Karte zusammenführen (Kurzform) | alle Fenster | Teil derselben Antworten | Read | wie oben |
 | Vorschau-Anbieter je Dateiart lesen | Steuerzentrale › MCP servers › Built-in › File previews | `extensions.list_preview_providers` (Art, Anbieter, Reihenfolge; #791) | Read | `extensions_list_preview_providers` |
 | Vorschau-Anbieter eintragen, entfernen, ordnen | Steuerzentrale › MCP servers › Built-in › File previews | `extensions.set_preview_provider { kind, provider?, position?, remove? }` (#791) | Admin, nur App-Schlüssel | `Never` ([api.md](api.md), „Was nie nach außen geht“, Punkt 16; von Sven am 2026-11-25 entschieden): ein Agent machte sich sonst selbst zum Anbieter |
-| Vorschaubild einer Datei holen | alle Fenster | Teil der vorhandenen `assistant.get_cards` (`CardRef::File`) und `chat.get_preview { card: true }`; Vorschlag: der Kern fragt dabei den Anbieter der Dateiart | Read | vorhandene `assistant_get_cards`, `chat_get_preview`; kein eigenes Tool, das Bild entsteht nur beim Auflösen einer Karte |
+| Vorschaubild einer Datei holen | alle Fenster | Teil der vorhandenen `assistant.get_cards` (`CardRef::File`) und `chat.get_preview { card: true }`; Vorschlag: der Kern fragt dabei den Anbieter des Dateityps | Read | vorhandene `assistant_get_cards`, `chat_get_preview`; kein eigenes Tool, das Bild entsteht nur beim Auflösen einer Karte |
 | Foto und Album als Karte | beide Chatfenster | Vorschlag: `CardRef::Photo` / `CardRef::Album`, Bild über `photos.get_preview` (Vorschlag in [fotos.md](fotos.md), PH1) | Read **und** Recht „Bildinhalte“ für das Bild | vorhandenes `assistant_get_cards`; Bild über `photos_get_preview` nur mit dem Recht |
 | Notiz als Karte | beide Chatfenster | Vorschlag: `CardRef::Note`, Inhalt über `notes.get_note` ([notizen.md](notizen.md)) | Read | vorhandenes `assistant_get_cards` |
 | Kontakt als Karte | beide Chatfenster | `CardRef::Contact` (#789) über `contacts.get_contact` und `contacts.get_photo` (vorhanden); im Chat die geteilte Karte aus [teilen.md](teilen.md) | Read | vorhandenes `assistant_get_cards` |

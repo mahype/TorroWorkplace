@@ -10521,7 +10521,7 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("Built into Torro", "In Torro eingebaut"),
     (
         "Torro asks the providers from top to bottom. The first that delivers a picture draws it. Delivers none, the card shows the file type's symbol.",
-        "Torro fragt die Anbieter von oben nach unten. Der erste, der ein Bild liefert, zeichnet es. Liefert keiner eins, zeigt die Karte das Symbol der Dateiart.",
+        "Torro fragt die Anbieter von oben nach unten. Der erste, der ein Bild liefert, zeichnet es. Liefert keiner eins, zeigt die Karte das Symbol des Dateityps.",
     ),
     ("Cards show the file type's symbol.", "Karten zeigen das Symbol des Dateityps."),
     ("Could not be read", "Ließ sich nicht lesen"),
@@ -10580,6 +10580,10 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("SVG drawing", "SVG-Zeichnung"),
     ("Text file", "Textdatei"),
     ("WebP image", "WebP-Bild"),
+    (
+        "The service gave an answer this page could not read.",
+        "Der Dienst hat etwas geantwortet, das diese Seite nicht lesen kann.",
+    ),
     ("MCP servers that deliver previews", "MCP-Server, die Vorschauen liefern"),
     (
         "These providers draw every file type without an entry of its own.",

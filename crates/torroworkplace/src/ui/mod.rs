@@ -1116,7 +1116,7 @@ impl Ui {
                 use connections::previews::{Menu, Message as Previews};
                 launch::demo_connections(&mut self.data);
                 if open == Open::FilePreviewsError {
-                    let why = connections::previews::SERVICE_SILENT.to_string();
+                    let why = connections::previews::Why::Silent(String::new());
                     self.data.previews = connections::previews::Previews::Failed(why);
                 }
                 // A picture of the page shows only its head, so these states keep the kinds they are about: a kind
@@ -2881,11 +2881,10 @@ fn load(with_providers: bool, with_maps: bool, ai_cache: Option<MailDeciderCache
             }
             // MCP servers › File previews (issue #791): a failure is shown on its page, with "Retry".
             if with_providers {
-                let previews = listing(&socket, Request::ListPreviewProviders, |answer| match answer {
-                    Response::PreviewProviders { kinds, providers } => Ok((kinds, providers)),
-                    other => Err(other),
-                });
-                data.previews = connections::previews::Previews::from_result(previews.await);
+                // Not through `listing`: this page tells a service that stayed silent from one that answered
+                // and refused (review of #791, round 3).
+                let answer = client::call(&socket, &Request::ListPreviewProviders).await;
+                data.previews = connections::previews::Previews::from_answer(answer.map_err(|err| err.to_string()));
             }
             if with_maps && let Ok(Response::MapsStatus { status }) = client::call(&socket, &Request::MapsStatus).await
             {
