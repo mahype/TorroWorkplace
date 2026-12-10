@@ -1406,6 +1406,7 @@ impl PimService {
             | Request::SnoozeItem { .. }
             | Request::SetItemLane { .. }
             | Request::MuteSource { .. }
+            | Request::SetSourceRepos { .. }
             | Request::ListMuteOptions { .. }
             | Request::MuteItem { .. }
             | Request::ListRules
@@ -1419,6 +1420,7 @@ impl PimService {
             Request::ConnectMail { .. }
             | Request::ReconfigureMail { .. }
             | Request::UpdateMailAccount { .. }
+            | Request::RetryMailSignIn { .. }
             | Request::TorroMailAccounts
             | Request::ImportTorroMailAccount { .. }
             | Request::MailFolders { .. }

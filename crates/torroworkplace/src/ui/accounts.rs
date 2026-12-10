@@ -50,6 +50,7 @@ pub fn act(action: Action) -> super::Action {
         Action::None => super::Action::None,
         Action::Send(request) => super::Action::Send(request),
         Action::AskAi(asks) => super::Action::AskAi(asks),
+        Action::RetrySignIn(id) => super::Action::RetrySignIn(id),
         Action::OpenUrl(url) => super::Action::OpenUrl(url),
         Action::Focus(field) => super::Action::Focus(field.into()),
         // Only an app window's AI section opens the control centre (issue #547); this is it.

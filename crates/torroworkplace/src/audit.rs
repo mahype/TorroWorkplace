@@ -528,6 +528,8 @@ pub fn ids(request: &Request) -> Vec<String> {
         }
         Request::SetActionKind { kind, .. } => vec![action_kind(kind)],
         Request::MuteSource { source, .. } => vec![id("source", &source.to_string())],
+        // Never the repositories: they may be private (issue #946).
+        Request::SetSourceRepos { source, .. } => vec![id("source", &source.to_string())],
         Request::RemoveRule { id: rule } => vec![random("rule", rule)],
         // Mail (security rule 3 of task M2.1): never the address signed in with, nor a search, a
         // subject, a recipient, a file or a folder name. The account as for collections; message,
@@ -573,7 +575,7 @@ pub fn ids(request: &Request) -> Vec<String> {
         Request::SetModelEnabled { account: name, enabled, .. } => {
             vec![account(name), id("enabled", if *enabled { "true" } else { "false" })]
         }
-        Request::UpdateMailAccount { id: name, .. } => vec![account(name)],
+        Request::UpdateMailAccount { id: name, .. } | Request::RetryMailSignIn { id: name } => vec![account(name)],
         // The assistant (task C.1): the conversation as the core made it, and for a message the
         // engine (decision 5: the log says which engine the assistant used), never a text, a title
         // or a model's name.

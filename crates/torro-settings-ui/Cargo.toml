@@ -32,6 +32,8 @@ chrono.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# Runs the tasks `Host::update` returns, as the runtime would (issue #1030).
+iced_test.workspace = true
 # The demo words why Gmail and Outlook.com cannot sign in as the core does; a test compares them.
 torro-mail-imap.workspace = true
 tokio.workspace = true

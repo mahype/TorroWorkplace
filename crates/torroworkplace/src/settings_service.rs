@@ -32,8 +32,8 @@ use torro_core::privacy::{ForeignContent, ProviderChange};
 use torro_core::settings::{
     self, AssistantDefault, AttachmentClick, ComponentSwitch, ComposePaper, FocusSlots, FolderChange, Language,
     ListOrderEntry, MailAppearance, MailAttachments, MailFormat, Maps, Night, PdfSettings, PdfTemplate, PdfTemplateId,
-    PostponeRetention, QWEN_BUILT, Recognizer, Reminders, Retention, SearchProviderSwitch, Settings, SetupState, Voice,
-    WebSearch, WorkingHours, Zoom,
+    PostponeRetention, QWEN_BUILT, Recognizer, Reminders, Retention, SearchProviderSwitch, Settings, SetupState,
+    UndoSeconds, Voice, WebSearch, WorkingHours, Zoom,
 };
 use torro_core::theme::Appearance;
 use torro_ipc::SettingKey;
@@ -603,6 +603,82 @@ impl SettingsStore {
     fn follows_login_item(&self) -> bool {
         self.applies_login_item && self.current().start_at_login
     }
+
+    /// Switches "Start at login" on and points the system's login item at the running program
+    /// (`torroworkplace login-item enable`, issue #1001): the installer sets the service up to start at
+    /// login with the same entry the setting writes, instead of writing one of its own. Unlike
+    /// [`Self::set`] it also writes the item when the setting is on already, since the item may be gone
+    /// (removed in the system's settings) or start another copy. A test store only changes its file.
+    pub fn enable_login_item(&self) -> Result<(), String> {
+        self.enable_login_item_with(apply_start_at_login)
+    }
+
+    /// [`Self::enable_login_item`] with `apply` writing the system's item. Setting and item change
+    /// together, under the lock of every change and once each: the setting is saved first and taken back
+    /// when the item cannot be written, so the file never says "on" for an item that is not there. The
+    /// installer ends the running service before it calls this, so no other process writes the file
+    /// meanwhile (the lock holds within one process only).
+    fn enable_login_item_with(&self, apply: impl FnOnce(bool) -> Result<(), String>) -> Result<(), String> {
+        let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = self.current();
+        let file = self.file.as_deref().ok_or("no home directory, so no settings file")?;
+        if !old.start_at_login {
+            save_to(file, &Settings { start_at_login: true, ..old.clone() })?;
+        }
+        if !self.applies_login_item {
+            return Ok(());
+        }
+        let Err(err) = apply(true) else { return Ok(()) };
+        if !old.start_at_login
+            && let Err(undo) = save_to(file, &old)
+        {
+            return Err(format!("{err}; and \"Start at login\" stays on in the settings: {undo}"));
+        }
+        Err(err)
+    }
+}
+
+/// Where the system's login item stands for the running program (`torroworkplace login-item status`,
+/// issue #1001). [`LoginItemState::word`] is what the command prints, for the installer to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginItemState {
+    /// The item is there and starts the running program as the setting would write it.
+    Current,
+    /// The item is there but starts another program, or is an older form of the entry.
+    Outdated,
+    /// There is no item.
+    Missing,
+}
+
+impl LoginItemState {
+    /// The word `login-item status` prints: `current`, `outdated` or `missing`.
+    pub fn word(self) -> &'static str {
+        match self {
+            LoginItemState::Current => "current",
+            LoginItemState::Outdated => "outdated",
+            LoginItemState::Missing => "missing",
+        }
+    }
+}
+
+/// The login item at `path` as text, `None` when there is none. Any other error (no right to read it, a
+/// folder in its place) is one: such an item is not missing, and writing over it would fail too.
+fn read_login_item(path: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("cannot read {}: {err}", path.display())),
+    }
+}
+
+/// Where a login item that reads `current` (`None`: there is none) stands against `wanted`, the entry
+/// for the running program ([`login_item_status`]).
+fn login_item_state(current: Option<&str>, wanted: &str) -> LoginItemState {
+    match current {
+        None => LoginItemState::Missing,
+        Some(current) if current == wanted => LoginItemState::Current,
+        Some(_) => LoginItemState::Outdated,
+    }
 }
 
 /// Whether a login item that reads `current` (`None`: there is none) must be rewritten to `wanted`, the
@@ -733,6 +809,8 @@ enum Change {
     MailContactsPersonal(bool),
     /// "Logos of known senders" (issue #453).
     MailSenderLogos(bool),
+    /// How long the hint after a change of mail offers "Undo" (issue #992).
+    MailUndoSeconds(UndoSeconds),
     /// Which mail categories the sidebar leaves out (task E12.10).
     HiddenCategories(Vec<torro_mail::Category>),
     /// A change of the reminders of events (task ER1.2): the fields it names, checked against the
@@ -882,6 +960,7 @@ impl Change {
             SettingKey::MailSenderLogos => {
                 Change::MailSenderLogos(serde_json::from_value(value.clone()).map_err(invalid)?)
             }
+            SettingKey::MailUndoSeconds => Change::MailUndoSeconds(UndoSeconds::from_value(value)?),
             // Strict, like the night: the file's reading falls back to the defaults instead.
             SettingKey::HiddenCategories => {
                 Change::HiddenCategories(serde_json::from_value(value.clone()).map_err(invalid)?)
@@ -997,6 +1076,7 @@ impl Change {
             Change::MailDownloadsFolder(folder) => settings.mail_attachments.downloads = folder,
             Change::MailContactsPersonal(on) => settings.mail_contacts_personal = on,
             Change::MailSenderLogos(on) => settings.mail_sender_logos = on,
+            Change::MailUndoSeconds(seconds) => settings.mail_undo_seconds = seconds,
             Change::HiddenCategories(hidden) => settings.hidden_categories = hidden,
             // Checked when parsed: what the stored ones hold cannot make the fields it names unfit.
             Change::Reminders(change) => {
@@ -1151,6 +1231,20 @@ fn write_synced(path: &Path, content: &str) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Writes the login item at `path` (review of #1004): first a hidden file beside it, then renamed over the
+/// item, so a failed write never leaves an empty or half item behind. The directory is made when missing.
+fn replace_login_item(path: &Path, content: &str) -> io::Result<()> {
+    let dir = path.parent().ok_or_else(|| io::Error::other("login item has no directory"))?;
+    let name = path.file_name().ok_or_else(|| io::Error::other("login item has no file name"))?;
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".{}.{}.tmp", name.to_string_lossy(), std::process::id()));
+    let written = write_synced(&tmp, content).and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
+}
+
 /// Turns the start-at-login entry of this system on or off (see the module docs for where it is).
 /// The entry points at the running program, so switching the setting off and on again after the
 /// program moved updates it.
@@ -1175,6 +1269,16 @@ fn apply_start_at_login(_enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Empties the service's log when it grew too large, once when the service starts (issue #1030). Only
+/// the LaunchAgent of macOS writes one.
+#[cfg(target_os = "macos")]
+pub fn trim_service_log() {
+    launch_agent::trim_log();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn trim_service_log() {}
+
 /// Rewrites this system's start-at-login entry to the running program when it is there and differs
 /// ([`SettingsStore::follow_login_item`], issue #411); `true` when it was rewritten.
 #[cfg(target_os = "linux")]
@@ -1196,6 +1300,25 @@ fn follow_start_at_login() -> Result<bool, String> {
 fn follow_start_at_login() -> Result<bool, String> {
     let _ = login_item_outdated;
     Ok(false)
+}
+
+/// The start-at-login entry of this system (see the module docs for where it is) and where it stands
+/// for the running program (`torroworkplace login-item status`, issue #1001).
+#[cfg(target_os = "linux")]
+pub fn login_item_status() -> Result<(LoginItemState, PathBuf), String> {
+    autostart::status()
+}
+
+#[cfg(target_os = "macos")]
+pub fn login_item_status() -> Result<(LoginItemState, PathBuf), String> {
+    launch_agent::status()
+}
+
+/// Windows and the rest: the installer that asks (`scripts/install-local.sh`) runs on Linux and macOS only.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn login_item_status() -> Result<(LoginItemState, PathBuf), String> {
+    let _ = (login_item_state, read_login_item, replace_login_item);
+    Err("the login item's status is not supported on this system yet".into())
 }
 
 /// The XDG autostart entry (Linux): desktop environments and Hyprland's session start every
@@ -1230,6 +1353,21 @@ mod autostart {
         let Some(path) = entry_path(xdg.as_deref(), home.as_deref()) else { return Ok(false) };
         let exe = env::current_exe().map_err(|err| format!("cannot find the executable: {err}"))?;
         follow_at(&path, &exe).map_err(|err| format!("cannot write {}: {err}", path.display()))
+    }
+
+    /// The entry and where it stands for the running program (issue #1001). Uses the real environment.
+    pub fn status() -> Result<(super::LoginItemState, PathBuf), String> {
+        let xdg = env::var_os("XDG_CONFIG_HOME");
+        let home = env::var_os("HOME").map(PathBuf::from);
+        let path = entry_path(xdg.as_deref(), home.as_deref()).ok_or("no home directory, so no autostart entry")?;
+        let exe = env::current_exe().map_err(|err| format!("cannot find the executable: {err}"))?;
+        Ok((status_at(&path, &exe)?, path))
+    }
+
+    /// [`status`] for the entry at `path` and the program `exe`.
+    fn status_at(path: &Path, exe: &Path) -> Result<super::LoginItemState, String> {
+        let current = super::read_login_item(path)?;
+        Ok(super::login_item_state(current.as_deref(), &desktop_entry(exe)))
     }
 
     /// [`follow`] for the entry at `path` and the program `exe`.
@@ -1291,9 +1429,7 @@ mod autostart {
     }
 
     fn write_entry(path: &Path, content: &str) -> io::Result<()> {
-        let dir = path.parent().ok_or_else(|| io::Error::other("autostart entry has no directory"))?;
-        fs::create_dir_all(dir)?;
-        fs::write(path, content)
+        super::replace_login_item(path, content)
     }
 
     /// Removing an entry that is not there is fine: the goal is that it is gone.
@@ -1388,10 +1524,40 @@ mod autostart {
             assert_eq!(fs::read_to_string(&path).expect("read entry"), desktop_entry(running));
             assert!(!follow_at(&path, running).expect("already right"));
         }
+
+        /// Issue #1001: the installer learns whether the entry is missing, starts another copy or this one.
+        #[test]
+        fn status_tells_missing_outdated_and_current() {
+            use super::super::LoginItemState;
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = entry_path(Some(dir.path().as_os_str()), None).expect("path");
+            let running = Path::new("/home/anna/.local/bin/torroworkplace");
+
+            assert_eq!(status_at(&path, running), Ok(LoginItemState::Missing));
+            write_entry(&path, &desktop_entry(Path::new("/opt/old/torroworkplace"))).expect("create entry");
+            assert_eq!(status_at(&path, running), Ok(LoginItemState::Outdated));
+            write_entry(&path, &desktop_entry(running)).expect("rewrite entry");
+            assert_eq!(status_at(&path, running), Ok(LoginItemState::Current));
+        }
+
+        /// An entry that cannot be read is an error, not a missing entry (review of #1004).
+        #[test]
+        fn an_unreadable_entry_is_an_error_not_missing() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = entry_path(Some(dir.path().as_os_str()), None).expect("path");
+            fs::create_dir_all(&path).expect("a folder where the entry belongs");
+            let state = status_at(&path, Path::new("/usr/bin/torroworkplace"));
+            assert!(state.as_ref().is_err_and(|err| err.starts_with("cannot read")), "{state:?}");
+        }
     }
 }
 
 /// The LaunchAgent (macOS): `launchd` starts every agent in `~/Library/LaunchAgents` at login.
+///
+/// What the service writes to stdout and stderr goes to its log (issue #1030),
+/// `~/Library/Logs/TorroWorkplace/torroworkplace.log`, where Console shows it: without it, a service
+/// started at login says nowhere why mail stopped. The folder is the person's alone (0700), the log
+/// holds ids and error codes, never passwords or mail ([`trim_log`] keeps it small).
 ///
 /// Switching it off only deletes the file, without `launchctl bootout`: the running daemon is the
 /// one the user is talking to right now and should not be killed by a settings change, and
@@ -1407,6 +1573,48 @@ mod launch_agent {
 
     const LABEL: &str = "io.github.mahype.torro-workplace";
 
+    /// The log is emptied when the service starts and it is larger than this ([`trim_log`]).
+    const LOG_MAX: u64 = 5 * 1024 * 1024;
+
+    /// `~/Library/Logs/TorroWorkplace`, the folder of the service's log.
+    fn log_dir(home: &Path) -> PathBuf {
+        home.join("Library").join("Logs").join("TorroWorkplace")
+    }
+
+    /// `~/Library/Logs/TorroWorkplace/torroworkplace.log`: where `launchd` sends stdout and stderr.
+    pub fn log_path(home: &Path) -> PathBuf {
+        log_dir(home).join("torroworkplace.log")
+    }
+
+    /// The home whose `~/Library/LaunchAgents` holds the agent at `path`.
+    fn home_of(path: &Path) -> Option<&Path> {
+        path.parent()?.parent()?.parent()
+    }
+
+    /// Empties the service's log when it grew over [`LOG_MAX`], once when the service starts
+    /// (issue #1030): `launchd` appends to it, so it would only grow. Uses the real home directory;
+    /// a log that is not there is fine.
+    pub fn trim_log() {
+        let Some(home) = env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()) else { return };
+        if let Err(err) = trim_log_at(&log_path(&home), LOG_MAX) {
+            eprintln!("torroworkplace: cannot empty the log: {err}");
+        }
+    }
+
+    /// [`trim_log`] for the log at `path`; `true` when it was emptied.
+    fn trim_log_at(path: &Path, max: u64) -> io::Result<bool> {
+        match fs::metadata(path) {
+            Ok(meta) if meta.len() > max => {
+                // `launchd` writes at the end: once emptied, the next line starts at the top.
+                fs::OpenOptions::new().write(true).open(path)?.set_len(0)?;
+                Ok(true)
+            }
+            Ok(_) => Ok(false),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Creates the agent when `enabled`, removes it otherwise. Uses the real home directory and
     /// the running program, which inside an `.app` bundle is `Contents/MacOS/torroworkplace`.
     pub fn set_enabled(enabled: bool) -> Result<(), String> {
@@ -1416,12 +1624,13 @@ mod launch_agent {
             return remove_plist(&path);
         }
         let exe = env::current_exe().map_err(|err| format!("cannot find the executable: {err}"))?;
-        let content = plist(&exe)?;
+        let content = plist(&exe, home_of(&path).ok_or("no home directory, so no login item")?)?;
         write_plist(&path, &content).map_err(|err| format!("cannot write {}: {err}", path.display()))
     }
 
-    /// Rewrites the agent to the running program when it is there and differs (issue #411); `true`
-    /// when it did. Like [`set_enabled`] without `launchctl`: `launchd` reads the file at the next login.
+    /// Rewrites the agent to the running program when it is there and differs (issue #411), also an
+    /// agent from before the log (issue #1030); `true` when it did. Like [`set_enabled`] without
+    /// `launchctl`: `launchd` reads the file at the next login.
     pub fn follow() -> Result<bool, String> {
         let home = env::var_os("HOME").map(PathBuf::from);
         let Some(path) = plist_path(home.as_deref()) else { return Ok(false) };
@@ -1429,9 +1638,20 @@ mod launch_agent {
         follow_at(&path, &exe)
     }
 
+    /// The agent and where it stands for the running program (issue #1001). The installer reads the
+    /// label from the file name and starts the agent with `launchctl` itself. Uses the real home directory.
+    pub fn status() -> Result<(super::LoginItemState, PathBuf), String> {
+        let home = env::var_os("HOME").map(PathBuf::from);
+        let path = plist_path(home.as_deref()).ok_or("no home directory, so no login item")?;
+        let exe = env::current_exe().map_err(|err| format!("cannot find the executable: {err}"))?;
+        let wanted = plist(&exe, home_of(&path).ok_or("no home directory, so no login item")?)?;
+        let current = super::read_login_item(&path)?;
+        Ok((super::login_item_state(current.as_deref(), &wanted), path))
+    }
+
     /// [`follow`] for the agent at `path` and the program `exe`.
     fn follow_at(path: &Path, exe: &Path) -> Result<bool, String> {
-        let wanted = plist(exe)?;
+        let wanted = plist(exe, home_of(path).ok_or("no home directory, so no login item")?)?;
         if !super::login_item_outdated(fs::read_to_string(path).ok().as_deref(), &wanted) {
             return Ok(false);
         }
@@ -1445,12 +1665,16 @@ mod launch_agent {
         Some(home.join("Library").join("LaunchAgents").join(format!("{LABEL}.plist")))
     }
 
-    /// The property list: runs `<exe> daemon` at login. `ProcessType` Interactive keeps the
-    /// system from throttling the daemon like a background job. Fails for a path that is not
-    /// UTF-8, which a property list cannot hold.
-    fn plist(exe: &Path) -> Result<String, String> {
+    /// The property list: runs `<exe> daemon` at login, its stdout and stderr into the log in
+    /// `home` ([`log_path`], issue #1030). `ProcessType` Interactive keeps the system from
+    /// throttling the daemon like a background job. Fails for a path that is not UTF-8, which a
+    /// property list cannot hold.
+    fn plist(exe: &Path, home: &Path) -> Result<String, String> {
         let exe = exe.to_str().ok_or_else(|| format!("{} is not valid UTF-8", exe.display()))?;
         let exe = xml_escape(exe);
+        let log = log_path(home);
+        let log = log.to_str().ok_or_else(|| format!("{} is not valid UTF-8", log.display()))?;
+        let log = xml_escape(log);
         Ok(format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -1467,6 +1691,10 @@ mod launch_agent {
              \t<true/>\n\
              \t<key>ProcessType</key>\n\
              \t<string>Interactive</string>\n\
+             \t<key>StandardOutPath</key>\n\
+             \t<string>{log}</string>\n\
+             \t<key>StandardErrorPath</key>\n\
+             \t<string>{log}</string>\n\
              </dict>\n\
              </plist>\n"
         ))
@@ -1488,10 +1716,19 @@ mod launch_agent {
         out
     }
 
+    /// Writes the agent, and first the folder of its log (issue #1030), the person's alone: `launchd`
+    /// does not make it.
     fn write_plist(path: &Path, content: &str) -> io::Result<()> {
-        let dir = path.parent().ok_or_else(|| io::Error::other("login item has no directory"))?;
-        fs::create_dir_all(dir)?;
-        fs::write(path, content)
+        let home = home_of(path).ok_or_else(|| io::Error::other("the agent is not in a home directory"))?;
+        make_log_dir(&log_dir(home))?;
+        super::replace_login_item(path, content)
+    }
+
+    /// Makes `dir` (and what is missing above it) and leaves it to its owner alone (0700).
+    fn make_log_dir(dir: &Path) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
     }
 
     /// Removing a file that is not there is fine: the goal is that it is gone.
@@ -1525,7 +1762,9 @@ mod launch_agent {
 
         #[test]
         fn plist_has_the_expected_content() {
-            let content = plist(Path::new("/Applications/Torro.app/Contents/MacOS/torroworkplace")).expect("plist");
+            let content =
+                plist(Path::new("/Applications/Torro.app/Contents/MacOS/torroworkplace"), Path::new("/Users/anna"))
+                    .expect("plist");
             let expected = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
                 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
                 <plist version=\"1.0\">\n\
@@ -1541,6 +1780,10 @@ mod launch_agent {
                 \t<true/>\n\
                 \t<key>ProcessType</key>\n\
                 \t<string>Interactive</string>\n\
+                \t<key>StandardOutPath</key>\n\
+                \t<string>/Users/anna/Library/Logs/TorroWorkplace/torroworkplace.log</string>\n\
+                \t<key>StandardErrorPath</key>\n\
+                \t<string>/Users/anna/Library/Logs/TorroWorkplace/torroworkplace.log</string>\n\
                 </dict>\n\
                 </plist>\n";
             assert_eq!(content, expected);
@@ -1548,7 +1791,8 @@ mod launch_agent {
 
         #[test]
         fn special_characters_in_the_path_are_escaped() {
-            let content = plist(Path::new("/Users/a&b/<x>/\"y\"/it's/torroworkplace")).expect("plist");
+            let content =
+                plist(Path::new("/Users/a&b/<x>/\"y\"/it's/torroworkplace"), Path::new("/Users/a&b")).expect("plist");
             assert!(
                 content.contains("<string>/Users/a&amp;b/&lt;x&gt;/&quot;y&quot;/it&apos;s/torroworkplace</string>"),
                 "{content}"
@@ -1557,7 +1801,12 @@ mod launch_agent {
 
         #[test]
         fn a_path_with_spaces_stays_one_argument() {
-            let content = plist(Path::new("/Users/Anna Meyer/Torro Apps/torroworkplace")).expect("plist");
+            let content =
+                plist(Path::new("/Users/Anna Meyer/Torro Apps/torroworkplace"), Path::new("/Users/Anna Meyer"))
+                    .expect("plist");
+            assert!(
+                content.contains("<string>/Users/Anna Meyer/Library/Logs/TorroWorkplace/torroworkplace.log</string>")
+            );
             assert!(content.contains("<string>/Users/Anna Meyer/Torro Apps/torroworkplace</string>"));
         }
 
@@ -1566,17 +1815,21 @@ mod launch_agent {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt;
             let path = Path::new(OsStr::from_bytes(b"/tmp/\xff/torroworkplace"));
-            assert!(plist(path).is_err());
+            assert!(plist(path, Path::new("/tmp")).is_err());
         }
 
         #[test]
         fn plist_is_created_and_removed() {
             let dir = tempfile::tempdir().expect("temp dir");
             let path = plist_path(Some(dir.path())).expect("path");
-            let content = plist(Path::new("/usr/local/bin/torroworkplace")).expect("plist");
+            let content = plist(Path::new("/usr/local/bin/torroworkplace"), dir.path()).expect("plist");
 
             write_plist(&path, &content).expect("create plist, with the missing directories");
             assert_eq!(fs::read_to_string(&path).expect("read plist"), content);
+            // Issue #1030: the folder of the log is there, the person's alone.
+            use std::os::unix::fs::PermissionsExt;
+            let logs = fs::metadata(log_dir(dir.path())).expect("the log's folder");
+            assert_eq!(logs.permissions().mode() & 0o777, 0o700);
 
             remove_plist(&path).expect("remove plist");
             assert!(!path.exists());
@@ -1596,12 +1849,36 @@ mod launch_agent {
             assert!(!follow_at(&path, running).expect("nothing to do"));
             assert!(!path.exists(), "a missing agent stays away");
 
-            let old =
-                plist(Path::new("/Applications/Torro Workplace.app/Contents/MacOS/torroworkplace")).expect("plist");
+            let old = plist(Path::new("/Applications/Torro Workplace.app/Contents/MacOS/torroworkplace"), dir.path())
+                .expect("plist");
             write_plist(&path, &old).expect("create plist");
             assert!(follow_at(&path, running).expect("rewritten"));
-            assert_eq!(fs::read_to_string(&path).expect("read plist"), plist(running).expect("plist"));
+            assert_eq!(fs::read_to_string(&path).expect("read plist"), plist(running, dir.path()).expect("plist"));
             assert!(!follow_at(&path, running).expect("already right"));
+        }
+
+        /// Issue #1030: an agent from before the log is rewritten, so the service logs from the next
+        /// login on; the log is emptied once it grew too large.
+        #[test]
+        fn an_agent_from_before_the_log_is_rewritten_and_the_log_kept_small() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = plist_path(Some(dir.path())).expect("path");
+            let running = Path::new("/Applications/Torro Workplace.app/Contents/MacOS/torroworkplace");
+            let wanted = plist(running, dir.path()).expect("plist");
+            let start = wanted.find("\t<key>StandardOutPath</key>").expect("the log's keys");
+            let end = wanted.find("</dict>").expect("the end");
+            let before = format!("{}{}", &wanted[..start], &wanted[end..]);
+            super::super::replace_login_item(&path, &before).expect("an old agent");
+            assert!(follow_at(&path, running).expect("rewritten"));
+            assert_eq!(fs::read_to_string(&path).expect("read plist"), wanted);
+
+            let log = log_path(dir.path());
+            assert!(!trim_log_at(&log, 10).expect("no log yet is fine"));
+            fs::write(&log, "0123456789").expect("a log");
+            assert!(!trim_log_at(&log, 10).expect("small enough"));
+            fs::write(&log, "0123456789+").expect("a larger log");
+            assert!(trim_log_at(&log, 10).expect("emptied"));
+            assert_eq!(fs::metadata(&log).expect("still there").len(), 0);
         }
     }
 }
@@ -1992,6 +2269,9 @@ mod tests {
         let working = json!({"from": "07:30", "to": "16:00"});
         Change::parse(SettingKey::WorkingHours, &working).expect("valid working hours").apply(&mut settings);
         Change::parse(SettingKey::QuietWhenBusy, &json!(false)).expect("valid flag").apply(&mut settings);
+        Change::parse(SettingKey::MailUndoSeconds, &json!(20)).expect("valid seconds").apply(&mut settings);
+        assert_eq!(settings.mail_undo_seconds.get(), 20);
+        assert!(Change::parse(SettingKey::MailUndoSeconds, &json!(60)).is_err(), "five to thirty");
         Change::parse(SettingKey::FocusSlots, &json!(5)).expect("valid slots").apply(&mut settings);
         assert!(Change::parse(SettingKey::FocusSlots, &json!(0)).is_err(), "one to five");
         Change::parse(SettingKey::Design, &json!("compact")).expect("an id").apply(&mut settings);
@@ -2049,6 +2329,7 @@ mod tests {
                 ai_slots_taken: true,
                 mail_contacts_personal: true,
                 mail_sender_logos: true,
+                mail_undo_seconds: UndoSeconds::new(20).expect("in range"),
                 reminders: Reminders::from_value(&reminders).expect("valid reminders"),
                 maps: Maps { open_with: torro_core::settings::MapsApp::Apple, ..Maps::default() },
                 ai_assignments: std::collections::BTreeMap::new(),
@@ -3025,6 +3306,75 @@ mod tests {
         assert!(login_item_outdated(Some("old program"), "this program"));
         assert!(!login_item_outdated(Some("this program"), "this program"));
         assert!(!login_item_outdated(None, "this program"), "a removed item stays away");
+    }
+
+    /// Issue #1001: `login-item status` tells the three states apart, with the words the installer reads.
+    #[test]
+    fn the_login_item_state_is_missing_outdated_or_current() {
+        assert_eq!(login_item_state(None, "this program"), LoginItemState::Missing);
+        assert_eq!(login_item_state(Some("old program"), "this program"), LoginItemState::Outdated);
+        assert_eq!(login_item_state(Some("this program"), "this program"), LoginItemState::Current);
+        let words =
+            [LoginItemState::Current, LoginItemState::Outdated, LoginItemState::Missing].map(LoginItemState::word);
+        assert_eq!(words, ["current", "outdated", "missing"]);
+    }
+
+    /// Issue #1001: `login-item enable` switches the setting on, and a second call (the setting is on
+    /// already) is fine too. A test store keeps it in its file and never writes the system's login item.
+    #[test]
+    fn enabling_the_login_item_switches_the_setting_on() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SettingsStore::at(dir.path().join("settings.json"));
+        assert!(!store.current().start_at_login, "off by default");
+        store.enable_login_item().expect("on");
+        assert!(store.current().start_at_login);
+        store.enable_login_item().expect("on again");
+        assert!(store.current().start_at_login);
+    }
+
+    /// Review of #1004: the daemon's store writes the item once per call, also when the setting is on
+    /// already (the item may be gone), always with `true`.
+    #[test]
+    fn enabling_writes_the_item_once_also_when_the_setting_is_on() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let daemons = SettingsStore { applies_login_item: true, ..SettingsStore::at(dir.path().join("settings.json")) };
+        for _ in 0..2 {
+            let mut calls = Vec::new();
+            daemons
+                .enable_login_item_with(|enabled| {
+                    calls.push(enabled);
+                    Ok(())
+                })
+                .expect("on");
+            assert_eq!(calls, [true]);
+            assert!(daemons.current().start_at_login);
+        }
+    }
+
+    /// Review of #1004: the item is replaced whole, through a hidden file that does not stay behind.
+    #[test]
+    fn a_login_item_is_replaced_whole() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("LaunchAgents").join("agent.plist");
+        replace_login_item(&path, "old").expect("first write, with the directory");
+        replace_login_item(&path, "new").expect("replace");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "new");
+        let names: Vec<_> =
+            fs::read_dir(path.parent().expect("dir")).expect("list").flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names, ["agent.plist"], "no temporary file left");
+        fs::create_dir_all(dir.path().join("blocked")).expect("a folder where the item belongs");
+        assert!(replace_login_item(&dir.path().join("blocked"), "x").is_err());
+        assert!(dir.path().join("blocked").is_dir(), "the folder is left as it was");
+    }
+
+    /// Review of #1004: an item that cannot be written leaves the setting as it was, off stays off.
+    #[test]
+    fn a_failed_item_leaves_the_setting_off() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let daemons = SettingsStore { applies_login_item: true, ..SettingsStore::at(dir.path().join("settings.json")) };
+        let failed = daemons.enable_login_item_with(|_| Err("cannot write the item".into()));
+        assert_eq!(failed, Err("cannot write the item".into()));
+        assert!(!daemons.current().start_at_login, "the setting was taken back");
     }
 
     #[test]

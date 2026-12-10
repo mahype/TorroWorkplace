@@ -1861,6 +1861,7 @@ impl Request {
             Request::Sync => &SYNC,
             Request::Accounts => &LIST_ACCOUNTS,
             Request::RemoveAccount { .. } => &REMOVE_ACCOUNT,
+            Request::RetryMailSignIn { .. } => &RETRY_MAIL_SIGN_IN,
             Request::CalendarCollections => &LIST_CALENDARS,
             Request::Events { .. } => &LIST_EVENTS,
             Request::SaveEvent { .. } => &SAVE_EVENT,
@@ -1940,6 +1941,7 @@ impl Request {
             Request::SnoozeItem { .. } => &SNOOZE_ITEM,
             Request::SetItemLane { .. } => &SET_ITEM_LANE,
             Request::MuteSource { .. } => &MUTE_SOURCE,
+            Request::SetSourceRepos { .. } => &SET_SOURCE_REPOS,
             Request::ListCategories { .. } => &LIST_CATEGORIES,
             Request::CreateCategoryGroup { .. } => &CREATE_CATEGORY_GROUP,
             Request::UpdateCategoryGroup { .. } => &UPDATE_CATEGORY_GROUP,
@@ -2376,6 +2378,7 @@ pub static CATALOGUE: &[&Command] = &[
     &CONNECT_MAIL,
     &RECONFIGURE_MAIL,
     &UPDATE_MAIL_ACCOUNT,
+    &RETRY_MAIL_SIGN_IN,
     &LIST_TORROMAIL_ACCOUNTS,
     &IMPORT_TORROMAIL_ACCOUNT,
     &CONNECT_AI,
@@ -2455,6 +2458,7 @@ pub static CATALOGUE: &[&Command] = &[
     &SNOOZE_ITEM,
     &SET_ITEM_LANE,
     &MUTE_SOURCE,
+    &SET_SOURCE_REPOS,
     &LIST_ASSIGNMENTS,
     &SET_ASSIGNMENT,
     &SET_SLOT,
@@ -3967,6 +3971,22 @@ static UPDATE_MAIL_ACCOUNT: Command = Command {
                   person's approval.",
 };
 
+// Admin like every change of an account, so an agent waits for the person's approval (issue #1030). No
+// secret goes in or out: a new password is `accounts.connect_mail`, which agents never reach.
+static RETRY_MAIL_SIGN_IN: Command = Command {
+    name: "accounts.retry_mail_sign_in",
+    area: Area::Accounts,
+    access: Access::Admin,
+    mcp: Mcp::Tool,
+    description: "Tries the sign-in of a mail account (`mail:<address>` from list_accounts) once now, when its mail \
+                  part shows `sign_in` (refused, unreadable or missing password): reads the stored password from \
+                  the keychain again, where the system may ask the person, or signs in to the IMAP server exactly \
+                  once. Changes no password. Fails with `auth` while the problem stays, `error` when something \
+                  else stopped it (the server's certificate changed), `offline`, or `busy` only while another \
+                  \"Retry\" of the account runs (a sign-in of the background fetch is waited for). Always waits \
+                  for the person's approval.",
+};
+
 // Read access: it shows what the separate TorroMail app stored (addresses, servers, user names),
 // never a password; the core does not even ask TorroMail's keychain for it (task M7.4).
 static LIST_TORROMAIL_ACCOUNTS: Command = Command {
@@ -4386,7 +4406,8 @@ static SET_SETTING: Command = Command {
                   newsletters, invitations and automatic replies, and a model only chooses within that group) or \
                   `mail_sender_logos` (true, the default, or false; while on, the core checks the signature of new \
                   mail and shows the logo of a sender whose mail passed, fetched once per domain from its BIMI record or \
-                  website; off, it checks and fetches nothing) or \
+                  website; off, it checks and fetches nothing) or `mail_undo_seconds` (5 to 30, 10 unless changed: \
+                  how many seconds the inbox's hint after a change of mail offers \"Undo\") or \
                   what a click on a mail attachment does: `mail_attachment_click` (\"open\", the \
                   default, \"downloads\", \"save_as\", \"suggested\" or {\"target\": \"<id from \
                   mail_list_save_targets>\"}) or `mail_downloads_folder` (null to save attachments in the \
@@ -5238,6 +5259,22 @@ static MUTE_SOURCE: Command = Command {
     description: "Mutes an inbox source, so its new reports are dropped until it is unmuted, or unmutes it with \
                   `muted: false`; entries already there stay. A lasting rule that needs the person's approval. \
                   The source `suite` is the person's and `not-found` for every key.",
+};
+
+// Admin like inbox.mute_source (issue #946): a lasting rule about what reaches the person, so the
+// person approves it.
+static SET_SOURCE_REPOS: Command = Command {
+    name: "inbox.set_source_repos",
+    area: Area::Inbox,
+    access: Access::Admin,
+    mcp: Mcp::Tool,
+    description: "Chooses the repositories a GitHub source (`github:<login>`) brings notifications from: `repos` \
+                  lists `owner/name` and whole owners as `owner/*`; `null` or no `repos` brings every repository \
+                  again (the default), `[]` none. It holds for the whole account, also repositories this key \
+                  cannot see: open entries of the others are done in the inbox, nothing changes on GitHub. A key \
+                  limited to some repositories may only name those and is `forbidden` while the choice holds \
+                  others. A lasting rule that needs the person's approval; inbox_list_sources shows the choice, \
+                  to such a key only the names it reaches (`[]` when it reaches none of them).",
 };
 
 // Read access: it counts what is there and changes nothing. The counts cover only the mail
@@ -7601,6 +7638,10 @@ mod tests {
             Request::SnoozeItem { id: "i1".into(), until: Some(now), unless_reply: true, keep_open: true },
             Request::SetItemLane { id: "i1".into(), lane: Lane::Info, remember: false },
             Request::MuteSource { source: SourceRef::script("backup"), muted: true },
+            Request::SetSourceRepos {
+                source: SourceRef::github("anna-berg"),
+                repos: Some(vec!["torro/workplace".into(), "immo/*".into()]),
+            },
             Request::AiAssignments,
             Request::SetAiAssignment {
                 function: torro_core::ai::AiFunction::InboxCategorize,
@@ -7731,6 +7772,7 @@ mod tests {
             },
             Request::TorroMailAccounts,
             Request::ImportTorroMailAccount { id: "4c1d".into() },
+            Request::RetryMailSignIn { id: "mail:anna@mailbox.org".into() },
             Request::UpdateMailAccount {
                 format: None,
                 id: "mail:anna@mailbox.org".into(),
@@ -9973,6 +10015,7 @@ mod tests {
                 "mail_sender",
                 "mail_contacts_personal",
                 "mail_sender_logos",
+                "mail_undo_seconds",
                 "reminders",
                 "hidden_categories",
                 "pdf_folder",
@@ -10171,6 +10214,7 @@ mod tests {
                 "inbox.snooze_item",
                 "inbox.set_item_lane",
                 "inbox.mute_source",
+                "inbox.set_source_repos",
                 "inbox.list_categories",
                 "inbox.create_category_group",
                 "inbox.update_category_group",
@@ -10274,6 +10318,8 @@ mod tests {
         assert_eq!(access(Request::SetItemLane { id: "i".into(), lane: Lane::Info, remember: false }), Access::Write);
         assert_eq!(access(Request::SetItemLane { id: "i".into(), lane: Lane::Info, remember: true }), Access::Admin);
         assert_eq!(access(Request::MuteSource { source: SourceRef::suite(), muted: true }), Access::Admin);
+        let choose = Request::SetSourceRepos { source: SourceRef::github("anna-berg"), repos: None };
+        assert_eq!(access(choose), Access::Admin, "a lasting rule, like muting (issue #946)");
         assert_eq!(access(Request::RemoveRule { id: "r".into() }), Access::Admin);
         // Remembering a lane is a lasting rule: write rights alone do not cover it.
         let rights = RightsTemplate::FullAccess.rights();
@@ -10786,8 +10832,15 @@ mod tests {
             agent: None,
         };
         let listed = [
-            SourceInfo { source: SourceRef::script("nightly"), open: 1, muted: false, health: None, notice: None },
-            SourceInfo { source: SourceRef::suite(), open: 2, muted: false, health: None, notice: None },
+            SourceInfo {
+                source: SourceRef::script("nightly"),
+                open: 1,
+                muted: false,
+                health: None,
+                notice: None,
+                repos: None,
+            },
+            SourceInfo { source: SourceRef::suite(), open: 2, muted: false, health: None, notice: None, repos: None },
         ];
         let accounts = [
             account("mail:anna@mailbox.org", "mail"),

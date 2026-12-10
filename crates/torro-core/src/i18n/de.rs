@@ -2338,6 +2338,8 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("Connect the Nextcloud at {server}", "Nextcloud unter {server} verbinden"),
     ("Connect a GitHub account", "Ein GitHub-Konto verbinden"),
     ("Remove the account {account}", "Konto {account} entfernen"),
+    // Retrying the sign-in of a mail account (issue #1030)
+    ("Try the sign-in of the mail account {account} again", "Anmeldung beim Mailkonto {account} erneut versuchen"),
     ("Sync all accounts", "Alle Konten synchronisieren"),
     ("Change the setting {key} to {value}", "Einstellung {key} auf {value} ändern"),
     ("Replace all settings", "Alle Einstellungen ersetzen"),
@@ -2498,6 +2500,40 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ),
     ("Mute {source} in the Notification Hub", "{source} in der Mitteilungszentrale stummschalten"),
     ("Unmute {source} in the Notification Hub", "{source} in der Mitteilungszentrale wieder laut schalten"),
+    (
+        "Bring GitHub notifications of {source} from every repository to the Notification Hub",
+        "GitHub-Benachrichtigungen von {source} aus allen Repositories in die Mitteilungszentrale bringen",
+    ),
+    (
+        "Bring GitHub notifications of {source} only from {repos} to the Notification Hub",
+        "GitHub-Benachrichtigungen von {source} nur aus {repos} in die Mitteilungszentrale bringen",
+    ),
+    (
+        "Bring no GitHub notifications of {source} to the Notification Hub",
+        "Keine GitHub-Benachrichtigungen von {source} in die Mitteilungszentrale bringen",
+    ),
+    // Choosing the repositories of a GitHub source (issue #946): why it was refused.
+    (
+        "\"{name}\" is no repository (owner/name) or owner (owner/*)",
+        "„{name}“ ist kein Repository (owner/name) und kein Besitzer (owner/*)",
+    ),
+    ("At most {n} repositories and owners", "Höchstens {n} Repositories und Besitzer"),
+    (
+        "Only a GitHub account brings notifications of repositories",
+        "Nur ein GitHub-Konto bringt Benachrichtigungen aus Repositories",
+    ),
+    (
+        "This key may only choose repositories it reaches",
+        "Dieser Schlüssel darf nur Repositories wählen, die er erreicht",
+    ),
+    (
+        "The repositories chosen hold some this key does not reach; only the person can change them",
+        "Die gewählten Repositories enthalten welche, die dieser Schlüssel nicht erreicht; ändern kann sie nur der Mensch",
+    ),
+    (
+        "The repositories chosen for this source cannot be read; only the person can choose them anew",
+        "Die gewählten Repositories dieser Quelle sind nicht lesbar; neu wählen kann sie nur der Mensch",
+    ),
     ("Stop sending notices of {source} to {lane}", "Meldungen von {source} nicht mehr nach „{lane}“ schicken"),
     ("Remove an unknown rule of the Notification Hub", "Eine unbekannte Regel der Mitteilungszentrale entfernen"),
     ("an unknown entry of the Notification Hub", "einen unbekannten Eintrag der Mitteilungszentrale"),
@@ -3082,6 +3118,87 @@ pub(super) static TABLE: &[(&str, &str)] = &[
         "Outlook.com und Microsoft 365 bieten kein CalDAV, deshalb kann Torro Workplace ihre Kalender nicht zeigen.",
     ),
     ("Password was refused", "Passwort wurde abgelehnt"),
+    // A mail account whose sign-in fails (issue #1030): the core's errors and the hub's entry, as the
+    // mail window's bar says it.
+    ("A sign-in of this account is being tried already.", "Für dieses Konto läuft schon ein Anmeldeversuch."),
+    ("No password saved for {address}", "Kein Passwort für {address} gespeichert"),
+    ("Password for {address} can't be read", "Passwort für {address} nicht lesbar"),
+    ("Sign-in to {address} refused", "Anmeldung bei {address} abgelehnt"),
+    (
+        "The mail server no longer accepts the saved password, so no new mail arrives. Usually the password was changed or an app password was revoked.",
+        "Der Mailserver nimmt das gespeicherte Passwort nicht mehr an. Deshalb kommen keine neuen Mails an. Meist wurde das Passwort geändert oder ein App-Passwort zurückgezogen.",
+    ),
+    ("The password cannot be read from the keychain.", "Das Passwort lässt sich nicht aus dem Schlüsselbund lesen."),
+    (
+        "The password could not be saved in the keychain. Choose “Always Allow” when macOS asks, and try again.",
+        "Das Passwort ließ sich nicht im Schlüsselbund speichern. Wähle in der Abfrage von macOS „Immer erlauben“ und versuche es noch einmal.",
+    ),
+    (
+        "The password could not be saved in the keychain. Choose “Unlock” when the system asks, and try again.",
+        "Das Passwort ließ sich nicht im Schlüsselbund speichern. Wähle in der Abfrage des Systems „Entsperren“ und versuche es noch einmal.",
+    ),
+    (
+        "This device has no password for the account, so no new mail arrives.",
+        "Auf diesem Gerät ist kein Passwort für das Konto gespeichert. Deshalb kommen keine neuen Mails an.",
+    ),
+    (
+        "Torro Workplace can't get the password from the keychain right now, so no new mail arrives. Click “Retry” and choose “Always Allow” when macOS asks.",
+        "Torro Workplace kommt gerade nicht an das Passwort im Schlüsselbund. Deshalb kommen keine neuen Mails an. Klicke auf „Erneut versuchen“ und wähle in der Abfrage von macOS „Immer erlauben“.",
+    ),
+    (
+        "Torro Workplace can't get the password from the keychain right now, so no new mail arrives. Click “Retry” and choose “Unlock” when the system asks.",
+        "Torro Workplace kommt gerade nicht an das Passwort im Schlüsselbund. Deshalb kommen keine neuen Mails an. Klicke auf „Erneut versuchen“ und wähle in der Abfrage des Systems „Entsperren“.",
+    ),
+    // The mail window's bar, the account field and menu, and the account's page for a failing sign-in (issue
+    // #1030), as the design draft says it.
+    ("Sign-in refused", "Anmeldung abgelehnt"),
+    ("Password can't be read", "Passwort nicht lesbar"),
+    ("No password saved", "Kein Passwort gespeichert"),
+    ("{status} · since {time}", "{status} · seit {time}"),
+    ("Since {time}", "Seit {time}"),
+    ("last fetched {last}", "letzter Abruf {last}"),
+    ("Tried again at {time}: refused again", "Erneut versucht um {time}: wieder abgelehnt"),
+    ("Tried again at {time}: password still can't be read", "Erneut versucht um {time}: Passwort weiter nicht lesbar"),
+    ("Tried again at {time}: still no password saved", "Erneut versucht um {time}: weiter kein Passwort gespeichert"),
+    ("Waiting for macOS to ask", "Warte auf die Abfrage von macOS"),
+    ("Waiting for the system to ask", "Warte auf die Abfrage des Systems"),
+    ("Checking the connection", "Verbindung wird geprüft"),
+    ("Trying", "Wird versucht"),
+    ("Sign in again", "Neu anmelden"),
+    ("Retry all", "Alle erneut versuchen"),
+    ("No mail arrives for {count} accounts", "Bei {count} Konten kommen keine Mails an"),
+    (
+        "If macOS asks about the keychain, choose “Always Allow”.",
+        "Fragt macOS nach dem Schlüsselbund, wähle „Immer erlauben“.",
+    ),
+    (
+        "If the system asks about the keychain, choose “Unlock”.",
+        "Fragt das System nach dem Schlüsselbund, wähle „Entsperren“.",
+    ),
+    ("{address} is connected again", "{address} ist wieder verbunden"),
+    ("All accounts are connected again", "Alle Konten sind wieder verbunden"),
+    ("New mail is fetched again.", "Neue Mails werden wieder abgerufen."),
+    ("Close notice", "Hinweis schließen"),
+    ("Sign-in failing for 1 account", "Anmeldung bei 1 Konto gestört"),
+    ("Sign-in failing for {count} accounts", "Anmeldung bei {count} Konten gestört"),
+    // The dialog "Sign in again" (issue #1030, draft 5), also "Change password".
+    (
+        "Enter the password for {address}. The account stays, with all its mail and settings.",
+        "Gib das Passwort für {address} ein. Das Konto bleibt erhalten, mit allen Mails und Einstellungen.",
+    ),
+    ("User {login} · Server {server}", "Benutzer {login} · Server {server}"),
+    (
+        "If your provider uses app passwords, enter the app password here.",
+        "Nutzt dein Anbieter App-Passwörter, gib hier das App-Passwort ein.",
+    ),
+    ("Show password", "Passwort anzeigen"),
+    ("Sign in", "Anmelden"),
+    ("Enter the password first.", "Gib zuerst das Passwort ein."),
+    ("Signing in", "Wird angemeldet"),
+    (
+        "The server refused this password. Check it and try again.",
+        "Der Server hat dieses Passwort abgelehnt. Prüfe es und versuche es noch einmal.",
+    ),
     ("The server cannot be reached.", "Der Server ist nicht erreichbar."),
     // Problem of the demo accounts in the settings (issue #546)
     ("The server did not answer", "Der Server hat nicht geantwortet"),
@@ -3754,6 +3871,29 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("Mark read", "Als gelesen markieren"),
     ("Mark unread", "Als ungelesen markieren"),
     ("Moved to Trash", "In den Papierkorb verschoben"),
+    // Issue #992: undo of mail, with a history of changes.
+    ("Undone: {change}", "Rückgängig gemacht: {change}"),
+    ("Nothing to undo", "Nichts zum Rückgängigmachen"),
+    (
+        "Couldn't undo \u{201c}{change}\u{201d}: {reason}",
+        "\u{201e}{change}\u{201c} ließ sich nicht rückgängig machen: {reason}",
+    ),
+    ("Marked as read", "Als gelesen markiert"),
+    ("Unflagged", "Markierung entfernt"),
+    ("{n} messages marked as read", "{n} E-Mails als gelesen markiert"),
+    ("{n} messages marked as unread", "{n} E-Mails als ungelesen markiert"),
+    ("{n} messages flagged", "{n} E-Mails markiert"),
+    ("{n} messages unflagged", "Markierung von {n} E-Mails entfernt"),
+    ("{n} messages archived", "{n} E-Mails archiviert"),
+    ("{n} messages moved to Trash", "{n} E-Mails in den Papierkorb verschoben"),
+    ("Filed under {category}", "Unter {category} eingeordnet"),
+    ("{n} messages filed under {category}", "{n} E-Mails unter {category} eingeordnet"),
+    ("{n} seconds", "{n} Sekunden"),
+    ("Show hint for", "Hinweis zeigen für"),
+    (
+        "{key} takes back up to 20 actions, even after the hint is gone.",
+        "{key} nimmt bis zu 20 Aktionen zurück, auch wenn der Hinweis schon weg ist.",
+    ),
     ("{n} messages selected", "{n} E-Mails ausgewählt"),
     ("No mail account yet.", "Noch kein Mail-Konto."),
     ("No messages found.", "Keine Nachrichten gefunden."),
@@ -7829,6 +7969,8 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("is not an object", "ist kein Objekt"),
     // Control centre › MCP servers, and the assistant's Tools that moved there (MA.7, #302)
     ("Built-in tools", "Eingebaute Werkzeuge"),
+    // Control centre: the tab Tools of a client's page (issue #687)
+    ("Built-in tools and MCP servers", "Eingebaute Werkzeuge und MCP-Server"),
     ("Built-in", "Eingebaut"),
     ("PDF templates", "PDF-Vorlagen"),
     ("Catalog", "Katalog"),
