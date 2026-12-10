@@ -7443,13 +7443,16 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             }
             Message::SearchTick(now) => {
                 if self.search_due.is_some_and(|due| now >= due) {
-                    // The results close a mail open in the panel. The panel beside or over the list
-                    // wraps what the window shows: without it the field stands elsewhere in the widget
-                    // tree, and Iced builds it anew, without the keyboard. It gets it back, so the word
-                    // types on (issue #991). The wide mail window reads in its own column, which
-                    // stays: there the field keeps its state, its cursor included.
-                    let panel =
-                        self.panel_open() && !(self.launch.kind == Kind::Mail && self.class() == SizeClass::Wide);
+                    // The results close a mail open in the panel. The panel beside the list wraps
+                    // what the window shows: without it the field stands elsewhere in the widget tree,
+                    // and Iced builds it anew, without the keyboard. It gets it back, so the word types
+                    // on (issue #991). The wide mail window reads in its own column, which stays, and
+                    // a panel over the list lies in the shell's overlay, whose place stays too (issue
+                    // #1033): there the field keeps its state, its cursor included.
+                    let beside = panel::mode_for(self.class()) == panel::PanelMode::Beside;
+                    let panel = self.panel_open()
+                        && beside
+                        && !(self.launch.kind == Kind::Mail && self.class() == SizeClass::Wide);
                     let shown = self.run_search();
                     if panel && !self.panel_open() {
                         return Task::batch([shown, operation::focus(search::FIELD)]);
@@ -23224,6 +23227,160 @@ mod tests {
                 assert_eq!(app.view.search().map(|search| search.query.as_str()), Some("budxyget"), "searched live");
             }
         }
+    }
+
+    /// One step of typing a search as a person does it (issue #1033).
+    #[derive(Clone)]
+    enum Typing {
+        /// A key pressed in the search field.
+        Key(iced::keyboard::Key),
+        /// The pause of [`search::DEBOUNCE`] passed: the search runs, its results are not in yet.
+        Pause,
+        /// The results came.
+        Results,
+    }
+
+    /// Carries out `steps` in the search field of `app`'s window of `size`, which holds the keyboard at
+    /// the start: each step builds the view anew from the cache of the last one, as the runtime does,
+    /// and runs the widget operations of the task it brought. Whether the field still held the keyboard
+    /// after each step.
+    fn type_live(app: &mut App<DemoSource>, renderer: &mut iced::Renderer, size: Size, steps: &[Typing]) -> Vec<bool> {
+        use iced::keyboard::{self, key};
+        use iced::{Event, mouse};
+        use iced_test::runtime::{UserInterface, user_interface};
+
+        let mut cache = user_interface::Cache::default();
+        let mut ui = UserInterface::build(app.view(), size, cache, renderer);
+        ui.operate(renderer, &mut iced::advanced::widget::operation::focusable::focus(search::FIELD.into()));
+        cache = ui.into_cache();
+        let mut held = Vec::new();
+        for step in steps {
+            let mut task = Task::none();
+            match step {
+                Typing::Key(typed) => {
+                    let text = match typed {
+                        keyboard::Key::Character(letter) => Some(letter.clone()),
+                        _ => None,
+                    };
+                    let event = Event::Keyboard(keyboard::Event::KeyPressed {
+                        key: typed.clone(),
+                        modified_key: typed.clone(),
+                        physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                        location: keyboard::Location::Standard,
+                        modifiers: keyboard::Modifiers::empty(),
+                        text,
+                        repeat: false,
+                    });
+                    let mut messages = Vec::new();
+                    let mut ui = UserInterface::build(app.view(), size, cache, renderer);
+                    let _ = ui.update(
+                        &[event],
+                        mouse::Cursor::Unavailable,
+                        renderer,
+                        &mut iced::advanced::clipboard::Null,
+                        &mut messages,
+                    );
+                    cache = ui.into_cache();
+                    for message in messages {
+                        task = Task::batch([task, app.update(message)]);
+                    }
+                }
+                Typing::Pause => {
+                    if let Some(due) = app.search_due {
+                        task = app.update(Message::SearchTick(due));
+                    }
+                }
+                Typing::Results => load(app),
+            }
+            let mut ui = UserInterface::build(app.view(), size, cache, renderer);
+            operate(task, &mut ui, renderer);
+            held.push(search_focused(&mut ui, renderer));
+            cache = ui.into_cache();
+        }
+        held
+    }
+
+    /// Issue #1033: a word types into the search field in one go also over the live search – keys
+    /// before the pause, keys while the results load, keys after them, two steps back into the word –
+    /// in every view of mail and every size of the mail window, with the right column hidden, the
+    /// overview open or a mail open, and in a folder of the hub. Before, "Drafts" lost the keyboard with
+    /// the first search: the round AI button came over the window, and the shell, which returned the
+    /// window alone without a layer, moved it in the widget tree.
+    #[test]
+    fn the_search_field_keeps_the_keyboard_through_the_live_search() {
+        // Several renderers at once crash the test process: the crate's one lock for them.
+        let _one = crate::one_renderer();
+        let mut renderer = block_on(<iced::Renderer as iced::advanced::renderer::Headless>::new(
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ))
+        .expect("a renderer without a window");
+        let keys = |text: &str| letters(text).into_iter().map(Typing::Key).collect::<Vec<_>>();
+        let left = Typing::Key(iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowLeft));
+        let mut steps = keys("bud");
+        steps.push(Typing::Pause);
+        steps.extend(keys("g"));
+        steps.push(Typing::Results);
+        steps.extend(keys("e"));
+        steps.push(Typing::Pause);
+        steps.extend(keys("t"));
+        steps.push(Typing::Results);
+        steps.extend([left.clone(), left]);
+        steps.extend(keys("x"));
+        steps.extend([Typing::Pause, Typing::Results]);
+        steps.extend(keys("y"));
+        steps.extend([Typing::Pause, Typing::Results]);
+        let in_mail = |view: Option<View>| {
+            let mut app = mail_window(Density::Compact, &[]);
+            if let Some(view) = view {
+                let _ = app.update(Message::Show(view));
+                load(&mut app);
+            }
+            app
+        };
+        let mut lost = Vec::new();
+        for start in ["inbox", "all", "archive", "drafts", "folder"] {
+            for size in [WIDE, MEDIUM, NARROW] {
+                for state in ["plain", "no right column", "overview", "mail open"] {
+                    // The narrow window's overview stands in place of the list and its field.
+                    if size == NARROW && state == "overview" {
+                        continue;
+                    }
+                    let mut app = match start {
+                        "all" => in_mail(Some(View::All)),
+                        "archive" => in_mail(Some(View::Archive)),
+                        "drafts" => in_mail(Some(View::Drafts)),
+                        "folder" => in_folder("f:work-inbox"),
+                        _ => in_mail(None),
+                    };
+                    let _ = app.update(Message::Resized(size));
+                    match state {
+                        "no right column" => {
+                            let _ = app.update(Message::ToggleRightColumn);
+                        }
+                        "overview" => {
+                            let _ = app.update(Message::ShowMailOverview);
+                            load(&mut app);
+                        }
+                        "mail open" => {
+                            let first = app.messages.first().map(|message| message.id.clone()).expect("a mail");
+                            let _ = app.update(Message::SelectMail(first.clone()));
+                            deliver_letter(&mut app, &first);
+                            assert!(app.panel_open(), "{start} {size:?}: the mail is open");
+                        }
+                        _ => {}
+                    }
+                    let held = type_live(&mut app, &mut renderer, size, &steps);
+                    // Searched live for every key typed, the last one included.
+                    let searched = app.view.search().map(|search| search.query.as_str());
+                    if !held.iter().all(|held| *held) || app.search != "budgxyet" || searched != Some("budgxyet") {
+                        lost.push(format!("{start} {size:?} {state}: focus {held:?}, typed {:?}", app.search));
+                    }
+                }
+            }
+        }
+        assert!(lost.is_empty(), "the field lost the keyboard or the cursor:\n{}", lost.join("\n"));
     }
 
     /// Issue #136: typing searches once the keys pause, not at every key; a blank field goes back.
