@@ -10539,6 +10539,7 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("No provider", "Kein Anbieter"),
     ("Not installed any more, so it is skipped", "Nicht mehr installiert, darum wird er übersprungen"),
     ("Remove file type", "Dateityp entfernen"),
+    ("Switched off, so it is skipped", "Abgeschaltet, darum wird er übersprungen"),
     (
         "Removed · Its files follow All other file types again.",
         "Entfernt · Seine Dateien folgen wieder Alle anderen Dateitypen.",

@@ -683,7 +683,8 @@ fn add_row<'a>(state: &'a State, data: &'a Data, entry: &'a PreviewKind) -> Elem
 /// The name a person reads: the core's, or for a server no longer installed the catalog's name of its id when the
 /// catalog knows it (the core only has the id then).
 fn provider_name(data: &Data, provider: &PreviewProvider) -> String {
-    let id = torro_core::previews::extension_of(&provider.id).filter(|_| provider.missing);
+    // A server switched off is still installed, so the core knows its name: only one that is gone needs the catalog.
+    let id = torro_core::previews::extension_of(&provider.id).filter(|_| provider.missing && !provider.off);
     id.and_then(|id| data.catalog.entries().iter().find(|entry| entry.id == id))
         .map_or_else(|| provider.name.clone(), |entry| entry.name.clone())
 }
@@ -695,6 +696,7 @@ fn provider_detail(provider: &PreviewProvider) -> String {
         (NEXTCLOUD, false) => tr("Your Nextcloud server"),
         (NEXTCLOUD, true) => tr("No Nextcloud account, so it is skipped"),
         (_, false) => tr("MCP server · Only files from its own tools, in the assistant and bots"),
+        (_, true) if provider.off => tr("Switched off, so it is skipped"),
         (_, true) => tr("Not installed any more, so it is skipped"),
     };
     text.to_string()
@@ -821,7 +823,7 @@ mod tests {
             "core" => vec!["image/png".into(), "image/jpeg".into(), "image/webp".into()],
             _ => Vec::new(),
         };
-        PreviewProvider { id: id.into(), name: name.into(), own, missing: false, kinds }
+        PreviewProvider { id: id.into(), name: name.into(), own, missing: false, off: false, kinds }
     }
 
     fn core() -> PreviewProvider {

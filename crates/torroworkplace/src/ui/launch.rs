@@ -846,12 +846,13 @@ fn has_nextcloud(accounts: &[torro_ipc::AccountInfo]) -> bool {
 
 /// The demo's preview providers (issue #791) as the core lists them: its defaults (PNG, JPEG, WebP from the core and
 /// Nextcloud, every other kind from Nextcloud), `.acproj` from Nextcloud, GridCraft and ArtCraft – which the demo has
-/// not installed, so it is listed as missing – and `.heic` without a provider.
+/// not installed, so it is listed as missing – and Notes, which is installed but switched off, so it is skipped for
+/// another reason; `.heic` has no provider at all.
 fn demo_previews(nextcloud: bool, servers: &[torro_ipc::extensions::ExtensionInfo]) -> Previews {
     use torro_core::previews::{ANY, KindProviders, defaults};
     let mut kinds = defaults();
     let at = kinds.iter().position(|entry| entry.kind == ANY).unwrap_or(kinds.len());
-    let acproj = ["nextcloud", "ext:gridcraft", "ext:artcraft"].map(String::from).to_vec();
+    let acproj = ["nextcloud", "ext:gridcraft", "ext:artcraft", "ext:notes"].map(String::from).to_vec();
     kinds.insert(at, KindProviders { kind: ".heic".into(), providers: Vec::new() });
     kinds.insert(at, KindProviders { kind: ".acproj".into(), providers: acproj });
     previews_listed(&kinds, nextcloud, servers)
@@ -863,8 +864,14 @@ fn previews_listed(
     nextcloud: bool,
     servers: &[torro_ipc::extensions::ExtensionInfo],
 ) -> Previews {
-    let servers: Vec<(String, String)> =
-        servers.iter().map(|server| (server.id.clone(), server.name.clone())).collect();
+    let servers: Vec<crate::previews::KnownServer> = servers
+        .iter()
+        .map(|server| crate::previews::KnownServer {
+            id: server.id.clone(),
+            name: server.name.clone(),
+            enabled: server.enabled,
+        })
+        .collect();
     let known = crate::previews::Known { nextcloud, servers: &servers, all_servers: true };
     match crate::previews::listing(kinds, &known) {
         Response::PreviewProviders { kinds, providers } => Previews::Listed { kinds, providers },

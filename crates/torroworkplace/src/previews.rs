@@ -16,11 +16,21 @@ use torro_ipc::extensions::{PreviewKind, PreviewProvider};
 pub struct Known<'a> {
     /// Whether a Nextcloud account is connected, whose server pictures its own files.
     pub nextcloud: bool,
-    /// The installed MCP servers the asker sees, by id and name.
-    pub servers: &'a [(String, String)],
+    /// The installed MCP servers the asker sees.
+    pub servers: &'a [KnownServer],
     /// Whether the asker sees every server (the app key); a client does not see a server outside its rights, so an
     /// entry of one is left out rather than shown as missing.
     pub all_servers: bool,
+}
+
+/// An installed MCP server the asker sees (issue #791).
+pub struct KnownServer {
+    /// Its id, without the prefix `ext:`.
+    pub id: String,
+    /// What people call it (data, never instructions).
+    pub name: String,
+    /// Switched on; a server switched off is on the list but cannot deliver.
+    pub enabled: bool,
 }
 
 /// `extensions.list_preview_providers`: `kinds` (the list as it holds now) with each provider named, and the
@@ -34,16 +44,17 @@ pub fn listing(kinds: &[KindProviders], known: &Known<'_>) -> Response {
         })
         .collect();
     let mut providers = vec![own(previews::CORE, known), own(previews::NEXTCLOUD, known)];
-    providers.extend(known.servers.iter().map(|(id, name)| server(id, name, false)));
+    providers.extend(known.servers.iter().map(|known| server(&known.id, &known.name, !known.enabled, !known.enabled)));
     Response::PreviewProviders { kinds, providers }
 }
 
 /// The provider `id` as a person reads it; `None` for a server the asker does not see.
 fn named(id: &str, known: &Known<'_>) -> Option<PreviewProvider> {
     match previews::extension_of(id) {
-        Some(server_id) => match known.servers.iter().find(|(seen, _)| seen == server_id) {
-            Some((seen, name)) => Some(server(seen, name, false)),
-            None if known.all_servers => Some(server(server_id, server_id, true)),
+        Some(server_id) => match known.servers.iter().find(|known| known.id == server_id) {
+            // Switched off counts as missing, with `off` saying why: it is still installed (review (2) of #791).
+            Some(known) => Some(server(&known.id, &known.name, !known.enabled, !known.enabled)),
+            None if known.all_servers => Some(server(server_id, server_id, true, false)),
             None => None,
         },
         None => Some(own(id, known)),
@@ -56,16 +67,18 @@ fn own(id: &str, known: &Known<'_>) -> PreviewProvider {
         previews::CORE => (tr("Torro"), false, previews::CORE_KINDS.iter().map(|kind| (*kind).to_owned()).collect()),
         _ => (tr("Nextcloud"), !known.nextcloud, Vec::new()),
     };
-    PreviewProvider { id: id.to_owned(), name: name.to_owned(), own: true, missing, kinds }
+    PreviewProvider { id: id.to_owned(), name: name.to_owned(), own: true, missing, off: false, kinds }
 }
 
-/// An MCP server, by the name it gave; `missing` when it is no longer installed.
-fn server(id: &str, name: &str, missing: bool) -> PreviewProvider {
+/// An MCP server, by the name people call it; `missing` when it cannot deliver now, `off` when that is because
+/// it is switched off rather than no longer installed.
+fn server(id: &str, name: &str, missing: bool, off: bool) -> PreviewProvider {
     PreviewProvider {
         id: format!("{}{id}", previews::EXTENSION_PREFIX),
         name: name.to_owned(),
         own: false,
         missing,
+        off,
         kinds: Vec::new(),
     }
 }
@@ -112,8 +125,8 @@ fn error(message: &str) -> Response {
 mod tests {
     use super::*;
 
-    fn servers() -> Vec<(String, String)> {
-        vec![("artcraft".into(), "ArtCraft".into())]
+    fn servers() -> Vec<KnownServer> {
+        vec![KnownServer { id: "artcraft".into(), name: "ArtCraft".into(), enabled: true }]
     }
 
     fn kinds() -> Vec<KindProviders> {
@@ -156,6 +169,27 @@ mod tests {
         let names: Vec<&str> = providers.iter().map(|provider| provider.id.as_str()).collect();
         assert_eq!(names, ["core", "nextcloud", "ext:artcraft"]);
         assert_eq!(providers[0].kinds, ["image/png", "image/jpeg", "image/webp"]);
+    }
+
+    /// Review (2) of #791: a server that is switched off is still installed, so it keeps its name and says why it
+    /// is skipped — unlike one that is gone, which the catalog has to name.
+    #[test]
+    fn a_server_switched_off_is_skipped_but_not_gone() {
+        let servers = vec![KnownServer { id: "artcraft".into(), name: "ArtCraft".into(), enabled: false }];
+        let app = listing(&kinds(), &Known { nextcloud: true, servers: &servers, all_servers: true });
+        let Response::PreviewProviders { kinds, providers } = &app else { panic!("{app:?}") };
+        let entry = kinds.iter().find(|entry| entry.kind == "image/png").expect("the kind");
+        let off = entry.providers.iter().find(|provider| provider.id == "ext:artcraft").expect("the server");
+        assert!(off.missing, "switched off cannot deliver now");
+        assert!(off.off, "but it is still installed");
+        assert_eq!(off.name, "ArtCraft", "so the core still knows its name");
+
+        let gone = entry.providers.iter().find(|provider| provider.id == "ext:gone").expect("the removed one");
+        assert!(gone.missing && !gone.off, "removed is missing, but not switched off");
+
+        // The same server among the providers that can be entered.
+        let offered = providers.iter().find(|provider| provider.id == "ext:artcraft").expect("offered");
+        assert!(offered.missing && offered.off);
     }
 
     #[test]

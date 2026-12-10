@@ -37,6 +37,9 @@ pub const MAX_KINDS: usize = 100;
 /// The most providers one kind keeps.
 pub const MAX_PROVIDERS: usize = 10;
 
+/// The most characters in the id of an MCP server ([`valid_server_id`]), as `torro_ipc::extensions::MAX_ID_CHARS`.
+pub const MAX_SERVER_ID_CHARS: usize = 24;
+
 /// The longest kind: a media type is at most 127 characters for each of its halves (RFC 6838).
 const MAX_KIND: usize = 255;
 
@@ -97,9 +100,21 @@ pub fn is_own(provider: &str) -> bool {
     provider == CORE || provider == NEXTCLOUD
 }
 
-/// The id of the MCP server `provider` names (`ext:<id>`), `None` for an own renderer or another text.
+/// The id of the MCP server `provider` names (`ext:<id>`), `None` for an own renderer or another text. The id
+/// must fit [`valid_server_id`], so a list edited by hand cannot smuggle a made-up name past the reading
+/// ([`lenient`]) and show it to the app key as a provider.
 pub fn extension_of(provider: &str) -> Option<&str> {
-    provider.strip_prefix(EXTENSION_PREFIX).filter(|id| !id.is_empty())
+    provider.strip_prefix(EXTENSION_PREFIX).filter(|id| valid_server_id(id))
+}
+
+/// Whether `id` can be the id of an MCP server: 1 to [`MAX_SERVER_ID_CHARS`] characters of `a-z`, `0-9` and `-`,
+/// starting with a letter. The same rule as `torro_ipc::extensions::valid_id`, which the core cannot reach from
+/// here (`torro-ipc` builds on `torro-core`); a test there holds the two together.
+pub fn valid_server_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_SERVER_ID_CHARS
+        && id.chars().next().is_some_and(|first| first.is_ascii_lowercase())
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// Whether `provider` can be entered for `kind` at all: the core only for [`CORE_KINDS`], the own server and a
@@ -404,5 +419,30 @@ mod tests {
         assert_eq!(kinds.len(), 2);
         assert_eq!(of(&kinds, "image/png"), ["core", "nextcloud", "ext:a"]);
         assert_eq!(of(&kinds, "application/pdf"), ["nextcloud"]);
+    }
+
+    /// Review (2) of #791: a server id written by hand must pass the same rule as an installed server
+    /// ([`valid_server_id`]), or the app key reads a made-up text as the name of a provider.
+    #[test]
+    fn a_server_id_written_by_hand_follows_the_rule_of_an_installed_one() {
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(default, deserialize_with = "lenient")]
+            previews: Option<Vec<KindProviders>>,
+        }
+        let read = |json: &str| serde_json::from_str::<Holder>(json).expect("reads").previews;
+        let long = "a".repeat(MAX_SERVER_ID_CHARS + 1);
+        let json = format!(
+            r#"{{"previews": [{{"kind": "image/png", "providers":
+                ["ext:good", "ext:Upper", "ext:1first", "ext:with space", "ext:under_score", "ext:", "ext:{long}"]}}]}}"#
+        );
+        let kinds = read(&json).expect("a list");
+        assert_eq!(of(&kinds, "image/png"), ["ext:good"], "only an id an installed server could have");
+
+        assert!(valid_server_id("good") && valid_server_id("art-craft") && valid_server_id("a1"));
+        assert!(!valid_server_id("") && !valid_server_id("1first") && !valid_server_id("-first"));
+        assert!(!valid_server_id("Upper") && !valid_server_id("under_score") && !valid_server_id(&long));
+        assert_eq!(extension_of("ext:Upper"), None, "no id for a text that is no id");
+        assert_eq!(extension_of("ext:good"), Some("good"));
     }
 }

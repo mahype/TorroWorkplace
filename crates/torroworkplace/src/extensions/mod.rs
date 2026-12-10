@@ -212,14 +212,18 @@ impl Extensions {
         }
     }
 
-    /// The servers `reach` sees, by id and name (issue #791, the preview providers); none when the store cannot be
-    /// read.
-    pub fn names(&self, reach: Reach<'_>) -> Vec<(String, String)> {
+    /// The servers `reach` sees (issue #791, the preview providers); none when the store cannot be read. A server
+    /// switched off comes along: on the list it is a provider that cannot deliver right now, not one that is gone.
+    pub fn names(&self, reach: Reach<'_>) -> Vec<crate::previews::KnownServer> {
         self.load()
             .map(|all| {
                 all.into_iter()
                     .filter(|stored| sees(reach, &stored.id))
-                    .map(|stored| (stored.id, stored.name))
+                    .map(|stored| crate::previews::KnownServer {
+                        id: stored.id,
+                        name: stored.name,
+                        enabled: stored.enabled,
+                    })
                     .collect()
             })
             .unwrap_or_default()
