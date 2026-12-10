@@ -384,8 +384,9 @@ ist kein Knopf: Geklickt wird die Zeile, geändert wird über ihr Menü.
   kräftig (5,4:1). **Primärknopf des Mail-Fensters** ist „New email“ ganz oben in der Seitenleiste (#476): `primary`
   über die Breite der Leiste, Stift und Wort in `on_accent`, die Taste als `widgets::kbd_on_accent` (Schrift
   `on_accent`, Rand `on_accent` zur Hälfte), in der Leiste `compact_button` mit `primary`. Ohne Mail-Konto bleibt er
-  `boxed` und abgeschaltet – ein blasses Rot wäre hell kaum lesbar. Die rote Antworten-Gruppe der Aktionsleiste
-  (`RailGroup::accent`) steht daneben als Hauptgruppe der geöffneten Mail, nicht als zweiter Primärknopf. Ansichten
+  `boxed` und abgeschaltet – ein blasses Rot wäre hell kaum lesbar. In der Interaktionsleiste (#899) ist
+  nur der KI-Assistent rot; „Antworten“ ist dort ein Knopf wie die anderen (die rote Antworten-Gruppe,
+  `RailGroup::accent`, gibt es nur noch im Kontextmenü als kräftige Zeile). Ansichten
   wechseln: `segmented` (Grund
   `BG`, aktives Segment `SELECTED` mit `LINE_SELECTED`-Kante). Speichert ein Knopf, zeigt er
   `widgets::busy_button(tr("Creating…"), style)`: volle Farbe, Icon, nimmt keinen zweiten Klick.

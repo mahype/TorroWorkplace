@@ -137,13 +137,14 @@ pub struct Anchors {
 pub struct RailAnchors {
     /// Reply · Reply all · Forward.
     pub reply: Anchor,
-    /// Archive · Later… · Move to … · Delete (task E18.5: mail has no Done): the snooze menu and the
-    /// lane question fall back to it.
+    /// Archive · Later… · Move to … · Delete (task E18.5: mail has no Done), in the interaction rail
+    /// the button "Archive" (issue #899): the lane question falls back to it.
     pub file: Anchor,
-    /// Task · Event · Category… · Re-categorize: the dialogs of Task and Event and the list of
-    /// categories fall back to it.
+    /// The first cross-reference of the interaction rail (issue #899) – in the context menu the group
+    /// "Torro": the dialogs of the kinds of action without an anchor of their own fall back to it.
     pub torro: Anchor,
-    /// Flag · Mark read.
+    /// Flag · Mark read, in the interaction rail with Category ▸ and Re-categorize (issue #899): the
+    /// list of categories falls back to it.
     pub mark: Anchor,
     /// Save as PDF · Save as image · Save attachments (issue #501): their menus fall back to it.
     pub save: Anchor,

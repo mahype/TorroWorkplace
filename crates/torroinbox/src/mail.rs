@@ -8167,10 +8167,43 @@ mod tests {
                 ]
             );
             assert!(matches!(rail[2].first_press(), Some(Message::AskSnooze(id)) if id == item.id));
-            // Mark ▸: Flagged and Read as check boxes (E11), then the category.
+            // Mark ▸: Flagged and Read as check boxes (E11) showing the mail's state, each switching it
+            // (a click on the flag flags), then the category.
             let marks = &rail[3].items;
             assert_eq!(marks.iter().map(|i| i.checked.is_some()).collect::<Vec<_>>(), [true, true, false]);
+            let flags = &reading.summary().expect("headers").flags;
+            let (flagged, seen) = (flags.contains(&Flag::Flagged), flags.contains(&Flag::Seen));
+            assert_eq!((marks[0].checked, marks[1].checked), (Some(flagged), Some(seen)));
+            assert!(mail(marks[0].press(), MailAction::Flag(!flagged)), "the flag switches Flagged");
+            assert!(mail(marks[1].press(), MailAction::Read(!seen)), "Read switches read");
+            assert!(mail(rail[3].first_press(), MailAction::Flag(!flagged)), "a click on Mark flags");
             assert_eq!(marks[2].label, tr("Category"));
+            // At most four cross-references (concept section 5, rule 5): the rest stand in More.
+            let kind = |id: &str, form| ActionKind {
+                id: id.to_owned(),
+                label: id.to_owned(),
+                icon: "list-todo".to_owned(),
+                form,
+                enabled: true,
+            };
+            let kinds: Vec<_> = ["task", "event", "bug", "note", "idea"]
+                .into_iter()
+                .map(|id| kind(id, if id == "event" { ActionForm::Event } else { ActionForm::Task }))
+                .collect();
+            let many = Reading { kinds: Some(&kinds), ..*reading };
+            let (many_rail, many_more) = rail_groups(&many, entry, &folders, true, &anchors);
+            let elsewhere = many_rail.iter().filter(|group| group.section == RailSection::Elsewhere).count();
+            assert_eq!(elsewhere, 4, "four as buttons");
+            // The tasks' kinds come first, so the event is the fifth and stands in More.
+            let event = |item: &RailItem<'_, Message>| matches!(&item.on_press, Some(Message::AskAction(_, _, kind)) if kind == "event");
+            assert!(many_more.iter().any(event), "the fifth in More");
+            // A draft is written on, not answered (issue #502): "Continue writing", and Archive ▸ holds
+            // Delete alone, as a button whose click opens its card.
+            let draft = Reading { in_drafts: true, ..*reading };
+            let (draft_rail, _) = rail_groups(&draft, None, &folders, true, &anchors);
+            assert_eq!(draft_rail[0].label, tr("Continue writing"));
+            let delete = draft_rail.iter().find(|group| group.icon == Icon::Trash2).expect("Delete");
+            assert!(delete.items.iter().all(|item| item.danger) && delete.first_press().is_none());
             // More: Display first, the workflows, Close last; nothing of the old rail is lost.
             let rare: Vec<String> = more.iter().map(|i| i.label.to_string()).collect();
             assert_eq!(

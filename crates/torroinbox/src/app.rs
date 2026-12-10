@@ -1771,14 +1771,14 @@ pub enum Open {
     /// "For me" with its first mail entry in the panel, the whole mail loaded; in the mail window
     /// (task E18.4) the first mail of "All" in the reader or the panel.
     MailEntry,
-    /// "For me" with its first mail entry in the reader (or the panel) and the action rail expanded
-    /// (task E14.3; only the wide window expands it).
+    /// "For me" with its first mail entry in the reader (or the panel) and the card "Display" open
+    /// (issue #456), at "More" of the interaction rail (issue #899).
     MailActions,
-    /// "For me" with its first mail entry in the reader (or the panel), the rail collapsed and its
-    /// group "File" open beside its icon (task E14.3).
+    /// "For me" with its first mail entry in the reader (or the panel), the interaction rail collapsed
+    /// and its button "Archive" open beside it (issue #899).
     MailGroup,
-    /// The same with the rail's group "Torro" open (issue #727): "Save as contact" after the kinds of
-    /// action.
+    /// The same with "Save as contact" among the cross-references of the interaction rail (issues
+    /// #727, #899), a button of its own; no card opens.
     TorroGroup,
     /// The same for the demo's mail with a vCard (`mail::DEMO_VCARD_MAIL`): "Add contact".
     TorroGroupVcard,
@@ -3850,8 +3850,9 @@ pub struct App<S> {
     props_split: Split,
     /// The chat about a mail beside the wide reader (issue #605, [`ASK_SPLIT`]).
     ask_split: Split,
-    /// The group of the collapsed rail whose card is open beside its icon (hover, an index into
-    /// [`App::rail_groups`]); closed by every item clicked, a menu opening, another mail and Escape.
+    /// The button of the interaction rail whose card is open beside it (hover, an index into
+    /// [`App::interaction_groups`]); closed by every item clicked, a menu opening, another mail and
+    /// Escape.
     rail_open: Option<usize>,
     /// The interaction rail expanded or collapsed as the person chose it for the mail window
     /// (issue #899, `]`), remembered in `ui.json`; `None` until they chose, then the rail starts by
@@ -15973,13 +15974,11 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 .interaction_rail(interaction, over)
                 .into();
         }
-        // The panel has no rail of its own: the interaction rail stands at the window's edge (#899).
-        let side = |panel| panel;
         let detail = if self.view.is_mail() {
             // A folder's message: the mail alone, no entry around it.
             self.reading().filter(|_| self.reading).map(|reading| {
                 let head = (self.launch.kind == Kind::Mail).then(|| self.mail_head_row()).flatten();
-                side(mail::panel(&reading, self.view.folder(), &anchors, self.panel_bars(class), head))
+                mail::panel(&reading, self.view.folder(), &anchors, self.panel_bars(class), head)
             })
         } else {
             self.detail.as_ref().map(|item| {
@@ -15989,7 +15988,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                     (self.reading(), self.panel_bars(class))
                 {
                     let head = self.mail_head_row();
-                    return side(mail::entry_panel(&reading, entry, self.view_label(), width, &anchors, head));
+                    return mail::entry_panel(&reading, entry, self.view_label(), width, &anchors, head);
                 }
                 // The notifications window's panel and mail have the bell where the others have "…"
                 // (task E8.6b, issue #123).
@@ -29414,9 +29413,11 @@ mod tests {
         let _ = app.update(Message::Resized(MEDIUM));
         assert_eq!((app.rail_open, app.rail_pending), (None, None), "another size class closes it");
 
+        // Issue #899: without a mail open the interaction rail stays, with the app's tools and More.
         let mut bare = mail_window(Density::Compact, &[]);
         let _ = bare.update(Message::Resized(WIDE));
-        assert!(bare.rail_groups(SizeClass::Wide, &detail::Anchors::default()).is_none());
+        let groups = bare.interaction_groups(SizeClass::Wide, &detail::Anchors::default()).expect("the rail");
+        assert!(groups.iter().all(|group| group.section != widgets::RailSection::Context), "nothing of a mail");
     }
 
     /// Review of #241: a mail that loads adds "Mark" after "Torro" – an open "File" stays, a group
