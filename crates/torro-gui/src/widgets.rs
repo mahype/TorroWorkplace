@@ -80,6 +80,8 @@ pub use cascade::{
 };
 mod volume_chart;
 pub use volume_chart::volume_chart;
+pub mod interaction_rail;
+pub use interaction_rail::{AppMark, RailSection, interaction_rail};
 
 use torro_core::design::{ListLook, ListSelection};
 use torro_core::i18n::{tr, trf};
@@ -3272,6 +3274,7 @@ fn rail_context_menu_in<'a, M: Clone + 'a, N: Clone + 'a>(
                 danger: item.danger,
                 anchor: None,
                 opens_menu: item.opens_menu,
+                checked: item.checked,
             };
             list = list.push(rail_row(item, RailPlace::Card, false));
         }
@@ -3319,6 +3322,7 @@ pub fn rail_cascade_menu<'a, M: Clone + 'a, N: Clone + 'a>(
                 danger: item.danger,
                 anchor: None,
                 opens_menu: item.opens_menu,
+                checked: item.checked,
             };
             let lit = cursor == Some(at) || open == Some(at);
             list = list.push(cascade.entry(vec![at], rail_row(item, RailPlace::Card, lit), on_event.clone()));
@@ -3673,30 +3677,6 @@ pub fn round_button<'a, M: Clone + 'a>(
     icon_only(which, tooltip, style, on_press)
 }
 
-/// A round button that floats over content at the bottom right of a column (issue #892, the mail
-/// window's AI button): [`size::control_sm()`] round in [`style::button::round_floating`] (the accent
-/// with the shadow of floating surfaces), the icon in `on_accent`; its tooltip at its left – it
-/// stands at the window's edge – says its name and its `key` ([`kbd`]).
-pub fn floating_round_button<'a, M: Clone + 'a>(
-    which: Icon,
-    label: impl IntoFragment<'a>,
-    key: &'static str,
-    on_press: M,
-) -> Element<'a, M> {
-    let style: ButtonStyle = style::button::round_floating;
-    let b = button(center(button_icon(which, icon::SIZE, style, true)))
-        .width(size::control_sm())
-        .height(size::control_sm())
-        .padding(0)
-        .style(style)
-        .on_press(on_press);
-    let text = row![typo::text(typo::caption(), label).style(theme::text_2).wrapping(Wrapping::None)]
-        .push(trail_view(Trail::Kbd(key)))
-        .spacing(space::s())
-        .align_y(Alignment::Center);
-    tip(b, text, tooltip::Position::Left)
-}
-
 /// A [`round_button`] at work ("Sending…", issue #699): the turning arrows of [`busy_button`] in
 /// [`style::button::round_quiet`] at full colour, taking no click, `tooltip` saying what runs.
 pub fn round_busy<'a, M: Clone + 'a>(tooltip: impl IntoFragment<'a>) -> Element<'a, M> {
@@ -3903,6 +3883,10 @@ pub struct RailItem<'a, M> {
     /// The row opens a menu of its own (issue #501, "Save as ▸"), set with [`RailItem::opens_menu`]:
     /// it ends in a chevron in `text_3` instead of a key.
     pub opens_menu: bool,
+    /// The item switches a state of the object (issue #899, E11: "Read", "Flagged"), set with
+    /// [`RailItem::checked`]: in a card its row shows a check box ([`Icon::SquareCheck`] while on,
+    /// [`Icon::Square`] while off) in place of its icon. `None` for an action.
+    pub checked: Option<bool>,
 }
 
 impl<'a, M> RailItem<'a, M> {
@@ -3919,7 +3903,13 @@ impl<'a, M> RailItem<'a, M> {
             danger: false,
             anchor: None,
             opens_menu: false,
+            checked: None,
         }
+    }
+
+    /// The same item as a check box that is `on` ([`RailItem::checked`]).
+    pub fn checked(self, on: bool) -> Self {
+        Self { checked: Some(on), ..self }
     }
 
     /// The same item as one that opens a menu of its own ([`RailItem::opens_menu`]).
@@ -3991,6 +3981,22 @@ pub struct RailGroup<'a, M> {
     /// [`RailGroup::card`]: the pointer resting on its icon opens nothing, the click sends its
     /// [`RailGroup::first_press`].
     pub card: bool,
+    /// Where the group stands in the interaction rail (issue #899, [`interaction_rail`]): the app's
+    /// tools, the chosen object's actions or what other apps do with it. Set with
+    /// [`RailGroup::in_section`]; [`RailSection::Context`] by default.
+    pub section: RailSection,
+    /// How long the group keeps its place when the window is too low for all (issue #899, concept
+    /// section 4): 1 stays longest, 4 goes into "More" first. Set with [`RailGroup::priority`]; 2 by
+    /// default.
+    pub priority: u8,
+    /// The app a cross-reference leads to (issue #899, E12), set with [`RailGroup::into_app`]: a dot
+    /// of 6 in that app's colour on the icon's corner, and the app's name in the tooltip.
+    pub app: Option<AppMark>,
+    /// "More" only: how many of its first items came from groups the window's height left out
+    /// ([`interaction_rail`]); its card titles them "Because of the window height (n)".
+    pub overflow: usize,
+    /// "More" only: how many groups the window's height left out, shown as "+n" at its icon.
+    pub hidden: usize,
 }
 
 impl<'a, M> RailGroup<'a, M> {
@@ -4005,7 +4011,27 @@ impl<'a, M> RailGroup<'a, M> {
             foot: false,
             anchor: None,
             card: false,
+            section: RailSection::Context,
+            priority: 2,
+            app: None,
+            overflow: 0,
+            hidden: 0,
         }
+    }
+
+    /// The same group in `section` of the interaction rail ([`RailGroup::section`]).
+    pub fn in_section(self, section: RailSection) -> Self {
+        Self { section, ..self }
+    }
+
+    /// The same group with `priority` 1–4 ([`RailGroup::priority`]); clamped into that range.
+    pub fn priority(self, priority: u8) -> Self {
+        Self { priority: priority.clamp(1, 4), ..self }
+    }
+
+    /// The same group as a cross-reference into `app` ([`RailGroup::app`]).
+    pub fn into_app(self, app: AppMark) -> Self {
+        Self { app: Some(app), ..self }
     }
 
     /// The same group opening a card of its own on a click ([`RailGroup::card`]).
@@ -4342,31 +4368,60 @@ fn rail_section<'a, M: Clone + 'a>(group: RailGroup<'a, M>, first: bool) -> Vec<
 /// group. In a window too low for the card at its icon the card moves in from the edge, and the
 /// invisible area with it.
 pub fn rail_flyout<'a, M: Clone + 'a>(group: RailGroup<'a, M>, anchor: &Anchor, on_close: M) -> Element<'a, M> {
+    let cover = Size::new(size::control_lg(), size::control_lg());
+    rail_flyout_in(group, anchor, on_close, cover, flyout_gap())
+}
+
+/// [`rail_flyout`] for a button of `cover` size whose card ends `gap` left of it: the open group of
+/// the collapsed action rail (40 × 40, [`flyout_gap`]) or of a button of the interaction rail (as
+/// wide as the rail, issue #899). A group with [`RailGroup::overflow`] items ("More" of a low
+/// window) titles them "Because of the window height (n)" and parts them from the rest, which
+/// follow under "Rarely used".
+pub(crate) fn rail_flyout_in<'a, M: Clone + 'a>(
+    group: RailGroup<'a, M>,
+    anchor: &Anchor,
+    on_close: M,
+    cover: Size,
+    gap: f32,
+) -> Element<'a, M> {
     let foot = group.foot;
     let press = group.first_press();
     let lit = group.first_index();
-    let title = typo::text(typo::caption(), group.label).style(theme::text_3).wrapping(Wrapping::None);
-    let rows = group.items.into_iter().enumerate().map(|(i, item)| rail_row(item, RailPlace::Card, lit == Some(i)));
-    let card = container(column![container(title).padding(flyout_title_padding())].extend(rows))
-        .width(rail_flyout_width())
-        .padding(style::MENU_INSET)
-        .style(style::container::menu);
-    let area = mouse_area(blank().width(size::control_lg()).height(size::control_lg()));
+    let overflow = group.overflow.min(group.items.len());
+    let rare = group.items.len() - overflow;
+    let heading = |words: String| -> Element<'a, M> {
+        let title = typo::text(typo::caption(), words).style(theme::text_3).wrapping(Wrapping::None);
+        container(title).padding(flyout_title_padding()).into()
+    };
+    let mut list = column![];
+    if overflow > 0 {
+        list = list.push(heading(trf("Because of the window height ({n})", &[("n", &overflow)])));
+    } else {
+        list = list.push(heading(group.label.to_string()));
+    }
+    for (i, item) in group.items.into_iter().enumerate() {
+        if overflow > 0 && i == overflow && rare > 0 {
+            list = list.push(container(rule::horizontal(LINE).style(style::rule)).padding([space::xs(), 0.0]));
+            list = list.push(heading(tr("Rarely used").to_owned()));
+        }
+        list = list.push(rail_row(item, RailPlace::Card, lit == Some(i)));
+    }
+    let card = container(list).width(rail_flyout_width()).padding(style::MENU_INSET).style(style::container::menu);
+    let area = mouse_area(blank().width(cover.width).height(cover.height));
     let area = match press {
         Some(press) => area.on_press(press).interaction(mouse::Interaction::Pointer),
         None => area,
     };
     // Lifted for a top group: the icon's area lies as far below the card's top.
-    let lift = if foot { 0.0 } else { flyout_lift() };
-    let cover = column![blank().height(lift), opaque(area)];
+    let lift = flyout_lift_for(cover.height);
+    let cover = column![blank().height(if foot { 0.0 } else { lift }), opaque(area)];
     // The card is opaque, so the window below it takes no clicks; the room beside the icon is not,
     // so the rail's other icons keep their hover there.
-    let layer =
-        row![opaque(card), cover].spacing(flyout_gap()).align_y(if foot { Alignment::End } else { Alignment::Start });
+    let layer = row![opaque(card), cover].spacing(gap).align_y(if foot { Alignment::End } else { Alignment::Start });
     let anchor = anchor.clone();
     float(mouse_area(layer).on_exit(on_close))
         .translate(move |bounds, viewport| match anchor.get() {
-            Some(target) => flyout_origin(target, bounds.size(), foot, viewport) - bounds.position(),
+            Some(target) => flyout_origin(target, bounds.size(), foot, lift, viewport) - bounds.position(),
             None => centre(bounds.size(), viewport) - bounds.position(),
         })
         .into()
@@ -4379,10 +4434,10 @@ fn flyout_title_padding() -> Padding {
 
 /// How far an open top group's card reaches above its icon: its inset and title, less half the
 /// difference between the icon and a row – so its first row stands level with the icon.
-fn flyout_lift() -> f32 {
+fn flyout_lift_for(icon: f32) -> f32 {
     let title = flyout_title_padding();
     let title = title.top + typo::line_height(typo::caption()) + title.bottom;
-    style::MENU_INSET + title - (size::control_lg() - style::MENU_ITEM_HEIGHT) / 2.0
+    style::MENU_INSET + title - (icon - style::MENU_ITEM_HEIGHT) / 2.0
 }
 
 /// The gap between an open group's card and its icon: the icon stands [`space::s()`] right of the
@@ -4394,8 +4449,8 @@ fn flyout_gap() -> f32 {
 /// The top-left corner of a [`rail_flyout`] layer of `layer` size whose icon covers `target`: the
 /// right edges in line, the tops – or for a `foot` group the bottoms –, then moved in to keep
 /// [`beside_gap()`] from the top and bottom of `viewport`.
-fn flyout_origin(target: Rectangle, layer: Size, foot: bool, viewport: Rectangle) -> Point {
-    let y = if foot { target.y + target.height - layer.height } else { target.y - flyout_lift() };
+fn flyout_origin(target: Rectangle, layer: Size, foot: bool, lift: f32, viewport: Rectangle) -> Point {
+    let y = if foot { target.y + target.height - layer.height } else { target.y - lift };
     let (low, high) = (viewport.y + beside_gap(), viewport.y + viewport.height - layer.height - beside_gap());
     let y = if high < low { low } else { y.clamp(low, high) };
     Point::new(target.x + target.width - layer.width, y)
@@ -4443,7 +4498,13 @@ fn rail_row<'a, M: Clone + 'a>(item: RailItem<'a, M>, place: RailPlace, lit: boo
     };
     let on = item.on_press.is_some();
     let accent = item.accent || item.lead;
-    let mark = icon(item.icon, icon::SIZE)
+    // A state's row shows its check box where an action has its icon (issue #899, E11).
+    let shown = match item.checked {
+        Some(true) => Icon::SquareCheck,
+        Some(false) => Icon::Square,
+        None => item.icon,
+    };
+    let mark = icon(shown, icon::SIZE)
         .style(move |t, _| {
             let p = palette(t);
             svg::Style { color: Some(if accent { p.accent } else { tone.of(&p) }) }
@@ -8965,22 +9026,23 @@ mod tests {
         let window = rect(0.0, 0.0, 1600.0, 1000.0);
         let icon = rect(1500.0, 120.0, size::control_lg(), size::control_lg());
         let layer = Size::new(rail_flyout_width() + flyout_gap() + size::control_lg(), 160.0);
-        let top = flyout_origin(icon, layer, false, window);
-        assert_eq!((top.x + layer.width, top.y), (icon.x + icon.width, icon.y - flyout_lift()), "right edges in line");
+        let lift = flyout_lift_for(size::control_lg());
+        let top = flyout_origin(icon, layer, false, lift, window);
+        assert_eq!((top.x + layer.width, top.y), (icon.x + icon.width, icon.y - lift), "right edges in line");
         // Task E14.3 (finding 5): the first row stands level with the icon, not the title: the
         // card's top lies its inset and title above the row, the row centred on the icon.
         let title = flyout_title_padding().top + typo::line_height(typo::caption()) + flyout_title_padding().bottom;
         let row_top = top.y + style::MENU_INSET + title;
         assert_eq!(row_top + style::MENU_ITEM_HEIGHT / 2.0, icon.y + icon.height / 2.0);
         let foot = rect(1500.0, 900.0, size::control_lg(), size::control_lg());
-        let low = flyout_origin(foot, layer, true, window);
+        let low = flyout_origin(foot, layer, true, lift, window);
         assert_eq!((low.x + layer.width, low.y + layer.height), (foot.x + foot.width, foot.y + foot.height));
         // Kept inside the window: a low window moves the card in from its bottom and top.
         let short = rect(0.0, 0.0, 1600.0, 200.0);
-        let moved = flyout_origin(icon, layer, false, short);
+        let moved = flyout_origin(icon, layer, false, lift, short);
         assert_eq!(moved.y + layer.height, short.height - beside_gap(), "in from the bottom");
         let tall = Size::new(layer.width, 400.0);
-        assert_eq!(flyout_origin(icon, tall, true, short).y, beside_gap(), "too tall: from the top");
+        assert_eq!(flyout_origin(icon, tall, true, lift, short).y, beside_gap(), "too tall: from the top");
         // Task E14.3 (finding 6): the card ends `space::xs()` before the rail's line.
         assert_eq!(flyout_gap(), space::s() + LINE + space::xs());
     }

@@ -2840,12 +2840,75 @@ fn mailbar() -> Element<'static, Msg> {
     .width(720);
 
     column![
+        section("Interaction rail (#899)", interaction_rails()),
         section("Action rail of a mail (E14.1)", action_rails()),
         section("Styles in every state", styles.into()),
         section("Attachments at the reader's bottom", reader_end.into()),
     ]
     .spacing(space::xxl())
     .padding(space::xl())
+    .into()
+}
+
+/// The interaction rail of the suite (issue #899, `docs/prototypes/interaktionsleiste/`) with the
+/// buttons of the mail window: collapsed in a tall frame (every button), in a low one ("More" with
+/// "+n"), with the AI's panel open (✕ on darker red), and expanded. It draws dark in the light gallery
+/// too. Every message is `Noop`.
+fn interaction_rails() -> Element<'static, Msg> {
+    use widgets::interaction_rail::{self as rail, Rail};
+    use widgets::{AppMark, RailGroup, RailItem, RailSection};
+    let button = |which: Icon, label: &'static str, key: &'static str, section: RailSection, priority: u8| {
+        RailGroup::new(which, label, vec![RailItem::new(which, label, key, Some(Msg::Noop))])
+            .in_section(section)
+            .priority(priority)
+    };
+    let groups = || {
+        vec![
+            button(Icon::SquarePen, "New email", "", RailSection::App, 1),
+            button(Icon::RefreshCw, "Fetch", "", RailSection::App, 4),
+            button(Icon::Reply, "Reply", "R", RailSection::Context, 1),
+            button(Icon::Archive, "Archive", "E", RailSection::Context, 1),
+            button(Icon::CalendarClock, "Follow up", "S", RailSection::Context, 2),
+            button(Icon::Flag, "Mark", "", RailSection::Context, 2),
+            button(Icon::Download, "Save", "", RailSection::Context, 3),
+            button(Icon::BellOff, "Mute", "M", RailSection::Context, 4),
+            button(Icon::ListTodo, "Task…", "T", RailSection::Elsewhere, 2).into_app(AppMark::Tasks),
+            button(Icon::CalendarPlus, "Event…", "C", RailSection::Elsewhere, 2).into_app(AppMark::Calendar),
+            button(Icon::UserPlus, "Save as contact", "", RailSection::Elsewhere, 3).into_app(AppMark::Contacts),
+        ]
+    };
+    let more =
+        || RailGroup::new(Icon::Ellipsis, "More", vec![RailItem::new(Icon::Copy, "Copy text", "", Some(Msg::Noop))]);
+    let frame = |mode: widgets::RailMode, height: f32, ai_open: bool| -> Element<'static, Msg> {
+        let class = torro_gui::layout::SizeClass::Wide;
+        let groups = rail::arrange(groups(), more(), height, class, true);
+        let drawn = rail::interaction_rail(Rail {
+            groups,
+            mode,
+            class,
+            active: None,
+            on_event: |_| Msg::Noop,
+            toggle: widgets::RailToggle::On(Msg::Noop),
+            ai: Some(Msg::Noop),
+            ai_open,
+            titles: ["Mail".to_owned(), "This mail".to_owned()],
+        });
+        let width = 160.0 + rail::width(class, mode);
+        container(row![Space::new().width(Fill), drawn])
+            .width(width)
+            .height(height)
+            .style(style::container::panel)
+            .into()
+    };
+    row![
+        labelled("Collapsed", frame(widgets::RailMode::Collapsed, 760.0, false)),
+        labelled("Low window · +n in More", frame(widgets::RailMode::Collapsed, 400.0, false)),
+        labelled("AI panel open", frame(widgets::RailMode::Collapsed, 400.0, true)),
+        labelled("Expanded", frame(widgets::RailMode::Expanded, 760.0, false)),
+    ]
+    .spacing(space::l())
+    .wrap()
+    .vertical_spacing(space::l())
     .into()
 }
 

@@ -19,6 +19,11 @@ use crate::theme::palette;
 pub const SIZE: f32 = 16.0;
 /// Edge length of an icon inside a button, in logical pixels.
 pub const SIZE_SM: f32 = 14.0;
+/// Edge length of an icon on a button of the interaction rail (issue #899, E1), which is larger
+/// than a button elsewhere: the rail's buttons reach over its whole width.
+pub const SIZE_RAIL: f32 = 18.0;
+/// Edge length of the AI's sparkles at the bottom of the interaction rail (issue #899, E2).
+pub const SIZE_AI: f32 = 20.0;
 
 /// The bundled Lucide icons. Names follow the current Lucide names (`ellipsis`, `panel-left`,
 /// `square-check`, `chart-gantt`); older aliases from the prototypes map to these.

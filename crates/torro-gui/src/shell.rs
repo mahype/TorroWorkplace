@@ -265,6 +265,7 @@ pub struct Shell<'a, M> {
     side: Option<SideWidth<M>>,
     props_side: Option<PropsWidth<M>>,
     top: Option<TopRow<M>>,
+    interaction: Option<(Element<'a, M>, Option<f32>)>,
 }
 
 /// The width of the properties column the person drags ([`Shell::props_width`]).
@@ -315,6 +316,7 @@ pub fn shell<'a, M: 'a>(
         side: None,
         props_side: None,
         top: None,
+        interaction: None,
     }
 }
 
@@ -377,12 +379,34 @@ impl<'a, M: Clone + 'a> Shell<'a, M> {
         self.top = Some(top);
         self
     }
+
+    /// Draws the interaction rail (issue #899, [`widgets::interaction_rail`]) at the window's right
+    /// edge over its whole height, beside the top row too: the window gets the width the rail leaves.
+    /// With `over` the rail lies over the content with a shadow instead (E7: expanded where the
+    /// reading column would fall below 360), and the content keeps only `over` – the collapsed
+    /// rail's width – clear. `None` draws no rail.
+    pub fn interaction_rail(mut self, rail: Option<Element<'a, M>>, over: Option<f32>) -> Self {
+        self.interaction = rail.map(|rail| (rail, over));
+        self
+    }
 }
 
 impl<'a, M: Clone + 'a> From<Shell<'a, M>> for Element<'a, M> {
     fn from(shell: Shell<'a, M>) -> Self {
-        let Shell { class, sidebar, header, body, props, rail, drawer: on_dismiss, overlay, side, props_side, top } =
-            shell;
+        let Shell {
+            class,
+            sidebar,
+            header,
+            body,
+            props,
+            rail,
+            drawer: on_dismiss,
+            overlay,
+            side,
+            props_side,
+            top,
+            interaction,
+        } = shell;
         let props = Props { column: props, side: props_side };
         // With the top row the header lies in it, and the content starts with the body.
         let (header, top) = match top {
@@ -422,9 +446,21 @@ impl<'a, M: Clone + 'a> From<Shell<'a, M>> for Element<'a, M> {
         }
         layers.extend(overlay);
         let window = if layers.len() == 1 { layers.remove(0) } else { stack(layers).into() };
-        match top {
+        let window = match top {
             Some((top, header)) => with_top_row(window, top, header, class, lead),
             None => window,
+        };
+        match interaction {
+            None => window,
+            Some((rail, None)) => row![window, rail].width(Fill).height(Fill).into(),
+            Some((rail, Some(room))) => {
+                let rail = container(rail).height(Fill).style(|t: &iced::Theme| container::Style {
+                    shadow: palette(t).shadow,
+                    ..container::Style::default()
+                });
+                let over = container(rail).width(Fill).height(Fill).align_right(Fill);
+                stack![row![window, blank().width(room)].width(Fill).height(Fill), over].into()
+            }
         }
     }
 }
