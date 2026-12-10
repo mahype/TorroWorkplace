@@ -5,7 +5,7 @@
 //! image/png                                              [Remove]
 //!   ▣ Torro       Built into Torro                 [↑] [↓] Remove
 //!   ☁ Nextcloud   Your Nextcloud server            [↑] [↓] Remove
-//!   + Add provider…   (a dropdown: the providers that can show the kind and are missing)
+//!   + Add provider…   (a dropdown: the providers that can show the kind and are not on it yet)
 //! …
 //! All other file types   (the kind `*`: no Remove, the page's footer below it)
 //! ```
@@ -21,8 +21,9 @@
 //! changes the list; no agent can (point 16 of "Was nie nach außen geht" in `docs/api.md`).
 
 use iced::alignment::{Horizontal, Vertical};
+use iced::widget::text::Wrapping;
 use iced::widget::{Space, column, container, row, stack, svg};
-use iced::{Element, Fill, Theme};
+use iced::{Alignment, Element, Fill, Theme};
 
 use torro_core::i18n::{tr, trf};
 use torro_core::previews::{ANY, MAX_KINDS, MAX_PROVIDERS, NEXTCLOUD, normalized};
@@ -247,7 +248,7 @@ pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
                 send(state, Change::put(&kind, &provider.id, Some(position)), Vec::new(), false, None)
             }
             Some(Removed::Kind { kind, providers }) => {
-                let mut steps = undo_kind(&kind, &providers);
+                let mut steps = undo_kind(&kind, &providers, data.previews.providers());
                 let first = steps.remove(0);
                 send(state, first, steps, false, None)
             }
@@ -327,9 +328,14 @@ fn send(state: &mut State, change: Change, then: Vec<Change>, dialog: bool, remo
 
 /// The changes that put a removed kind back: its providers one by one, each at its old place. A kind without
 /// providers can only be added with one, so Nextcloud is entered and taken off again.
-fn undo_kind(kind: &str, providers: &[String]) -> Vec<Change> {
+fn undo_kind(kind: &str, providers: &[String], offered: &[PreviewProvider]) -> Vec<Change> {
     match providers.is_empty() {
-        true => vec![Change::put(kind, NEXTCLOUD, None), Change::remove(kind, NEXTCLOUD)],
+        // A kind exists only through a provider, so an empty one comes back as "put, then remove again". Which
+        // provider carries that step does not matter, as long as it can show the kind ([`first_provider`]).
+        true => {
+            let carrier = first_provider(offered).map_or_else(|| NEXTCLOUD.to_owned(), |provider| provider.id.clone());
+            vec![Change::put(kind, &carrier, None), Change::remove(kind, &carrier)]
+        }
         false => providers.iter().enumerate().map(|(at, id)| Change::put(kind, id, Some(at as u32))).collect(),
     }
 }
@@ -346,7 +352,7 @@ fn submit(state: &mut State, data: &Data) -> Action {
     if kind_problem(&adding.kind, &data.previews).is_some() {
         return Action::Focus(KIND_FIELD.into());
     }
-    let (Some(kind), Some(provider)) = (normalized(&adding.kind), chosen(adding, &data.previews)) else {
+    let (Some(kind), Some(provider)) = (normalized(&as_kind(&adding.kind)), chosen(adding, &data.previews)) else {
         return Action::None;
     };
     adding.busy = true;
@@ -367,7 +373,7 @@ pub fn first_provider(providers: &[PreviewProvider]) -> Option<&PreviewProvider>
 /// What is wrong with `typed` as a new kind, or `None`: not written as a kind (`*` is no new one), listed already, or
 /// no room for another ([`MAX_KINDS`]).
 pub fn kind_problem(typed: &str, previews: &Previews) -> Option<String> {
-    let Some(kind) = normalized(typed).filter(|kind| kind != ANY) else {
+    let Some(kind) = normalized(&as_kind(typed)).filter(|kind| kind != ANY) else {
         return Some(tr("Write a media type such as image/heic, or an extension such as .heic.").to_string());
     };
     if previews.kind(&kind).is_some() {
@@ -377,6 +383,16 @@ pub fn kind_problem(typed: &str, previews: &Previews) -> Option<String> {
         return Some(trf("At most {n} file types. Remove one to add another.", &[("n", &MAX_KINDS)]));
     }
     None
+}
+
+/// What a person typed read as a kind: an extension written without its dot gets one ("heic" → ".heic"), since a
+/// media type always holds a `/` and nothing else is entered here (the designer's review of #791).
+pub fn as_kind(typed: &str) -> String {
+    let text = typed.trim();
+    match text.is_empty() || text == ANY || text.starts_with('.') || text.contains('/') {
+        true => text.to_owned(),
+        false => format!(".{text}"),
+    }
 }
 
 /// "At most 10 providers for one file type. …": a kind's list is full.
@@ -398,9 +414,16 @@ pub fn moves(providers: &[PreviewProvider], at: usize) -> (bool, bool) {
 pub fn addable<'a>(providers: &'a [PreviewProvider], entry: &PreviewKind) -> Vec<&'a PreviewProvider> {
     providers
         .iter()
+        .filter(|provider| delivers(provider))
         .filter(|provider| provider.kinds.is_empty() || provider.kinds.contains(&entry.kind))
         .filter(|provider| !entry.providers.iter().any(|listed| listed.id == provider.id))
         .collect()
+}
+
+/// Whether `provider` can draw a picture right now: one that is not installed any more or switched off is skipped, so
+/// entering it would only add a row that does nothing (the designer's review of #791).
+fn delivers(provider: &PreviewProvider) -> bool {
+    !provider.missing
 }
 
 /// The core answered a change of this page. A step of an "Undo" of a kind goes on with the next; a refusal shows above
@@ -511,11 +534,17 @@ pub fn summary(previews: &Previews) -> String {
 /// is read, since the dialog checks against it.
 pub fn header_action<'a>(data: &Data, class: SizeClass) -> Element<'a, super::Message> {
     let open = matches!(data.previews, Previews::Listed { .. }).then(|| msg(Message::OpenAdd));
-    match class {
+    let off = open.is_none();
+    let button = match class {
         SizeClass::Wide | SizeClass::Medium => {
             widgets::text_button(Some(Icon::Plus), tr("Add file type…"), style::button::secondary, open)
         }
         _ => widgets::icon_button(Icon::Plus, tr("Add file type…"), open),
+    };
+    // A button that cannot be pressed says why; the icon button has its name as tooltip already.
+    match off {
+        true => widgets::with_tooltip(button, tr("Available once the list is read")),
+        false => button,
     }
 }
 
@@ -524,11 +553,15 @@ pub fn header_action<'a>(data: &Data, class: SizeClass) -> Element<'a, super::Me
 pub fn page<'a>(state: &'a State, data: &'a Data, words: bool) -> Element<'a, super::Message> {
     let body: Element<'a, super::Message> = match &data.previews {
         Previews::Reading => {
+            let head = widgets::group_title(tr("File previews"), Vec::new());
             let reading = typo::text(typo::body(), tr("Reading…")).style(theme::text_3);
-            widgets::group(tr("File previews"), vec![super::row_frame(reading, false)], None)
+            widgets::group_with(Some(head), vec![super::row_frame(reading, false)], None)
         }
         Previews::Failed(why) => {
-            widgets::group(tr("File previews"), vec![failed_row(tr("The file previews could not be read"), why)], None)
+            let why = why_text(why);
+            let block = failed_block(words, tr("The file previews could not be read"), &why);
+            // The same title as every other section of the page, so the error does not look like another page.
+            widgets::group_with(Some(widgets::group_title(tr("File previews"), Vec::new())), vec![block], None)
         }
         Previews::Listed { kinds, .. } => {
             let mut groups: Vec<Element<'a, super::Message>> = kinds
@@ -546,15 +579,79 @@ pub fn page<'a>(state: &'a State, data: &'a Data, words: bool) -> Element<'a, su
             column(groups).spacing(layout::section_gap()).into()
         }
     };
-    column![].push(state.problem.clone().map(notice)).push(body).spacing(layout::section_gap()).into()
+    column![].push(state.problem.clone().map(notice)).push(intro()).push(body).spacing(layout::section_gap()).into()
 }
 
-/// The title of a kind's group: the kind as it is stored, `*` as "All other file types".
-fn kind_title(kind: &str) -> String {
-    match kind {
-        ANY => tr("All other file types").to_string(),
-        other => other.to_string(),
+/// The rule of the page as one sentence above the groups, so a person reads how the list works before the first
+/// group instead of at its foot (issue #791, the designer's review).
+fn intro<'a>() -> Element<'a, super::Message> {
+    let sentence = typo::text(typo::meta(), tr(RULE)).style(theme::text_2).wrapping(Wrapping::WordOrGlyph).width(Fill);
+    container(widgets::reading_cell(sentence)).width(Fill).padding([0.0, space::l()]).into()
+}
+
+/// How the list works, read above the groups ([`intro`]).
+const RULE: &str = "Cards ask the providers from top to bottom; the first that delivers draws the picture, without one the card shows the file type's symbol. Torro's own come before MCP servers. Only you can change this list.";
+
+/// The list could not be read. A wide window shows the section's usual row ([`failed_row`]); in a narrow one the
+/// sentence is longer than the room beside a button, so the title wraps and "Retry" stands under the words instead of
+/// pushing them into "…" (issue #791, the designer's review).
+fn failed_block<'a>(words: bool, what: &'a str, why: &str) -> Element<'a, super::Message> {
+    if words {
+        return failed_row(what, why);
     }
+    let alert = icon::icon(Icon::CircleAlert, icon::SIZE)
+        .style(|t: &Theme, _| svg::Style { color: Some(palette(t).error_text) });
+    let title = typo::text(typo::body(), what).style(theme::text).wrapping(Wrapping::WordOrGlyph).width(Fill);
+    let head = row![alert, title].spacing(space::m()).align_y(Alignment::Start);
+    let why =
+        typo::text(typo::meta(), why.to_string()).style(theme::text_2).wrapping(Wrapping::WordOrGlyph).width(Fill);
+    let retry = widgets::text_button(None, tr("Retry"), style::button::secondary, Some(super::Message::Retry));
+    let lines = column![head, why, retry].spacing(space::s()).width(Fill);
+    container(lines).width(Fill).padding([space::m(), space::l()]).into()
+}
+
+/// What a person reads below "The file previews could not be read": the answer the core gives when it does not
+/// reach the service, translated; any other text comes from the transport and is English, so a translated sentence
+/// says what happened and the original stays behind it (issue #791, the designer's review).
+pub fn why_text(why: &str) -> String {
+    let why = why.trim();
+    match why {
+        "" | SERVICE_SILENT => tr(SERVICE_SILENT).to_string(),
+        other => format!("{} ({other})", tr("The service could not be asked.")),
+    }
+}
+
+/// The answer of the core when the service does not answer; the demo shows this state with it.
+pub const SERVICE_SILENT: &str = "The service did not answer.";
+
+/// The title of a kind's group: `*` as "All other file types", a kind people have a word for as that word with the
+/// kind behind it ("PNG image · image/png", the designer's review of #791), every other kind as it is stored.
+fn kind_title(kind: &str) -> String {
+    match (kind, kind_word(kind)) {
+        (ANY, _) => tr("All other file types").to_string(),
+        (other, Some(word)) => format!("{} · {other}", tr(word)),
+        (other, None) => other.to_string(),
+    }
+}
+
+/// The word people use for `kind`, or `None` for one that has none (then its media type or extension stands alone).
+/// Kept to the kinds the suite's own renderers and the usual cards bring; a word is no help where it only repeats the
+/// extension (`.acproj`).
+fn kind_word(kind: &str) -> Option<&'static str> {
+    let word = match kind {
+        "image/png" => "PNG image",
+        "image/jpeg" => "JPEG image",
+        "image/webp" => "WebP image",
+        "image/gif" => "GIF image",
+        "image/avif" => "AVIF image",
+        "image/heic" | ".heic" => "HEIC image",
+        "image/svg+xml" | ".svg" => "SVG drawing",
+        "application/pdf" | ".pdf" => "PDF document",
+        "video/mp4" | ".mp4" => "MP4 video",
+        "text/plain" => "Text file",
+        _ => return None,
+    };
+    Some(word)
 }
 
 /// One kind: "Remove" at its title (not at `*`), a row per provider with ↑, ↓ and "Remove", the providers removed
@@ -569,7 +666,8 @@ fn kind_group<'a>(
     let remove = (entry.kind != ANY).then(|| {
         let press = (!busy).then(|| msg(Message::RemoveKind(entry.kind.clone())));
         match words {
-            true => widgets::text_button(None, tr("Remove"), style::button::ghost, press),
+            // The whole group goes, not one of its rows: the word says so (the designer's review of #791).
+            true => widgets::text_button(None, tr("Remove file type"), style::button::ghost, press),
             false => widgets::icon_button(Icon::X, tr("Remove file type"), press),
         }
     });
@@ -603,10 +701,9 @@ fn kind_group<'a>(
         rows.insert(0, setting_row(Some(mark_cell(None)), tr("No provider"), Some(detail), Space::new()));
     }
     rows.push(add_row(state, data, entry));
-    let footer = (entry.kind == ANY).then(|| {
-        tr("Cards ask the providers from top to bottom; the first that delivers draws the picture, without one the card shows the file type's symbol. Torro's own come before MCP servers. Only you can change this list.")
-            .to_string()
-    });
+    // The rule stands above the page ([`intro`]); the foot of `*` says only what `*` itself holds.
+    let footer = (entry.kind == ANY)
+        .then(|| tr("These providers draw every file type without an entry of its own.").to_string());
     widgets::group_with(Some(head), rows, footer)
 }
 
@@ -649,9 +746,10 @@ fn removed_row<'a>(data: &Data, provider: &PreviewProvider, at: usize, busy: boo
 
 /// A kind removed while the page is open: its group falls to one row with "Undo".
 fn removed_kind_group<'a>(kind: &str, at: usize, busy: bool) -> Element<'a, super::Message> {
-    let detail = tr("Removed · Its files follow All other file types again.").to_string();
-    let row = setting_row(None, kind.to_string(), Some(detail), undo_button(at, busy));
-    widgets::group_with(Some(widgets::group_title(kind.to_string(), Vec::new())), vec![row], None)
+    // The group's title names the kind already, so its one row says only what happened to it.
+    let detail = tr("Its files follow All other file types again.").to_string();
+    let row = setting_row(None, tr("Removed"), Some(detail), undo_button(at, busy));
+    widgets::group_with(Some(widgets::group_title(kind_title(kind), Vec::new())), vec![row], None)
 }
 
 /// "Undo" of the removed thing at `at`; off while a change runs.
@@ -755,9 +853,10 @@ fn dropdown<'a>(state: &'a State, data: &'a Data, key: &'a Menu) -> Element<'a, 
             None => (Vec::new(), None),
         },
         Menu::Dialog => {
-            let typed = state.dialog.as_ref().and_then(|adding| normalized(&adding.kind));
+            let typed = state.dialog.as_ref().and_then(|adding| normalized(&as_kind(&adding.kind)));
             let fits = |provider: &&PreviewProvider| {
-                provider.kinds.is_empty() || typed.as_ref().is_some_and(|kind| provider.kinds.contains(kind))
+                delivers(provider)
+                    && (provider.kinds.is_empty() || typed.as_ref().is_some_and(|kind| provider.kinds.contains(kind)))
             };
             let chosen = state.dialog.as_ref().and_then(|adding| chosen(adding, &data.previews));
             (data.previews.providers().iter().filter(fits).collect(), chosen)
@@ -768,7 +867,8 @@ fn dropdown<'a>(state: &'a State, data: &'a Data, key: &'a Menu) -> Element<'a, 
             Menu::Add(kind) => Message::Add(kind.clone(), provider.id.clone()),
             Menu::Dialog => Message::Provider(provider.id.clone()),
         };
-        MenuItem::plain(provider_name(data, provider), msg(message)).current(chosen.as_deref() == Some(&provider.id))
+        MenuItem::new(provider_icon(provider), provider_name(data, provider), msg(message))
+            .current(chosen.as_deref() == Some(&provider.id))
     };
     let own: Vec<MenuItem<'a, super::Message>> = offered.iter().filter(|provider| provider.own).map(item).collect();
     let servers: Vec<MenuItem<'a, super::Message>> =
@@ -801,9 +901,10 @@ fn add_dialog<'a>(state: &'a State, adding: &'a Adding, data: &'a Data) -> Eleme
     let name = chosen(adding, &data.previews)
         .and_then(|id| data.previews.providers().iter().find(|provider| provider.id == id))
         .map_or_else(String::new, |provider| provider_name(data, provider));
-    let choose = state.menus.button_fill(Menu::Dialog, name, |event| msg(Message::Menus(event)));
+    let choose = choose_button(state, name);
     let provider = form_field(tr("Provider"), None, choose, None);
-    let body = widgets::group_with(None, vec![kind, provider], None);
+    // The dialog is a frame already: the two fields stand in it without a second one around them.
+    let body: Element<'a, super::Message> = column![kind, provider].spacing(space::m()).into();
     let primary = match adding.busy {
         true => widgets::busy_button(tr("Adding…"), style::button::primary),
         false => widgets::text_button(None, tr("Add"), style::button::primary, Some(msg(Message::SubmitAdd))),
@@ -812,6 +913,25 @@ fn add_dialog<'a>(state: &'a State, adding: &'a Adding, data: &'a Data) -> Eleme
     let foot = dialog_foot(wrong, None, (tr("Cancel"), msg(Message::CloseAdd)), Some(primary));
     let head = dialog_head(tr("Add file type").to_string(), None, None, msg(Message::CloseAdd));
     dialog(torro_gui::dialog::frame(head, body, foot, space::xl()), size::form_max(), msg(Message::CloseAdd))
+}
+
+/// The dialog's provider as a dropdown trigger beside the kind's field: the suite's select button, but with the name
+/// in the type of what a person types above it, so both lines read the same (the designer's review of #791).
+fn choose_button<'a>(state: &'a State, name: String) -> Element<'a, super::Message> {
+    let anchor = state.menus.anchor(&Menu::Dialog);
+    let press = msg(Message::Menus(DropdownEvent::Toggle(Menu::Dialog)));
+    let label = typo::text(typo::body(), name).wrapping(Wrapping::None).style(theme::text);
+    let chevron = icon::icon(Icon::ChevronDown, icon::SIZE_SM)
+        .style(|t: &Theme, _| svg::Style { color: Some(palette(t).text_3) });
+    let content =
+        row![container(label).width(Fill).clip(true), chevron].spacing(space::xs()).align_y(Alignment::Center);
+    let trigger = iced::widget::button(container(content).center_y(Fill))
+        .width(Fill)
+        .height(size::control_sm())
+        .padding(style::button_padding())
+        .style(style::button::secondary)
+        .on_press(press);
+    widgets::anchored(&anchor, trigger)
 }
 
 #[cfg(test)]
@@ -954,10 +1074,15 @@ mod tests {
         assert!(!state.busy, "the last answer ends the change");
         // `*` is never removed as a kind.
         assert!(matches!(update(&mut state, Message::RemoveKind("*".into()), &data), Action::None));
-        // A kind without providers comes back through Nextcloud, taken off again.
+        // A kind without providers comes back through the first provider that can show it, taken off again.
         assert_eq!(
-            undo_kind(".heic", &[]),
+            undo_kind(".heic", &[], data.previews.providers()),
             [Change::put(".heic", "nextcloud", None), Change::remove(".heic", "nextcloud")]
+        );
+        // Without Nextcloud a server carries the step (review (2) of #791: no hard-coded provider).
+        assert_eq!(
+            undo_kind(".heic", &[], &[core(), art()]),
+            [Change::put(".heic", "ext:artcraft", None), Change::remove(".heic", "ext:artcraft")]
         );
     }
 
@@ -983,19 +1108,55 @@ mod tests {
     }
 
     #[test]
-    fn add_provider_offers_what_can_show_the_kind_and_is_missing() {
-        let data = data();
-        let ids = |kind: &str| -> Vec<String> {
+    fn add_provider_offers_what_can_show_the_kind_and_is_not_on_it_yet() {
+        let mut data = data();
+        let ids = |data: &Data, kind: &str| -> Vec<String> {
             let entry = data.previews.kind(kind).expect("listed");
             addable(data.previews.providers(), entry).iter().map(|provider| provider.id.clone()).collect()
         };
-        assert_eq!(ids("image/png"), ["ext:artcraft", "ext:gridcraft"]);
-        assert_eq!(ids(".heic"), ["nextcloud", "ext:artcraft", "ext:gridcraft"], "the core shows only PNG, JPEG, WebP");
-        assert!(ids(".acproj").is_empty());
+        assert_eq!(ids(&data, "image/png"), ["ext:artcraft", "ext:gridcraft"]);
+        assert_eq!(
+            ids(&data, ".heic"),
+            ["nextcloud", "ext:artcraft", "ext:gridcraft"],
+            "the core shows only PNG, JPEG, WebP"
+        );
+        assert!(ids(&data, ".acproj").is_empty());
+
+        // A server that is gone or switched off draws nothing, so the menu does not offer it (designer's review).
+        if let Previews::Listed { providers, .. } = &mut data.previews {
+            let mut off = provider("ext:notes", "Notes", false);
+            off.missing = true;
+            off.off = true;
+            providers.push(off);
+            let mut gone = provider("ext:old", "Old", false);
+            gone.missing = true;
+            providers.push(gone);
+        }
+        assert_eq!(ids(&data, "image/png"), ["ext:artcraft", "ext:gridcraft"]);
 
         let mut state = State::default();
         let (_, request) = asked(update(&mut state, Message::Add(".heic".into(), "nextcloud".into()), &data));
         assert_eq!(request, put(".heic", "nextcloud", None), "the core puts it last among its side");
+    }
+
+    /// The designer's review of #791: the field takes an extension without its dot, and a group says the word for its
+    /// kind before the kind itself.
+    #[test]
+    fn a_kind_typed_without_its_dot_gets_one_and_a_group_says_its_word() {
+        assert_eq!(as_kind("heic"), ".heic");
+        assert_eq!(as_kind("  HEIC  "), ".HEIC", "the case is made small later, by `normalized`");
+        assert_eq!(as_kind(".heic"), ".heic", "a dot already there stays one");
+        assert_eq!(as_kind("image/heic"), "image/heic", "a media type holds a slash");
+        assert_eq!(as_kind("*"), "*");
+        assert_eq!(as_kind("   "), "");
+        // So "heic" names the same kind as "image/heic" does not: it is the extension, and it is accepted.
+        let data = data();
+        assert_eq!(kind_problem("webp", &data.previews), None, "\"webp\" is the extension \".webp\", a new kind");
+        assert_eq!(normalized(&as_kind("WebP")), Some(".webp".to_owned()));
+
+        assert_eq!(kind_title("image/png"), format!("{} · image/png", tr("PNG image")));
+        assert_eq!(kind_title(".acproj"), ".acproj", "a kind without a word stands alone");
+        assert_eq!(kind_title(ANY), tr("All other file types"));
     }
 
     #[test]
@@ -1014,8 +1175,13 @@ mod tests {
         let data = data();
         assert_eq!(kind_problem("Image/HEIC", &data.previews), None);
         assert_eq!(
-            kind_problem("heic", &data.previews).as_deref(),
+            kind_problem("not a kind", &data.previews).as_deref(),
             Some(tr("Write a media type such as image/heic, or an extension such as .heic."))
+        );
+        // "heic" is read as the extension ".heic" ([`as_kind`]), which this list holds already.
+        assert_eq!(
+            kind_problem("heic", &data.previews).as_deref(),
+            Some(tr("This file type is listed already. Add a provider to it instead."))
         );
         assert!(kind_problem("*", &data.previews).is_some(), "* is there already, and no new kind");
         assert_eq!(

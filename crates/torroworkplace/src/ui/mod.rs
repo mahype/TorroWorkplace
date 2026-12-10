@@ -1105,12 +1105,25 @@ impl Ui {
             }
             // The page "File previews" (issue #791): as it is, with its dialog after a wrong "Add", with "Add provider…"
             // of `.acproj` open, or after its list failed.
-            Open::FilePreviews | Open::FilePreviewsAdd | Open::FilePreviewsMenu | Open::FilePreviewsError => {
+            Open::FilePreviews
+            | Open::FilePreviewsAdd
+            | Open::FilePreviewsAddValid
+            | Open::FilePreviewsMenu
+            | Open::FilePreviewsRemoved
+            | Open::FilePreviewsRemovedKind
+            | Open::FilePreviewsError => {
                 use connections::previews::{Menu, Message as Previews};
                 launch::demo_connections(&mut self.data);
                 if open == Open::FilePreviewsError {
-                    let why = "The service did not answer.".to_string();
+                    let why = connections::previews::SERVICE_SILENT.to_string();
                     self.data.previews = connections::previews::Previews::Failed(why);
+                }
+                // A kind removed stands below every kind still listed: the demo keeps only one, so the group with
+                // "Undo" is in the picture (the designer's review of #791).
+                if open == Open::FilePreviewsRemovedKind
+                    && let connections::previews::Previews::Listed { kinds, .. } = &mut self.data.previews
+                {
+                    kinds.retain(|entry| matches!(entry.kind.as_str(), "image/png" | "*"));
                 }
                 let page = |message| Message::Connections(connections::Message::Previews(message));
                 let mut messages = vec![
@@ -1118,15 +1131,23 @@ impl Ui {
                     Message::Connections(connections::Message::FilePreviews),
                 ];
                 match open {
-                    Open::FilePreviewsAdd => messages.extend([
-                        page(Previews::OpenAdd),
-                        page(Previews::KindText("heic".into())),
-                        page(Previews::SubmitAdd),
-                    ]),
+                    // "Add" on an empty field: the field says what it wants.
+                    Open::FilePreviewsAdd => messages.extend([page(Previews::OpenAdd), page(Previews::SubmitAdd)]),
+                    // A kind written out, ready to be entered.
+                    Open::FilePreviewsAddValid => {
+                        messages.extend([page(Previews::OpenAdd), page(Previews::KindText("image/heic".into()))]);
+                    }
                     Open::FilePreviewsMenu => {
                         let toggle = widgets::DropdownEvent::Toggle(Menu::Add(".acproj".into()));
                         messages.push(page(Previews::Menus(toggle)));
                     }
+                    // The demo answers a change itself ([`Self::demo_keep`]), so what was removed stands as a row
+                    // with "Undo" (the designer's review of #791). It is removed from the first group, since a
+                    // picture of the page shows only its head.
+                    Open::FilePreviewsRemoved => {
+                        messages.push(page(Previews::Remove("image/png".into(), "nextcloud".into())));
+                    }
+                    Open::FilePreviewsRemovedKind => messages.push(page(Previews::RemoveKind("image/png".into()))),
                     _ => {}
                 }
                 messages
@@ -4186,8 +4207,9 @@ mod tests {
         }
     }
 
-    /// Issue #791: the page "File previews" opens below Built-in with the demo's list, its dialog after a wrong "Add",
-    /// its menu, and its failed list; a change in the demo follows as the core would apply it, Escape goes back.
+    /// Issue #791: the page "File previews" opens below Built-in with the demo's list, its dialog on an empty and on a
+    /// written field, its menu, what was removed with "Undo" and its failed list; a change in the demo follows as the
+    /// core would apply it, Escape goes back.
     #[test]
     fn the_file_previews_open_as_demo_states_and_follow_a_change() {
         use connections::previews::{Message as Previews, Previews as Listed};
@@ -4209,10 +4231,20 @@ mod tests {
         let _ = ui.update(Message::Escape);
         assert_eq!(ui.connections.page, connections::Page::List);
 
-        let add = started(&["--demo", "--open", "file-previews-add"]);
-        assert!(add.page_overlay().is_some() && matches!(add.cover(), Cover::Dialog));
+        for state in ["file-previews-add", "file-previews-add-valid"] {
+            let add = started(&["--demo", "--open", state]);
+            assert!(add.page_overlay().is_some() && matches!(add.cover(), Cover::Dialog), "{state}");
+        }
         let menu = started(&["--demo", "--open", "file-previews-menu"]);
         assert!(menu.page_overlay().is_some() && menu.page_menu_open(), "a menu dims nothing");
+
+        // What was removed stands as a row with "Undo" until the page is left (the designer's review).
+        let gone = started(&["--demo", "--open", "file-previews-removed"]);
+        let png = gone.data.previews.kind("image/png").expect("still there");
+        assert!(!png.providers.iter().any(|provider| provider.id == "nextcloud"), "Nextcloud is off the list");
+        let kind = started(&["--demo", "--open", "file-previews-removed-kind"]);
+        assert!(kind.data.previews.kind("image/png").is_none(), "the whole kind is off the list");
+
         let failed = started(&["--demo", "--open", "file-previews-error"]);
         assert!(matches!(failed.data.previews, Listed::Failed(_)));
     }

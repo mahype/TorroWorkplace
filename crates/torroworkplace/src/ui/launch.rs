@@ -163,10 +163,16 @@ pub enum Open {
     /// The page "File previews" below Built-in (issue #791) with the demo's list ([`demo_previews`]): the core's
     /// kinds, `.acproj` with Nextcloud, GridCraft and ArtCraft (not installed in the demo), `.heic` without a provider.
     FilePreviews,
-    /// The same with the dialog "Add file type" after "Add" with `heic` typed: the field says what is wrong.
+    /// The same with the dialog "Add file type" after "Add" on an empty field: the field says what is wrong.
     FilePreviewsAdd,
+    /// The same with `image/heic` typed into the dialog and a provider chosen, before "Add".
+    FilePreviewsAddValid,
     /// The same with "Add provider…" of `.acproj` open.
     FilePreviewsMenu,
+    /// The same after ArtCraft was removed from `.acproj`: its row says "Removed" and offers "Undo".
+    FilePreviewsRemoved,
+    /// The same after the whole kind `.acproj` was removed: its group falls to one row with "Undo".
+    FilePreviewsRemovedKind,
     /// The same page after the list could not be read: its words with "Retry".
     FilePreviewsError,
     /// The page of the search providers below the tool `web` (task WEB.6, here since #302), as
@@ -270,7 +276,7 @@ impl Open {
 }
 
 impl Open {
-    pub const ALL: [(&'static str, Open); 158] = [
+    pub const ALL: [(&'static str, Open); 161] = [
         ("setup-ai-form", Open::AiSetup("form")),
         ("setup-ai-download", Open::AiSetup("download")),
         ("setup-ai-warning", Open::AiSetup("warning")),
@@ -379,7 +385,10 @@ impl Open {
         ("connections-own", Open::ConnectionsOwn),
         ("file-previews", Open::FilePreviews),
         ("file-previews-add", Open::FilePreviewsAdd),
+        ("file-previews-add-valid", Open::FilePreviewsAddValid),
         ("file-previews-menu", Open::FilePreviewsMenu),
+        ("file-previews-removed", Open::FilePreviewsRemoved),
+        ("file-previews-removed-kind", Open::FilePreviewsRemovedKind),
         ("file-previews-error", Open::FilePreviewsError),
         ("connections-empty", Open::ConnectionsEmpty),
         ("search-providers", Open::SearchProviders),

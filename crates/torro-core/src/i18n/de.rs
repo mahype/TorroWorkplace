@@ -10499,6 +10499,7 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ),
     // File previews: which provider draws the picture on a file's card (#791).
     ("1 file type", "1 Dateityp"),
+    ("AVIF image", "AVIF-Bild"),
     (
         "A media type such as image/heic, or an extension such as .heic.",
         "Ein Medientyp wie image/heic oder eine Endung wie .heic.",
@@ -10540,10 +10541,9 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("Not installed any more, so it is skipped", "Nicht mehr installiert, darum wird er übersprungen"),
     ("Remove file type", "Dateityp entfernen"),
     ("Switched off, so it is skipped", "Abgeschaltet, darum wird er übersprungen"),
-    (
-        "Removed · Its files follow All other file types again.",
-        "Entfernt · Seine Dateien folgen wieder Alle anderen Dateitypen.",
-    ),
+    ("The service could not be asked.", "Der Dienst ließ sich nicht fragen."),
+    ("The service did not answer.", "Der Dienst hat nicht geantwortet."),
+    ("Its files follow All other file types again.", "Seine Dateien folgen wieder Alle anderen Dateitypen."),
     ("The file previews could not be read", "Die Dateivorschauen ließen sich nicht lesen"),
     ("The list is full.", "Die Liste ist voll."),
     ("This MCP server isn't installed any more.", "Dieser MCP-Server ist nicht mehr installiert."),
@@ -10569,4 +10569,19 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ),
     ("Your Nextcloud server", "Dein Nextcloud-Server"),
     ("{n} file types", "{n} Dateitypen"),
+    // The word people use for a kind, before its media type or extension (the designer's review of #791).
+    ("Available once the list is read", "Sobald die Liste gelesen ist"),
+    ("GIF image", "GIF-Bild"),
+    ("HEIC image", "HEIC-Bild"),
+    ("JPEG image", "JPEG-Bild"),
+    ("MP4 video", "MP4-Video"),
+    ("PDF document", "PDF-Dokument"),
+    ("PNG image", "PNG-Bild"),
+    ("SVG drawing", "SVG-Zeichnung"),
+    ("Text file", "Textdatei"),
+    ("WebP image", "WebP-Bild"),
+    (
+        "These providers draw every file type without an entry of its own.",
+        "Diese Anbieter zeichnen jeden Dateityp, der keinen eigenen Eintrag hat.",
+    ),
 ];
