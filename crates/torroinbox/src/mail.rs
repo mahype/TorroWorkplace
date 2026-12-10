@@ -4628,12 +4628,36 @@ pub fn action_groups<'a>(
 /// email" with the pen (`compose`, off without a mail account) and "Fetch" (`Refresh`), whatever is
 /// chosen. "New email" stays longest (priority 1), "Fetch" goes into "More" first (4).
 pub fn rail_app_groups<'a>(compose: Option<Message>) -> Vec<RailGroup<'a, Message>> {
-    let new = RailItem::new(Icon::SquarePen, tr("New email"), "", compose);
-    let fetch = RailItem::new(Icon::RefreshCw, tr("Fetch"), "", Some(Message::Refresh));
+    // Their keys as the system's preset has them (⌘N on macOS, Ctrl+N elsewhere), shown expanded and
+    // in the tooltip (designer review of #899, K4).
+    let new = RailItem::new(Icon::SquarePen, tr("New email"), shortcut_hint(ShortcutKey::NewMail), compose);
+    let fetch =
+        RailItem::new(Icon::RefreshCw, tr("Fetch"), shortcut_hint(ShortcutKey::Fetch), Some(Message::FetchMail));
     vec![
         RailGroup::new(Icon::SquarePen, tr("New email"), vec![new]).in_section(RailSection::App).priority(1),
         RailGroup::new(Icon::RefreshCw, tr("Fetch"), vec![fetch]).in_section(RailSection::App).priority(4),
     ]
+}
+
+/// The commands of the app group whose key the rail shows ([`shortcut_hint`]).
+#[derive(Debug, Clone, Copy)]
+enum ShortcutKey {
+    NewMail,
+    Fetch,
+}
+
+/// The key of `which` on this system as the default preset says it ("⌘N", "Ctrl+N"), worked out once:
+/// a [`RailItem`]'s key lives as long as the program. Empty where the preset has none.
+fn shortcut_hint(which: ShortcutKey) -> &'static str {
+    use std::sync::OnceLock;
+    use torro_core::shortcuts::{Command, Preset};
+    static NEW_MAIL: OnceLock<String> = OnceLock::new();
+    static FETCH: OnceLock<String> = OnceLock::new();
+    let (cell, command) = match which {
+        ShortcutKey::NewMail => (&NEW_MAIL, Command::NewMail),
+        ShortcutKey::Fetch => (&FETCH, Command::Fetch),
+    };
+    cell.get_or_init(|| Preset::default().hint(command, System::current()).unwrap_or_default()).as_str()
 }
 
 /// The most cross-references the rail shows as buttons (concept section 5, rule 5); the rest stand in
@@ -4681,6 +4705,14 @@ pub fn rail_groups<'a>(
     let (follow, file): (Vec<_>, Vec<_>) = file_items(reading, entry, folders, anchors)
         .into_iter()
         .partition(|item| matches!(item.on_press, Some(Message::AskSnooze(_))));
+    // "Move to folder…" before Delete (designer review, K8), for mail that lies in a folder of its
+    // account; one's own draft is written on or thrown away (issue #502).
+    let mut file = file;
+    if reading.summary().is_some() && !reading.in_drafts {
+        let at = file.iter().position(|item| item.icon == Icon::Trash2).unwrap_or(file.len());
+        let ask = Some(Message::AskMoveMail(reading.id.to_owned()));
+        file.insert(at, RailItem::new(Icon::Folder, tr("Move to folder…"), "", ask).at(&anchors.lane));
+    }
     let only_delete = file.iter().all(|item| item.icon == Icon::Trash2);
     let (icon, word) =
         if only_delete { (Icon::Trash2, tr("Delete")) } else { (Icon::Archive, trc("action", "Archive")) };
@@ -8163,9 +8195,13 @@ mod tests {
                     tr("Reply later").to_owned(),
                     tr("Set aside").to_owned(),
                     move_to.clone(),
+                    // Designer review of #899, K8: the folders of the mail's account.
+                    tr("Move to folder…").to_owned(),
                     tr("Delete").to_owned()
                 ]
             );
+            let folder = rail[1].items.iter().find(|i| i.icon == Icon::Folder).expect("Move to folder…");
+            assert!(matches!(folder.press(), Some(Message::AskMoveMail(id)) if id == "m:w1"));
             assert!(matches!(rail[2].first_press(), Some(Message::AskSnooze(id)) if id == item.id));
             // Mark ▸: Flagged and Read as check boxes (E11) showing the mail's state, each switching it
             // (a click on the flag flags), then the category.

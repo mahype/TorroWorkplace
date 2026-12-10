@@ -338,6 +338,11 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(60);
 /// the next, and back within this time after one closed, it goes at once.
 const RAIL_DELAY: Duration = Duration::from_millis(150);
 
+/// From how wide a window the list beside the reader is [`size::list()`] (440) wide by default, below
+/// [`size::list_medium()`] (364): the reading column keeps its room beside the interaction rail
+/// (concept of #899, section 4: "Liste 440 px ab 1280 px Breite, darunter 364 px").
+const LIST_WIDE_FROM: f32 = 1280.0;
+
 /// What an open or waiting group of the rail depends on ([`App::rail_shape`]): they are indices
 /// into the rail's groups, so the card goes once the rail moves under them.
 #[derive(Debug, Clone, PartialEq)]
@@ -1777,6 +1782,10 @@ pub enum Open {
     /// "For me" with its first mail entry in the reader (or the panel), the interaction rail collapsed
     /// and its button "Archive" open beside it (issue #899).
     MailGroup,
+    /// The same with "Mark ▸" open: Flagged and Read as check boxes, then Category (issue #899).
+    MarkGroup,
+    /// The same with "More" open, in a low window with "Because of the window height (n)" (issue #899).
+    MoreGroup,
     /// The same with "Save as contact" among the cross-references of the interaction rail (issues
     /// #727, #899), a button of its own; no card opens.
     TorroGroup,
@@ -2084,7 +2093,7 @@ impl Open {
                 | Self::SaveShortened
         )
     }
-    const ALL: [(&'static str, Open); 159] = [
+    const ALL: [(&'static str, Open); 161] = [
         ("workflow-setup", Open::WorkflowSetup),
         ("workflow-template", Open::WorkflowTemplate),
         ("workflow-test", Open::WorkflowTest),
@@ -2121,6 +2130,8 @@ impl Open {
         ("mail-entry", Open::MailEntry),
         ("mail-actions", Open::MailActions),
         ("mail-group", Open::MailGroup),
+        ("mark-group", Open::MarkGroup),
+        ("more-group", Open::MoreGroup),
         ("torro-group", Open::TorroGroup),
         ("torro-group-vcard", Open::TorroGroupVcard),
         ("contact-saved", Open::ContactSaved),
@@ -4153,6 +4164,12 @@ pub enum Message {
     /// The AI button at the bottom of the interaction rail (issue #899): what `i` does – the chat with
     /// the window's context, or closing it while it shows.
     ToggleAi,
+    /// "Fetch" in the interaction rail (issue #899): fetch mail from the servers now, as the shortcut
+    /// "fetch" does – whatever has the keys' focus.
+    FetchMail,
+    /// "Move to folder…" in the interaction rail's "Archive ▸" (issue #899, designer review K8): the
+    /// folders of the mail's account, as the shortcut "move_to_folder" opens them.
+    AskMoveMail(String),
     /// The switch `panel-right` of the top row (issue #601): shows or hides the right column and
     /// remembers it for this window.
     ToggleRightColumn,
@@ -5273,6 +5290,8 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                     Open::MailEntry
                     | Open::MailActions
                     | Open::MailGroup
+                    | Open::MarkGroup
+                    | Open::MoreGroup
                     | Open::TorroGroup
                     | Open::TorroGroupVcard
                     | Open::ContactSaved,
@@ -5281,6 +5300,8 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                     Open::MailEntry
                     | Open::MailActions
                     | Open::MailGroup
+                    | Open::MarkGroup
+                    | Open::MoreGroup
                     | Open::TorroGroup
                     | Open::TorroGroupVcard
                     | Open::ContactSaved,
@@ -6731,6 +6752,13 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 }
             }
             Message::ToggleAi => return self.toggle_ask(),
+            Message::FetchMail => return self.fetch_mail(),
+            Message::AskMoveMail(id) => {
+                let task = self.ask_move(id);
+                // From the rail: its menu hangs at "Archive" (or "More"), as the rail's other menus.
+                self.menu_at = MenuAt::Panel;
+                return task;
+            }
             Message::ToggleRightColumn => return self.toggle_right_column(),
             Message::StoredRightColumn(stored) => {
                 // A mail the window started on (`--message`) counts as opened (issue #601): a stored
@@ -14852,7 +14880,14 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     /// interaction rail at the window's edge has left (issue #899); the split keeps both at least
     /// `split::min_pane()`.
     fn split_limits(&self) -> Limits {
-        Limits::new(size::list(), self.content_width())
+        Limits::new(self.list_default(), self.content_width())
+    }
+
+    /// How wide the list beside the reader is until the person drags it: [`size::list()`] (440) from
+    /// [`LIST_WIDE_FROM`] window width, [`size::list_medium()`] (364) below, so the reader keeps a
+    /// reading column beside the interaction rail (concept of #899, section 4; designer review, P2).
+    fn list_default(&self) -> f32 {
+        if self.size.width < LIST_WIDE_FROM { size::list_medium() } else { size::list() }
     }
 
     /// The reader beside the list (task E8.3): in the wide mail window, for the mail open in the
@@ -15221,8 +15256,18 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             more = rare;
         }
         let more = RailGroup::new(Icon::Ellipsis, tr("More"), more).at(&anchors.rail.more);
-        let head = class == SizeClass::Wide;
+        let head = self.rail_head(class);
         Some(interaction_rail::arrange(groups, more, self.size.height, class, self.rail_mode(class), head))
+    }
+
+    /// How high the head of the interaction rail stands with its line: the window's top row and its
+    /// line, so the rail's line runs level with the content's (designer review of #899, K2); none
+    /// below the wide window, which has no head.
+    fn rail_head(&self, class: SizeClass) -> f32 {
+        match class {
+            SizeClass::Wide => shell::top_row_height(self.zoom.factor()) + size::HAIRLINE,
+            _ => 0.0,
+        }
     }
 
     /// The interaction rail of the mail window (issue #899) and, where it lies over the content (E7:
@@ -15253,6 +15298,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             active,
             on_event: Message::Rail,
             toggle,
+            head: self.rail_head(class),
             ai,
             ai_open: shown,
             titles: [tr("Mail").to_owned(), context],
@@ -15270,7 +15316,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         // Beside the sidebar as wide as it was dragged (review of #899); the list as wide as its divider
         // puts it beside the collapsed rail – not `content_width`, which asks this function.
         let beside = self.beside_sidebar();
-        let room = Limits::new(size::list(), beside - interaction_rail::width(class, RailMode::Collapsed));
+        let room = Limits::new(self.list_default(), beside - interaction_rail::width(class, RailMode::Collapsed));
         let list = if self.right_column { self.split.width(room) } else { 0.0 };
         let reader = beside - list - interaction_rail::width(class, RailMode::Expanded);
         (self.right_column && reader < interaction_rail::READER_MIN)
@@ -15314,7 +15360,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             Menu::Task => group.section == elsewhere && group.icon == Icon::ListTodo,
             Menu::Event => group.section == elsewhere && group.icon == Icon::CalendarPlus,
             Menu::Category => group.icon == Icon::Flag,
-            Menu::Hide | Menu::Mute | Menu::Move | Menu::Unsubscribe => group.icon == Icon::BellOff,
+            Menu::Hide | Menu::Mute | Menu::Unsubscribe => group.icon == Icon::BellOff,
+            // "Move to folder…" stands under Archive (designer review of #899, K8).
+            Menu::Move => group.icon == Icon::Archive,
             _ => false,
         });
         // A button the window's height moved into "More" (or "Display", which stands there): "More" –
@@ -15844,7 +15892,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             // panel it opens to the right of the bell, like "Make task": aligned at its end the menu
             // ran out of the panel over the list.
             Some(Menu::Move) => {
-                Some(widgets::floating(&hide_at, dialog, self.choice_menu(tr("Move to folder")), Message::CloseMenu))
+                // From the interaction rail at "Archive" (issue #899), else where it was.
+                let at = if from_panel && rail_shown { &lane_at } else { &hide_at };
+                Some(widgets::floating(at, dialog, self.choice_menu(tr("Move to folder")), Message::CloseMenu))
             }
             // A question over the whole window ([`App::question_layer`]), not at a button.
             Some(Menu::DeleteForGood | Menu::Unsubscribe | Menu::PhishingLink) => None,
@@ -16335,7 +16385,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         });
         let title = container(title).width(Fill).height(typo::line_height(typo::body_strong()));
         let mut head = row![widgets::with_tooltip(title, subject)].spacing(space::xs()).align_y(Alignment::Center);
-        if let Some(at) = place {
+        // Narrow, the subject keeps the room of "6 of 9" beside the interaction rail (designer review
+        // of #899, K6); the arrows stay.
+        if let Some(at) = place.filter(|_| self.class() != SizeClass::Narrow) {
             head = head.push(
                 typo::text(typo::meta().tabular(), self.place_text(at)).style(theme::text_3).wrapping(Wrapping::None),
             );
@@ -18505,6 +18557,8 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 open @ (Open::MailEntry
                 | Open::MailActions
                 | Open::MailGroup
+                | Open::MarkGroup
+                | Open::MoreGroup
                 | Open::TorroGroup
                 | Open::TorroGroupVcard
                 | Open::ContactSaved),
@@ -18545,6 +18599,8 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 match open {
                     Open::MailActions => self.menu = Some(Menu::MailDisplay),
                     Open::MailGroup => self.staged_rail = Some(Icon::Archive),
+                    Open::MarkGroup => self.staged_rail = Some(Icon::Flag),
+                    Open::MoreGroup => self.staged_rail = Some(Icon::Ellipsis),
                     // The answer the demo gives a first save, without asking it: the picture needs
                     // only the toast.
                     Open::ContactSaved => {
@@ -27699,7 +27755,7 @@ mod tests {
             assert_eq!(app.view, View::All, "{open:?}");
             assert_eq!(app.title(), trf("Mail · {view}", &[("view", &tr("All"))]));
         }
-        for open in ["mail-entry", "mail-actions", "mail-group"] {
+        for open in ["mail-entry", "mail-actions", "mail-group", "mark-group", "more-group"] {
             let app = mail_window(Density::Compact, &["--open", open]);
             assert_eq!(app.view, View::All, "{open}");
             assert!(app.detail.is_none() && app.reading, "{open}: a mail, no entry");
@@ -29377,6 +29433,25 @@ mod tests {
         let _ = app.update(Message::Rail(RailEvent::Open(5)));
         assert_eq!((app.rail_open, app.rail_pending), (Some(5), None), "a click opens now");
         let _ = app.view();
+    }
+
+    /// Designer review of #899, P2: below 1280 the list is 364 wide by default, so the reader keeps a
+    /// reading column of about 360 beside the interaction rail at 1024; from 1280 it is 440. A width
+    /// the person dragged stays.
+    #[test]
+    fn the_list_narrows_below_1280_for_the_reader() {
+        let mut app = mail_window(Density::Compact, &[]);
+        let _ = app.update(Message::Resized(Size::new(1024.0, 768.0)));
+        assert_eq!(app.split.width(app.split_limits()), size::list_medium());
+        let reader = app.content_width() - size::list_medium() - split::divider_width();
+        assert!(reader >= interaction_rail::READER_MIN - space::s(), "the reader keeps about 360: {reader}");
+        let _ = app.update(Message::Resized(Size::new(1280.0, 800.0)));
+        assert_eq!(app.split.width(app.split_limits()), size::list());
+        let _ = app.update(Message::Resized(Size::new(1024.0, 768.0)));
+        let _ = app.update(Message::Split(SplitEvent::Grab));
+        let _ = app.update(Message::Split(SplitEvent::Drag(app.beside_sidebar() - 600.0)));
+        let _ = app.update(Message::Split(SplitEvent::Release));
+        assert_ne!(app.split.width(app.split_limits()), size::list_medium(), "the dragged width stays");
     }
 
     /// Issue #899 (E7): expanded beside a reader that would keep less than 360, the rail lies over the
