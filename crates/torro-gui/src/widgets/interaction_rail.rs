@@ -378,8 +378,9 @@ fn button_of<'a, M: Clone + 'a>(
             tip(button, hint(name, key), tooltip::Position::Left)
         }
     } else if off {
-        // Nothing to open (an empty "More"): no card under the pointer either (PR review of #899).
-        button
+        // Nothing to open (an empty "More", a group of items that are all off): no card under the
+        // pointer, but its name in a tooltip (PR review of #899).
+        if expanded { button } else { tip(button, hint(word, ""), tooltip::Position::Left) }
     } else {
         mouse_area(button).on_enter(on_event(RailEvent::Enter(at))).on_exit(on_event(RailEvent::Leave(at))).into()
     };

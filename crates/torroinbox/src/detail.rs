@@ -123,16 +123,16 @@ pub struct Anchors {
     /// "+N" in the mail's head while the person whose menu is open slid behind it (a narrower window,
     /// issue #905): their menu hangs under it instead.
     pub person_more: Anchor,
-    /// The icons of the groups of the mail's action rail (task E14.3, `mail::action_groups`): an
-    /// open group hangs at its icon, and – through [`Anchors::with_rail`] – so do the menus and
-    /// dialogs of its items while their row is not on screen.
+    /// The buttons of the interaction rail (issue #899, `mail::rail_groups`): an open card hangs at its
+    /// button, and – through [`Anchors::with_rail`] – so do the menus and dialogs of its items while
+    /// their row is not on screen, at "More" while the window's height moved their button there.
     pub rail: RailAnchors,
 }
 
-/// The icons of the groups of the mail's action rail (task E14.3, decision 2 of E14 in
-/// `docs/tasks/eingang.md`), one anchor per group, registered by `widgets::action_rail` (`RailGroup::at`)
-/// and passed to `widgets::rail_flyout` for the group's open card. The rail lists the groups in this
-/// order; a group without items is left out, its anchor then stays empty.
+/// The buttons of the interaction rail (issue #899; the groups of task E14.3 before), one anchor per
+/// button, registered by `widgets::interaction_rail` (`RailGroup::at`) and passed to
+/// `interaction_rail::flyout` for the button's open card. A button the rail does not draw (no items,
+/// or moved into "More" by the window's height) leaves its anchor empty.
 #[derive(Debug, Clone, Default)]
 pub struct RailAnchors {
     /// Reply · Reply all · Forward.

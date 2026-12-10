@@ -14870,12 +14870,11 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         Some(mail::reader(reading, entry, anchors))
     }
 
-    /// The groups of the mail's action rail (task E14.3, `mail::action_groups`) for the mail the
-    /// reader or the mail window's panel shows, with Close only in the wide window's reader (the
-    /// panel has its ✕). `None` where no rail is drawn: outside the mail window, while no mail is
-    /// open there, and for an entry without a mail (its panel is `detail::panel`). The same groups
-    /// make the rail ([`App::rail`]) and the card of [`App::rail_open`] ([`App::rail_layer`]), so both
-    /// register and read the same anchors.
+    /// The groups of the former action rail (task E14.3, `mail::action_groups`) for the mail the
+    /// reader or the mail window's panel shows: since issue #899 the row's context menu
+    /// ([`App::context_groups`]) – the interaction rail draws [`App::interaction_groups`]. `None`
+    /// outside the mail window, while no mail is open there, and for an entry without a mail (its
+    /// panel is `detail::panel`); so it also says whether a mail stands in the rail.
     fn rail_groups<'a>(&'a self, class: SizeClass, anchors: &detail::Anchors) -> Option<Vec<RailGroup<'a, Message>>> {
         if self.launch.kind != Kind::Mail || !self.panel_open() {
             return None;
