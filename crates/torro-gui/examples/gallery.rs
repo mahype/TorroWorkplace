@@ -2882,7 +2882,7 @@ fn interaction_rails() -> Element<'static, Msg> {
     let frame = |mode: widgets::RailMode, height: f32, ai_open: bool| -> Element<'static, Msg> {
         let class = torro_gui::layout::SizeClass::Wide;
         let head = torro_gui::shell::top_row_height(1.0) + size::HAIRLINE;
-        let groups = rail::arrange(groups(), more(), height, class, mode, head);
+        let groups = rail::arrange(groups(), more(), height, class, mode, head, |_| Msg::Noop);
         let drawn = rail::interaction_rail(Rail {
             groups,
             mode,

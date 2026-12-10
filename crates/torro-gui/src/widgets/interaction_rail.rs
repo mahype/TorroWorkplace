@@ -22,8 +22,8 @@ use iced::{Alignment, Background, Color, Element, Length::Fill, Padding, Size, T
 use torro_core::i18n::tr;
 
 use super::{
-    Anchor, LINE, RailEvent, RailGroup, RailMode, RailToggle, anchored_if, badged, blank, kbd, kbd_on_accent,
-    rail_flyout_in, tip,
+    Anchor, FlyoutScroll, LINE, RailEvent, RailGroup, RailItem, RailMode, RailToggle, anchored_if, badged, blank, kbd,
+    kbd_on_accent, rail_flyout_in, tip,
 };
 use crate::icon::{self, Icon, icon};
 use crate::layout::SizeClass;
@@ -155,9 +155,14 @@ pub fn fit<M>(groups: &[RailGroup<'_, M>], height: f32, class: SizeClass, mode: 
 }
 
 /// The groups the rail draws in a window `height` high: `groups` sorted into their sections (the
-/// order within a section kept), what [`fit`] leaves out moved to the top of `more` – each left-out
-/// button with all its items, counted in [`RailGroup::overflow`] and [`RailGroup::hidden`] –, and
-/// `more` last, marked as the foot. "More" always stands, even empty, so the rail never jumps.
+/// order within a section kept), what [`fit`] leaves out moved to the top of `more`, and `more`,
+/// marked as the foot. "More" always stands, even empty, so the rail never jumps.
+///
+/// A left-out button of one item gives "More" that item, ending in "…" where it opens a choice, as
+/// its button does (designer review of #899, K5); one of several items (Save, Mute with Unsubscribe)
+/// gives one row with its name and "▸" (N1) that sends `on_event(RailEvent::Open(at))` for the group
+/// itself, which follows "More" [`RailGroup::parked`] – not drawn, its card opens at "More". The rows
+/// from left-out buttons count in [`RailGroup::overflow`], the buttons in [`RailGroup::hidden`].
 pub fn arrange<'a, M: Clone>(
     groups: Vec<RailGroup<'a, M>>,
     more: RailGroup<'a, M>,
@@ -165,26 +170,49 @@ pub fn arrange<'a, M: Clone>(
     class: SizeClass,
     mode: RailMode,
     head: f32,
+    on_event: fn(RailEvent) -> M,
 ) -> Vec<RailGroup<'a, M>> {
     let mut groups: Vec<RailGroup<'a, M>> =
         groups.into_iter().filter(|group| group.section != RailSection::More && !group.items.is_empty()).collect();
     groups.sort_by_key(|group| group.section);
     let shown = fit(&groups, height, class, mode, head);
     let mut kept = Vec::new();
+    let mut parked: Vec<RailGroup<'a, M>> = Vec::new();
     let mut left = Vec::new();
     let mut hidden = 0;
     for (group, on) in groups.into_iter().zip(shown) {
         if on {
             kept.push(group);
+            continue;
+        }
+        hidden += 1;
+        if group.items.len() > 1 {
+            parked.push(group);
+            // Its row comes once its index is known, below.
+            left.push(None);
         } else {
-            hidden += 1;
-            left.extend(group.items);
+            left.extend(group.items.into_iter().map(|item| Some(as_choice(item))));
         }
     }
-    let overflow = left.len();
-    left.extend(more.items);
+    let more_at = kept.len();
+    let mut next = more_at + 1;
+    let mut rows = parked.iter();
+    let mut items: Vec<RailItem<'a, M>> = left
+        .into_iter()
+        .filter_map(|row| match row {
+            Some(item) => Some(item),
+            None => rows.next().map(|group| {
+                let at = next;
+                next += 1;
+                RailItem::new(group.icon, group.label.clone(), "", Some(on_event(RailEvent::Open(at)))).opens_menu()
+            }),
+        })
+        .collect();
+    let overflow = items.len();
+    items.extend(more.items);
+    let anchor = more.anchor.clone();
     kept.push(RailGroup {
-        items: left,
+        items,
         section: RailSection::More,
         foot: true,
         overflow,
@@ -192,7 +220,25 @@ pub fn arrange<'a, M: Clone>(
         icon: Icon::Ellipsis,
         ..more
     });
+    // The parked groups follow "More": their cards open at its button, at the window's foot.
+    kept.extend(parked.into_iter().map(|group| RailGroup {
+        parked: true,
+        foot: true,
+        anchor: anchor.clone(),
+        ..group
+    }));
     kept
+}
+
+/// An item of a left-out button as a row of "More": ending in "…" where it opens a choice, as on its
+/// button, instead of the submenu's "▸" (designer review of #899, K5: "Mute…" in both places).
+fn as_choice<M>(item: RailItem<'_, M>) -> RailItem<'_, M> {
+    if !item.opens_menu {
+        return item;
+    }
+    let label = item.label.to_string();
+    let label = if label.ends_with('…') { label } else { format!("{label}…") };
+    RailItem { label: label.into(), opens_menu: false, ..item }
 }
 
 /// The rail of [`interaction_rail`]: its groups as [`arrange`] returned them, how it is drawn and
@@ -247,6 +293,10 @@ pub fn interaction_rail<'a, M: Clone + 'a>(rail: Rail<'a, M>) -> Element<'a, M> 
     let mut foot: Option<Element<'a, M>> = None;
     let mut section: Option<RailSection> = None;
     for (at, group) in groups.into_iter().enumerate() {
+        // A parked group is drawn only as its card, from its row in "More".
+        if group.parked {
+            continue;
+        }
         if group.section == RailSection::More {
             foot = Some(button_of(group, at, active == Some(at), expanded, column, on_event));
             continue;
@@ -287,15 +337,19 @@ pub fn interaction_rail<'a, M: Clone + 'a>(rail: Rail<'a, M>) -> Element<'a, M> 
 /// The open card of `group` beside its button ([`super::rail_flyout`] for the interaction rail): the
 /// card ends [`space::xs()`] left of the rail's line, its first row level with the button, the
 /// button covered by an area as large as itself, so a click there still does what it does.
+///
+/// In a window too low for it the card rolls, at most `scroll.max_height` high, with "More – scroll"
+/// at its foot while rows wait below ([`FlyoutScroll`], designer review of #899, N1).
 pub fn flyout<'a, M: Clone + 'a>(
     group: RailGroup<'a, M>,
     anchor: &Anchor,
     on_close: M,
     class: SizeClass,
     mode: RailMode,
+    scroll: FlyoutScroll<M>,
 ) -> Element<'a, M> {
     let cover = Size::new(width(class, mode) - LINE, size::rail_button());
-    rail_flyout_in(group, anchor, on_close, cover, LINE + space::xs())
+    rail_flyout_in(group, anchor, on_close, cover, LINE + space::xs(), Some(scroll))
 }
 
 /// The title over a section of the expanded rail: `caption` in `text_3`, as the sidebar's,
@@ -681,16 +735,16 @@ mod tests {
     #[test]
     fn the_height_keeps_the_higher_priorities() {
         let more = || RailGroup::new(Icon::Ellipsis, "More", Vec::new());
-        let all = arrange(mail(), more(), 900.0, SizeClass::Wide, RailMode::Collapsed, HEAD);
+        let all = arrange(mail(), more(), 900.0, SizeClass::Wide, RailMode::Collapsed, HEAD, Msg::Rail);
         assert_eq!(all.len(), 12, "all 11 and More");
         assert_eq!(all.last().map(|more| more.hidden), Some(0));
-        let low = arrange(mail(), more(), 400.0, SizeClass::Wide, RailMode::Collapsed, HEAD);
+        let low = arrange(mail(), more(), 400.0, SizeClass::Wide, RailMode::Collapsed, HEAD, Msg::Rail);
         assert_eq!(names(&low), ["New", "Reply", "Archive", "Follow up", "Mark", "More"]);
         let more_low = low.last().expect("More");
         assert_eq!(more_low.hidden, 6);
         assert_eq!(more_low.overflow, 6);
         assert_eq!(more_low.section, RailSection::More);
-        let strip = arrange(mail(), more(), 120.0, SizeClass::Strip, RailMode::Collapsed, 0.0);
+        let strip = arrange(mail(), more(), 120.0, SizeClass::Strip, RailMode::Collapsed, 0.0, Msg::Rail);
         assert_eq!(names(&strip), ["More"], "only More and the AI");
         assert_eq!(strip[0].hidden, 11);
     }
@@ -743,6 +797,29 @@ mod tests {
             let side = (column - icon::SIZE_AI) / 2.0;
             assert_eq!(side, if class == SizeClass::Wide { 20.0 } else { 14.0 });
         }
+    }
+
+    /// Designer review of #899, N1: a left-out button of several items gives "More" one row with "▸"
+    /// that opens its own card – the group parked after "More", not drawn –, a left-out single item
+    /// that opens a choice ends in "…" there as on its button.
+    #[test]
+    fn a_left_out_group_is_one_row_of_more() {
+        let item = |name: &'static str| RailItem::new(Icon::Download, name, "", Some(Msg::Go)).opens_menu();
+        let save = RailGroup::new(Icon::Download, "Save", vec![item("Save as PDF"), item("Save as image")]).priority(4);
+        let mute = RailGroup::new(Icon::BellOff, "Mute", vec![item("Mute")]).priority(4);
+        let reply = group("Reply", RailSection::Context, 1);
+        let more = RailGroup::new(Icon::Ellipsis, "More", vec![RailItem::new(Icon::Copy, "Copy", "", Some(Msg::Go))]);
+        let height = fixed_height(SizeClass::Wide, HEAD) + size::rail_button();
+        let groups =
+            arrange(vec![reply, save, mute], more, height, SizeClass::Wide, RailMode::Collapsed, HEAD, Msg::Rail);
+        assert_eq!(names(&groups), ["Reply", "More", "Save"], "Save parked after More");
+        assert!(groups[2].parked && !groups[1].parked);
+        let more = &groups[1];
+        assert_eq!((more.hidden, more.overflow), (2, 2));
+        let rows: Vec<String> = more.items.iter().map(|item| item.label.to_string()).collect();
+        assert_eq!(rows, ["Save", "Mute…", "Copy"]);
+        assert!(more.items[0].opens_menu && !more.items[1].opens_menu);
+        assert_eq!(more.items[0].on_press, Some(Msg::Rail(RailEvent::Open(2))), "opens the parked card");
     }
 
     /// Designer review of #899, K5: a single item that opens a choice ends in "…", one that acts at once
@@ -801,7 +878,7 @@ mod tests {
         let draft = RailGroup::new(Icon::Trash2, "Delete", vec![delete]);
         assert!(draft.first_press().is_none());
         let more = RailGroup::new(Icon::Ellipsis, "More", Vec::new());
-        let groups = arrange(vec![draft], more, 900.0, SizeClass::Wide, RailMode::Collapsed, HEAD);
+        let groups = arrange(vec![draft], more, 900.0, SizeClass::Wide, RailMode::Collapsed, HEAD, Msg::Rail);
         assert_eq!(click(&groups[0], 0, Msg::Rail), (Some(Msg::Rail(RailEvent::Open(0))), false));
         // An empty "More" is off; a single item that goes is a click of its own.
         assert_eq!(click(&groups[1], 1, Msg::Rail), (None, false));
@@ -820,7 +897,7 @@ mod tests {
         for mode in [RailMode::Collapsed, RailMode::Expanded] {
             let mut groups = mail();
             groups[8] = groups[8].clone().into_app(AppMark::Tasks);
-            let groups = arrange(groups, more.clone(), 400.0, SizeClass::Wide, mode, HEAD);
+            let groups = arrange(groups, more.clone(), 400.0, SizeClass::Wide, mode, HEAD, Msg::Rail);
             let _: Element<'_, Msg> = interaction_rail(Rail {
                 groups: groups.clone(),
                 mode,
@@ -835,7 +912,8 @@ mod tests {
             });
             let anchor = Anchor::new();
             for group in groups {
-                let _: Element<'_, Msg> = flyout(group, &anchor, Msg::Go, SizeClass::Wide, mode);
+                let scroll = FlyoutScroll { max_height: 400.0, more_below: None, on_scroll: |_| Msg::Go };
+                let _: Element<'_, Msg> = flyout(group, &anchor, Msg::Go, SizeClass::Wide, mode, scroll);
             }
         }
     }

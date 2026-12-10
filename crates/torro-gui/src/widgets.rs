@@ -3997,6 +3997,10 @@ pub struct RailGroup<'a, M> {
     pub overflow: usize,
     /// "More" only: how many groups the window's height left out, shown as "+n" at its icon.
     pub hidden: usize,
+    /// A group of several items the window's height left out of the interaction rail (designer review
+    /// of #899, N1): not drawn as a button; "More" holds one row for it ("Save ▸") that opens its card
+    /// at "More" ([`interaction_rail::arrange`]).
+    pub parked: bool,
 }
 
 impl<'a, M> RailGroup<'a, M> {
@@ -4016,6 +4020,7 @@ impl<'a, M> RailGroup<'a, M> {
             app: None,
             overflow: 0,
             hidden: 0,
+            parked: false,
         }
     }
 
@@ -4369,7 +4374,7 @@ fn rail_section<'a, M: Clone + 'a>(group: RailGroup<'a, M>, first: bool) -> Vec<
 /// invisible area with it.
 pub fn rail_flyout<'a, M: Clone + 'a>(group: RailGroup<'a, M>, anchor: &Anchor, on_close: M) -> Element<'a, M> {
     let cover = Size::new(size::control_lg(), size::control_lg());
-    rail_flyout_in(group, anchor, on_close, cover, flyout_gap())
+    rail_flyout_in(group, anchor, on_close, cover, flyout_gap(), None)
 }
 
 /// [`rail_flyout`] for a button of `cover` size whose card ends `gap` left of it: the open group of
@@ -4383,10 +4388,12 @@ pub(crate) fn rail_flyout_in<'a, M: Clone + 'a>(
     on_close: M,
     cover: Size,
     gap: f32,
+    scroll: Option<FlyoutScroll<M>>,
 ) -> Element<'a, M> {
     let foot = group.foot;
-    // "More" of the interaction rail (issue #899) only opens its card: no item is its click.
-    let more = group.section == RailSection::More;
+    // "More" of the interaction rail (issue #899) and a card it opens only open their card: no item
+    // is a click on the button.
+    let more = group.section == RailSection::More || group.parked;
     let press = if more { None } else { group.first_press() };
     let lit = if more { None } else { group.first_index() };
     let overflow = group.overflow.min(group.items.len());
@@ -4395,6 +4402,8 @@ pub(crate) fn rail_flyout_in<'a, M: Clone + 'a>(
         let title = typo::text(typo::caption(), words).style(theme::text_3).wrapping(Wrapping::None);
         container(title).padding(flyout_title_padding()).into()
     };
+    // Its rows and titles, about one menu entry high each: what a rolling card estimates its height by.
+    let rows = group.items.len() + 1 + if overflow > 0 && rare > 0 { 2 } else { 0 };
     let mut list = column![];
     if overflow > 0 {
         // As many as "+n" at the button says: the buttons the height left out (PR review of #899).
@@ -4410,7 +4419,12 @@ pub(crate) fn rail_flyout_in<'a, M: Clone + 'a>(
         }
         list = list.push(rail_row(item, RailPlace::Card, lit == Some(i)));
     }
-    let card = container(list).width(rail_flyout_width()).padding(style::MENU_INSET).style(style::container::menu);
+    let card: Element<'a, M> = match scroll {
+        None => {
+            container(list).width(rail_flyout_width()).padding(style::MENU_INSET).style(style::container::menu).into()
+        }
+        Some(scroll) => scrolling_card(list, rows, scroll),
+    };
     let area = mouse_area(blank().width(cover.width).height(cover.height));
     let area = match press {
         Some(press) => area.on_press(press).interaction(mouse::Interaction::Pointer),
@@ -4429,6 +4443,77 @@ pub(crate) fn rail_flyout_in<'a, M: Clone + 'a>(
             None => centre(bounds.size(), viewport) - bounds.position(),
         })
         .into()
+}
+
+/// How an open card of the interaction rail rolls in a low window (designer review of #899, N1): at
+/// most `max_height` high, and while more rows wait below "More – scroll" at its foot – a fade and a
+/// pill – so nothing stands cut off unannounced (concept of #899, section 7). `more_below` is what the
+/// last scroll said (`None` before the person scrolled: then the card's estimated height decides);
+/// `on_scroll` reports after each scroll whether rows still wait below.
+pub struct FlyoutScroll<M> {
+    pub max_height: f32,
+    pub more_below: Option<bool>,
+    pub on_scroll: fn(bool) -> M,
+}
+
+/// The card of an open group in a [`FlyoutScroll`]: its `rows` scroll inside the menu card, with the
+/// hint at its foot while more wait below. The rows keep room below them as high as the hint, so the
+/// last one scrolls clear of it.
+fn scrolling_card<'a, M: Clone + 'a>(
+    list: iced::widget::Column<'a, M>,
+    rows: usize,
+    scroll: FlyoutScroll<M>,
+) -> Element<'a, M> {
+    let FlyoutScroll { max_height, more_below, on_scroll } = scroll;
+    let inner = (max_height - 2.0 * style::MENU_INSET).max(0.0);
+    // Before the first scroll: rows of a menu entry each, the titles about as high.
+    let estimate = rows as f32 * style::MENU_ITEM_HEIGHT > inner;
+    let below = more_below.unwrap_or(estimate);
+    let hint_room = if estimate { scroll_hint_height() } else { 0.0 };
+    let width = rail_flyout_width() - 2.0 * style::MENU_INSET;
+    let body = scrollable(container(list.push(blank().height(hint_room))).width(width))
+        .direction(scrollable::Direction::Vertical(style::scrollbar().spacing(space::xs())))
+        .style(style::scrollable)
+        .on_scroll(move |viewport| {
+            let (offset, seen, content) =
+                (viewport.absolute_offset().y, viewport.bounds().height, viewport.content_bounds().height);
+            on_scroll(offset + seen + LINE < content - scroll_hint_height())
+        })
+        .height(Length::Shrink)
+        .width(Length::Shrink);
+    let body = container(body).max_height(inner);
+    let content: Element<'a, M> = if below {
+        let pill = row![
+            toned(Icon::ChevronDown, icon::SIZE_SM, Tone::Text2),
+            typo::text(typo::caption(), tr("More – scroll")).style(theme::text_2)
+        ]
+        .spacing(space::xs())
+        .align_y(Alignment::Center);
+        let pill = container(pill).padding([space::xs() / 2.0, space::s()]).style(style::container::chip);
+        let fade = container(container(pill).center_x(Fill))
+            .width(Fill)
+            .height(scroll_hint_height())
+            .align_bottom(scroll_hint_height())
+            .style(|t: &Theme| {
+                let menu = palette(t).menu;
+                let clear = Color { a: 0.0, ..menu };
+                let fade = iced::gradient::Linear::new(std::f32::consts::PI)
+                    .add_stop(0.0, clear)
+                    .add_stop(0.6, menu)
+                    .add_stop(1.0, menu);
+                container::Style { background: Some(Background::Gradient(fade.into())), ..container::Style::default() }
+            });
+        let fade = container(fade).width(Fill).height(Fill).align_bottom(Fill);
+        stack![body, fade].into()
+    } else {
+        body.into()
+    };
+    container(content).width(rail_flyout_width()).padding(style::MENU_INSET).style(style::container::menu).into()
+}
+
+/// How high the hint "More – scroll" at the foot of a rolling card stands, its fade included.
+fn scroll_hint_height() -> f32 {
+    style::MENU_ITEM_HEIGHT + space::s()
 }
 
 /// The padding of the title of an open group, as a [`menu`] section's.
