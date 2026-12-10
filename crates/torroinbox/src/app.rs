@@ -23110,66 +23110,19 @@ mod tests {
         text.chars().map(|letter| iced::keyboard::Key::Character(letter.to_string().into())).collect()
     }
 
-    /// Presses `keys` in the search field of `app`'s window of `size` one at a time, as a person would: each key builds
-    /// the view anew from `cache`, hands its messages to `update` and lets the pause of
-    /// [`search::DEBOUNCE`] pass, so the list is searched and shown again between the keys. Whether the
-    /// search field still held the keyboard after each key.
+    /// Presses `keys` in the search field of `app`'s window of `size` one at a time, as a person would, and
+    /// lets the pause of [`search::DEBOUNCE`] pass and the results come after each one ([`type_live`]), so
+    /// the list is searched and shown again between the keys. Whether the search field still held the
+    /// keyboard after each key.
     fn type_keys(
         app: &mut App<DemoSource>,
         renderer: &mut iced::Renderer,
         size: Size,
         keys: &[iced::keyboard::Key],
     ) -> Vec<bool> {
-        use iced::keyboard::{self, key};
-        use iced::{Event, mouse};
-        use iced_test::runtime::{UserInterface, user_interface};
-
-        let mut cache = user_interface::Cache::default();
-        let mut ui = UserInterface::build(app.view(), size, cache, renderer);
-        ui.operate(renderer, &mut iced::advanced::widget::operation::focusable::focus(search::FIELD.into()));
-        cache = ui.into_cache();
-        let mut held = Vec::new();
-        for typed in keys {
-            let text = match typed {
-                keyboard::Key::Character(letter) => Some(letter.clone()),
-                _ => None,
-            };
-            let event = Event::Keyboard(keyboard::Event::KeyPressed {
-                key: typed.clone(),
-                modified_key: typed.clone(),
-                physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
-                location: keyboard::Location::Standard,
-                modifiers: keyboard::Modifiers::empty(),
-                text,
-                repeat: false,
-            });
-            let mut messages = Vec::new();
-            let mut ui = UserInterface::build(app.view(), size, cache, renderer);
-            let _ = ui.update(
-                &[event],
-                mouse::Cursor::Unavailable,
-                renderer,
-                &mut iced::advanced::clipboard::Null,
-                &mut messages,
-            );
-            cache = ui.into_cache();
-            for message in messages {
-                let _ = app.update(message);
-            }
-            // The view the key brought (the suggestions under the field), then the search after the pause.
-            let ui = UserInterface::build(app.view(), size, cache, renderer);
-            cache = ui.into_cache();
-            let mut ticked = Task::none();
-            if let Some(due) = app.search_due {
-                ticked = app.update(Message::SearchTick(due));
-                load(app);
-            }
-            let mut ui = UserInterface::build(app.view(), size, cache, renderer);
-            operate(ticked, &mut ui, renderer);
-            held.push(search_focused(&mut ui, renderer));
-            cache = ui.into_cache();
-        }
-        held
+        let steps: Vec<Typing> =
+            keys.iter().flat_map(|key| [Typing::Key(key.clone()), Typing::Pause, Typing::Results]).collect();
+        type_live(app, renderer, size, &steps).into_iter().skip(2).step_by(3).collect()
     }
 
     /// Issue #991: a word types into the search field in one go – the field keeps the keyboard while
@@ -23300,8 +23253,8 @@ mod tests {
         held
     }
 
-    /// Issue #1033: a word types into the search field in one go also over the live search – keys
-    /// before the pause, keys while the results load, keys after them, two steps back into the word –
+    /// Issue #1033: a word types into the search field in one go also over the live search – two steps
+    /// back into the word before the pause, keys while the results load and after them –
     /// in every view of mail and every size of the mail window, with the right column hidden, the
     /// overview open or a mail open, and in a folder of the hub. Before, "Drafts" lost the keyboard with
     /// the first search: the round AI button came over the window, and the shell, which returned the
@@ -23318,19 +23271,17 @@ mod tests {
         .expect("a renderer without a window");
         let keys = |text: &str| letters(text).into_iter().map(Typing::Key).collect::<Vec<_>>();
         let left = Typing::Key(iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowLeft));
+        // "bud" and two steps back before the first pause, so the search that comes with it meets the
+        // cursor inside the word; "x" while the results load, "y" after them, "z" while the next ones
+        // load: "bxyzud", every key where the cursor stood.
         let mut steps = keys("bud");
-        steps.push(Typing::Pause);
-        steps.extend(keys("g"));
-        steps.push(Typing::Results);
-        steps.extend(keys("e"));
-        steps.push(Typing::Pause);
-        steps.extend(keys("t"));
-        steps.push(Typing::Results);
-        steps.extend([left.clone(), left]);
+        steps.extend([left.clone(), left, Typing::Pause]);
         steps.extend(keys("x"));
-        steps.extend([Typing::Pause, Typing::Results]);
+        steps.push(Typing::Results);
         steps.extend(keys("y"));
-        steps.extend([Typing::Pause, Typing::Results]);
+        steps.push(Typing::Pause);
+        steps.extend(keys("z"));
+        steps.extend([Typing::Results, Typing::Pause, Typing::Results]);
         let in_mail = |view: Option<View>| {
             let mut app = mail_window(Density::Compact, &[]);
             if let Some(view) = view {
@@ -23372,9 +23323,14 @@ mod tests {
                         _ => {}
                     }
                     let held = type_live(&mut app, &mut renderer, size, &steps);
+                    // A panel beside the list (the hub's wide window) wraps the list: closing it moves the
+                    // field, which gets the keyboard back with the cursor at the end (issue #991,
+                    // #1044). Over the list and in the mail window's reader column it stays.
+                    let beside = start == "folder" && size == WIDE && state == "mail open";
+                    let typed = if beside { "budxyz" } else { "bxyzud" };
                     // Searched live for every key typed, the last one included.
                     let searched = app.view.search().map(|search| search.query.as_str());
-                    if !held.iter().all(|held| *held) || app.search != "budgxyet" || searched != Some("budgxyet") {
+                    if !held.iter().all(|held| *held) || app.search != typed || searched != Some(typed) {
                         lost.push(format!("{start} {size:?} {state}: focus {held:?}, typed {:?}", app.search));
                     }
                 }
