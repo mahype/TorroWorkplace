@@ -190,7 +190,8 @@ impl Anchors {
         Anchors {
             // Issue #899: a button the window's height moved into "More" is not drawn; its menu hangs
             // at "More" then.
-            snooze: self.snooze.or(&rail.file).or(&rail.more),
+            // Follow up is a button of its own: hidden, its menu goes to "More", not to Archive.
+            snooze: self.snooze.or(&rail.more),
             lane: self.lane.or(&rail.file).or(&rail.more),
             task: self.task.or(&rail.torro).or(&rail.more),
             event: self.event.or(&rail.torro).or(&rail.more),

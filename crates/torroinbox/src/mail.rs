@@ -4790,8 +4790,10 @@ fn rail_elsewhere<'a>(
                 .priority(3),
         );
     }
-    // The dialogs of the kinds without an anchor of their own hang at the first cross-reference.
-    if let Some(first) = groups.first_mut() {
+    // The dialogs of the kinds without an anchor of their own hang at the first cross-reference –
+    // unless that one registers its own (the first task's or event's), which a group anchor would
+    // replace (review of #899).
+    if let Some(first) = groups.first_mut().filter(|group| group.items.iter().all(|item| item.anchor.is_none())) {
         first.anchor = Some(anchors.rail.torro.clone());
     }
     groups

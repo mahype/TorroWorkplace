@@ -15288,8 +15288,10 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
             Menu::Hide | Menu::Mute | Menu::Move | Menu::Unsubscribe => group.icon == Icon::BellOff,
             _ => false,
         });
-        // A button the window's height moved into "More" (or "Display", which stands there): "More".
-        found.or_else(|| if rail_menu { more() } else { None })
+        // A button the window's height moved into "More" (or "Display", which stands there): "More" –
+        // only while it holds such a button, so a menu from the panel lights nothing (review of #899).
+        let holds = |at: usize| groups[at].hidden > 0 || (menu == Menu::MailDisplay && !groups[at].items.is_empty());
+        found.or_else(|| if rail_menu { more().filter(|at| holds(*at)) } else { None })
     }
 
     /// What the rail looks like now, as far as an open or waiting group depends on it: the size
