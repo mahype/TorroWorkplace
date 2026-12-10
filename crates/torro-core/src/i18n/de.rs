@@ -10503,7 +10503,6 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("In other apps", "In anderen Apps"),
     ("AI assistant", "KI-Assistent"),
     ("Close AI assistant", "KI-Assistent schließen"),
-    ("{name}, {n} hidden", "{name}, {n} ausgeblendet"),
     ("Fetch", "Abrufen"),
     ("This mail", "Diese Mail"),
     // A mail's state in "Mark ▸" (issue #899, E11), not the verb "Read".

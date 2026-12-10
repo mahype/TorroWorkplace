@@ -19,7 +19,7 @@
 use iced::widget::text::Wrapping;
 use iced::widget::{button, container, mouse_area, row, rule, stack, svg, tooltip};
 use iced::{Alignment, Background, Color, Element, Length::Fill, Padding, Size, Theme};
-use torro_core::i18n::{tr, trf};
+use torro_core::i18n::tr;
 
 use super::{
     Anchor, LINE, RailEvent, RailGroup, RailMode, RailToggle, anchored_if, badged, blank, kbd, kbd_on_accent,
@@ -353,17 +353,20 @@ fn button_of<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let is_more = group.section == RailSection::More;
     let (press, single) = click(&group, at, on_event);
-    let on = press.is_some() && (is_more || group.items.iter().any(|item| item.on_press.is_some()));
-    // A single item speaks with its own words and key; a group with its title.
+    // A single item speaks with its own words and key; a group with its title and the key of the
+    // item its click does; "More" with no key, as its click only opens its card.
     let (word, key) = match group.items.first() {
-        Some(item) if single => (item.label.to_string(), if on { item.key } else { "" }),
-        Some(item) if item.on_press.is_some() && !item.danger && !group.card => (group.label.to_string(), item.key),
+        Some(item) if single => (item.label.to_string(), if press.is_some() { item.key } else { "" }),
+        Some(item) if !is_more && item.on_press.is_some() && !item.danger && !group.card => {
+            (group.label.to_string(), item.key)
+        }
         _ => (group.label.to_string(), ""),
     };
-    let more = (group.section == RailSection::More).then_some(group.hidden).filter(|n| *n > 0);
-    let face = face(group.icon, group.tint, group.app, more.unwrap_or(0), column);
+    let hidden = if is_more { group.hidden } else { 0 };
+    let face = face(group.icon, group.tint, group.app, hidden, column);
     let content = if expanded { labelled(word.clone(), key, face) } else { face };
-    let button = surface(content, press.filter(|_| on || group.card || !single), open);
+    let off = press.is_none();
+    let button = surface(content, press, open);
     let button: Element<'a, M> = if single || group.card {
         if expanded || (group.card && open) {
             button
@@ -372,12 +375,11 @@ fn button_of<'a, M: Clone + 'a>(
                 Some(app) => format!("{word} · {}", app.name()),
                 None => word,
             };
-            let name = match more {
-                Some(n) => trf("{name}, {n} hidden", &[("name", &name), ("n", &n)]),
-                None => name,
-            };
             tip(button, hint(name, key), tooltip::Position::Left)
         }
+    } else if off {
+        // Nothing to open (an empty "More"): no card under the pointer either (PR review of #899).
+        button
     } else {
         mouse_area(button).on_enter(on_event(RailEvent::Enter(at))).on_exit(on_event(RailEvent::Leave(at))).into()
     };
@@ -398,6 +400,11 @@ fn click<M: Clone>(group: &RailGroup<'_, M>, at: usize, on_event: fn(RailEvent) 
     let open = || on_event(RailEvent::Open(at));
     if group.section == RailSection::More {
         return ((!group.items.is_empty()).then(open), false);
+    }
+    // Nothing in the group goes (New email before the folders are in, Save as contact while it
+    // saves): the button is off, no card with grey rows (PR review of #899).
+    if group.items.iter().all(|item| item.on_press.is_none()) {
+        return (None, group.items.len() == 1 && !group.card);
     }
     let first = group.first_press();
     let single = group.items.len() == 1 && !group.card && first.is_some();
@@ -681,6 +688,10 @@ mod tests {
         assert_eq!(click(&groups[1], 1, Msg::Rail), (None, false));
         let fetch = group("Fetch", RailSection::App, 4);
         assert_eq!(click(&fetch, 0, Msg::Rail), (Some(Msg::Go), true));
+        // An item that is off (New email before the folders are in): the button is off, no card.
+        let new =
+            RailGroup::new(Icon::SquarePen, "New email", vec![RailItem::new(Icon::SquarePen, "New email", "", None)]);
+        assert_eq!(click(&new, 0, Msg::Rail), (None, true));
     }
 
     /// Everything draws: collapsed and expanded, with a hidden count and a cross-reference.
