@@ -294,7 +294,7 @@ struct SideWidth<M> {
 ///   only appears as a drawer ([`Shell::drawer`]) and `props` is not shown. With a rail
 ///   ([`Shell::rail`]; wide and medium) the content stands beside the rail as beside the sidebar.
 ///
-/// The header bar adds the padding (16 left, 12 right; 8 and 8 in narrow), so `header` is just the
+/// The header bar adds the padding (16 at both sides; 8 and 8 in narrow), so `header` is just the
 /// row from [`header_bar`]. `body` gets the free space and scrolls itself. Build `props` from
 /// [`widgets::prop_section`]s stacked with `space::l()`.
 pub fn shell<'a, M: 'a>(
@@ -1217,13 +1217,22 @@ fn head_background<'a, M: 'a>(top: &TopRow<M>, part: Element<'a, M>) -> Element<
     if top.sidebar_surface { in_sidebar(area) } else { area.into() }
 }
 
-/// `header` with the padding of the header bar in `class`, centred in the row.
+/// `header` with the padding of the header bar in `class`, centred in the row. Its controls are at most
+/// [`settings_edge`] high, as the settings button beside them (issue #1054): the row is [`TOP_ROW`] high, and
+/// controls of [`size::control_sm()`] left only 1.5 points above and below them.
 fn header_padded<'a, M: 'a>(header: Element<'a, M>, class: SizeClass) -> Element<'a, M> {
-    let (left, right) = match class {
-        SizeClass::Wide | SizeClass::Medium => (space::l(), space::m()),
-        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => (space::s(), space::s()),
-    };
+    let (left, right) = header_sides(class);
+    let header = container(header).width(Fill).max_height(settings_edge()).center_y(Fill);
     container(header).width(Fill).height(Fill).center_y(Fill).padding(Padding::new(0.0).left(left).right(right)).into()
+}
+
+/// The padding of the header bar at its left and right in `class`: the same on both sides (issue #1054, the
+/// designer's review of #791), 16 where the window is wide or medium, 8 in a narrow one.
+fn header_sides(class: SizeClass) -> (f32, f32) {
+    match class {
+        SizeClass::Wide | SizeClass::Medium => (space::l(), space::l()),
+        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => (space::s(), space::s()),
+    }
 }
 
 /// `header`, then the settings button and the gap to the window's edge ([`settings_gap`]).
@@ -1325,10 +1334,7 @@ pub fn below_top_row(size: Size, zoom: f32) -> Size {
 
 /// The header bar: [`size::header()`] high (64 in the standard), the padding of the size class, a line below.
 fn header_box<'a, M: 'a>(class: SizeClass, header: Element<'a, M>) -> Element<'a, M> {
-    let (left, right) = match class {
-        SizeClass::Wide | SizeClass::Medium => (space::l(), space::m()),
-        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => (space::s(), space::s()),
-    };
+    let (left, right) = header_sides(class);
     let bar = container(header).width(Fill).center_y(size::header()).padding(Padding::new(0.0).left(left).right(right));
     column![bar, rule::horizontal(LINE).style(style::rule)].into()
 }

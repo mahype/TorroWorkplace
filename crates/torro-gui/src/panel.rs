@@ -294,7 +294,7 @@ impl<'a, M: Clone + 'a> Panel<'a, M> {
     fn view_lined(self, line: bool) -> Element<'a, M> {
         let Panel { path, actions, title, body, footer, bar, side, floating, resize: _, on_close } = self;
         let close = widgets::icon_button(Icon::X, tr("Close"), Some(on_close));
-        // The head pads like the header bar (16 left, 12 right), so ✕ lines up with its buttons.
+        // The head pads like the header bar (16 at both sides, issue #1054), so ✕ lines up with its buttons.
         let head = container(
             row![container(path).width(Fill).clip(true)]
                 .extend(actions)
@@ -304,7 +304,7 @@ impl<'a, M: Clone + 'a> Panel<'a, M> {
         )
         .width(Fill)
         .center_y(size::header())
-        .padding(Padding::new(0.0).left(space::l()).right(space::m()));
+        .padding(Padding::new(0.0).left(space::l()).right(space::l()));
         let content =
             column![container(title).width(Fill).padding(Padding::new(0.0).left(space::s()).right(space::s())), body]
                 .spacing(space::l())
