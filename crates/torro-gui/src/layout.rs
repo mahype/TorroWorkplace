@@ -221,9 +221,10 @@ mod tests {
         let want = |name: &str| match name {
             "mini" | "mini-tall" => SizeClass::Mini,
             "strip" => SizeClass::Strip,
-            "narrow" => SizeClass::Narrow,
+            // The phone and the laptop of issue #1054 are screens within narrow and wide.
+            "phone" | "narrow" => SizeClass::Narrow,
             "medium" => SizeClass::Medium,
-            "wide" => SizeClass::Wide,
+            "laptop" | "wide" => SizeClass::Wide,
             other => panic!("no class for the size {other:?}"),
         };
         for (name, size) in crate::shots::SIZES {
