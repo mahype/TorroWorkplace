@@ -10529,6 +10529,7 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("AVIF image", "AVIF-Bild"),
     ("Built into Torro", "In Torro eingebaut"),
     ("Cards show the file type's symbol.", "Karten zeigen das Symbol des Dateityps."),
+    ("Choose a provider to add it with.", "Wähle den Anbieter, mit dem du ihn anlegst."),
     ("Could not be read", "Ließ sich nicht lesen"),
     (
         "Every provider that can draw this type now is listed.",

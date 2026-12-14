@@ -366,6 +366,7 @@ fn submit(state: &mut State, data: &Data) -> Action {
     if kind_problem(&adding.kind, &data.previews).is_some() {
         return Action::Focus(KIND_FIELD.into());
     }
+    // Without a provider the dialog says so under its choice; `tried` is set, so the line stands there now.
     let (Some(kind), Some(provider)) = (normalized(&as_kind(&adding.kind)), chosen(adding, &data.previews)) else {
         return Action::None;
     };
@@ -373,9 +374,11 @@ fn submit(state: &mut State, data: &Data) -> Action {
     send(state, Change::put(&kind, &provider, None), Vec::new(), true, None)
 }
 
-/// The provider the dialog adds with: the one chosen, else the first that can show every kind ([`first_provider`]).
-fn chosen(adding: &Adding, previews: &Previews) -> Option<String> {
-    adding.provider.clone().or_else(|| first_provider(previews.providers()).map(|provider| provider.id.clone()))
+/// The provider the dialog adds with: the one chosen, and none before that. Nextcloud is no longer put in by
+/// itself (the designer's field plan, freed by Sven on 2026-12-12): a file type is entered with the provider a
+/// person picked, never with one they never looked at.
+fn chosen(adding: &Adding, _previews: &Previews) -> Option<String> {
+    adding.provider.clone()
 }
 
 /// The provider the dialog offers first: the first that can show every kind (the own Nextcloud server), else the
@@ -750,7 +753,8 @@ fn kind_group<'a>(
     }
     if entry.providers.is_empty() {
         let detail = tr("Cards show the file type's symbol.").to_string();
-        rows.insert(0, setting_row(Some(mark_cell(None)), tr("No provider"), Some(detail), Space::new()));
+        let mark = mark_cell(Some((Icon::ImageOff, false)));
+        rows.insert(0, setting_row(Some(mark), tr("No provider"), Some(detail), Space::new()));
     }
     rows.push(add_row(state, data, entry));
     // The rule stands above the page ([`intro`]); the foot of `*` says only what `*` itself holds.
@@ -785,7 +789,9 @@ fn provider_row<'a>(
     ]
     .spacing(space::xs())
     .align_y(iced::Alignment::Center);
-    let mark = mark_cell(Some((provider_icon(provider), provider.missing)));
+    // The dot is for a provider that is gone; switched off is a decision, not a fault, so it carries `power-off`
+    // without one (the designer's round 3, freed by Sven on 2026-12-12).
+    let mark = mark_cell(Some((provider_icon(provider), provider.missing && !provider.off)));
     setting_row(Some(mark), provider_name(data, provider), Some(provider_detail(provider)), buttons)
 }
 
@@ -833,10 +839,18 @@ fn add_row<'a>(state: &'a State, data: &'a Data, entry: &'a PreviewKind) -> Elem
 /// The name a person reads: the core's, or for a server no longer installed the catalog's name of its id when the
 /// catalog knows it (the core only has the id then).
 fn provider_name(data: &Data, provider: &PreviewProvider) -> String {
-    // A server switched off is still installed, so the core knows its name: only one that is gone needs the catalog.
-    let id = torro_core::previews::extension_of(&provider.id).filter(|_| provider.missing && !provider.off);
-    id.and_then(|id| data.catalog.entries().iter().find(|entry| entry.id == id))
-        .map_or_else(|| provider.name.clone(), |entry| entry.name.clone())
+    // A server switched off is still installed, so the core knows its name: only one that is gone is looked up.
+    // Then the last name the suite knows for it stands here instead of its id – from the catalog, else from the
+    // servers of one's own, which keep their name while the list is open. Is no name known any more, the id stays
+    // (Sven's decision of 2026-12-12).
+    let Some(id) = torro_core::previews::extension_of(&provider.id).filter(|_| provider.missing && !provider.off)
+    else {
+        return provider.name.clone();
+    };
+    let known = data.catalog.entries().iter().find(|entry| entry.id == id).map(|entry| entry.name.clone());
+    let known = known
+        .or_else(|| data.extensions.entries().iter().find(|server| server.id == id).map(|server| server.name.clone()));
+    known.unwrap_or_else(|| provider.name.clone())
 }
 
 /// What a provider is, or why it is skipped now.
@@ -853,9 +867,11 @@ fn provider_detail(provider: &PreviewProvider) -> String {
 }
 
 /// The mark of a provider: the core's renderer a picture, the own server a cloud (as in the inbox), a server a
-/// package.
+/// package – and a server switched off `power-off`, which says the state without a colour and stays apart from
+/// "Not installed any more", whose package keeps the dot.
 fn provider_icon(provider: &PreviewProvider) -> Icon {
     match provider.id.as_str() {
+        _ if provider.off => Icon::PowerOff,
         torro_core::previews::CORE => Icon::Image,
         NEXTCLOUD => Icon::Cloud,
         _ => Icon::Package,
@@ -950,11 +966,14 @@ fn add_dialog<'a>(state: &'a State, adding: &'a Adding, data: &'a Data) -> Eleme
     let input = column![input].push(problem.map(error_text)).spacing(space::xs());
     let hint = tr("A media type such as image/heic, or an extension such as .heic.").to_string();
     let kind = dialog_field(tr("File type"), Some(hint), input.into());
-    let name = chosen(adding, &data.previews)
+    let picked = chosen(adding, &data.previews)
         .and_then(|id| data.previews.providers().iter().find(|provider| provider.id == id))
-        .map_or_else(String::new, |provider| provider_name(data, provider));
-    let choose = choose_button(state, name);
-    let provider = dialog_field(tr("Provider"), None, choose);
+        .map(|provider| provider_name(data, provider));
+    let choose =
+        choose_button(state, picked.clone().unwrap_or_else(|| tr("Choose a provider").to_string()), picked.is_none());
+    let missing = (adding.tried && picked.is_none()).then(|| tr("Choose a provider to add it with.").to_string());
+    let choose = column![choose].push(missing.map(error_text)).spacing(space::xs());
+    let provider = dialog_field(tr("Provider"), None, choose.into());
     // The dialog is a frame already: the two fields stand in it without a second one around them.
     let body: Element<'a, super::Message> = column![kind, provider].spacing(space::m()).into();
     let primary = match adding.busy {
@@ -983,10 +1002,14 @@ fn dialog_field<'a>(
 
 /// The dialog's provider as a dropdown trigger beside the kind's field: the suite's select button, but with the name
 /// in the type of what a person types above it, so both lines read the same (the designer's review of #791).
-fn choose_button<'a>(state: &'a State, name: String) -> Element<'a, super::Message> {
+fn choose_button<'a>(state: &'a State, name: String, empty: bool) -> Element<'a, super::Message> {
     let anchor = state.menus.anchor(&Menu::Dialog);
     let press = msg(Message::Menus(DropdownEvent::Toggle(Menu::Dialog)));
-    let label = typo::text(typo::body(), name).wrapping(Wrapping::None).style(theme::text);
+    let tint = match empty {
+        true => theme::text_3,
+        false => theme::text,
+    };
+    let label = typo::text(typo::body(), name).wrapping(Wrapping::None).style(tint);
     let chevron = icon::icon(Icon::ChevronDown, icon::SIZE_SM)
         .style(|t: &Theme, _| svg::Style { color: Some(palette(t).text_3) });
     let content =
@@ -1289,8 +1312,13 @@ mod tests {
         assert!(state.dialog.as_ref().expect("open").tried && !state.busy);
 
         let _ = update(&mut state, Message::KindText("Image/HEIC".into()), &data);
+        // Nothing is put in by itself (Sven's decision of 2026-12-12): without a provider "Add" sends nothing and
+        // the dialog says so under its choice.
+        assert!(matches!(update(&mut state, Message::SubmitAdd, &data), Action::None), "no provider, no request");
+        assert!(state.dialog.as_ref().is_some_and(|adding| adding.provider.is_none()));
+        let _ = update(&mut state, Message::Provider("nextcloud".into()), &data);
         let (sent, request) = asked(update(&mut state, Message::SubmitAdd, &data));
-        assert_eq!(request, put("image/heic", "nextcloud", None), "Nextcloud first: it shows every kind");
+        assert_eq!(request, put("image/heic", "nextcloud", None), "the provider a person picked");
         let refused = Ok(Response::Error { code: "unsupported".into(), message: "cannot".into() });
         let _ = answered(&mut state, sent.clone(), &refused);
         let problem = state.dialog.as_ref().and_then(|adding| adding.problem.clone()).expect("in the dialog");
