@@ -3428,7 +3428,8 @@ pub fn path_menu_here<'a, M: Clone + 'a>(
 /// The [`path_menu_button`] of a medium header in front of a page ("‹ [☁ Accounts ▾] › Built-in › a page", issue
 /// #1054): `label` cut with "…" to the room the header leaves it, the whole as tooltip, so the steps after it keep
 /// their words – what is cut is the section's name, never the page's. Unlike [`path_menu_here`] it takes only what
-/// its label needs, at most [`PATH_MENU_ROOM`].
+/// its label needs, at most [`PATH_MENU_ROOM`]; put the steps after it at their own width, so the header's room
+/// goes to them first.
 pub fn path_menu_fit<'a, M: Clone + 'a>(
     anchor: &Anchor,
     icon: Option<Icon>,
@@ -3448,7 +3449,7 @@ pub fn path_menu_fit<'a, M: Clone + 'a>(
         if cut { with_tooltip(b, label.clone()) } else { b }
     })
     .height(Length::Shrink);
-    container(fit).width(Length::Fixed(natural.ceil())).into()
+    container(fit).width(Length::FillPortion(PATH_PORTION)).max_width(natural.ceil()).into()
 }
 
 /// The inner padding of a text button ([`text_button`]) at its right: how far its word stands from its edge, the
