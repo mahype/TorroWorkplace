@@ -89,6 +89,24 @@ impl std::fmt::Debug for Privacy {
     }
 }
 
+/// What the service reads the preview providers per kind of file with (issue #791): the list as it holds now.
+pub type PreviewsReader = Arc<dyn Fn() -> Vec<torro_core::previews::KindProviders> + Send + Sync>;
+
+/// The reader of the preview providers; the defaults until [`ChatService::set_previews`].
+struct Previews(RwLock<PreviewsReader>);
+
+impl Default for Previews {
+    fn default() -> Previews {
+        Previews(RwLock::new(Arc::new(torro_core::previews::defaults)))
+    }
+}
+
+impl std::fmt::Debug for Previews {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Previews")
+    }
+}
+
 /// See the module docs.
 #[derive(Debug)]
 pub struct ChatService {
@@ -107,6 +125,8 @@ pub struct ChatService {
     attachments: Option<PathBuf>,
     /// Whether link cards of other servers load (issue #672).
     privacy: Privacy,
+    /// The preview providers per kind of file (issue #791): whether the own server pictures a file of its own.
+    previews: Previews,
 }
 
 impl ChatService {
@@ -139,6 +159,7 @@ impl ChatService {
             held: Mutex::new(attachments::Held::default()),
             attachments: None,
             privacy: Privacy::default(),
+            previews: Previews::default(),
         }
     }
 
@@ -146,6 +167,18 @@ impl ChatService {
     /// #672); without it every provider is asked about.
     pub fn set_privacy(&self, reader: torro_core::privacy::Reader) {
         *self.privacy.0.write().unwrap_or_else(PoisonError::into_inner) = reader;
+    }
+
+    /// Sets what says which provider pictures which kind of file (`preview_providers` of the settings, issue #791);
+    /// without it the defaults hold.
+    pub fn set_previews(&self, reader: PreviewsReader) {
+        *self.previews.0.write().unwrap_or_else(PoisonError::into_inner) = reader;
+    }
+
+    /// The preview providers per kind of file as they hold now.
+    pub(crate) fn previews(&self) -> Vec<torro_core::previews::KindProviders> {
+        let reader = Arc::clone(&self.previews.0.read().unwrap_or_else(PoisonError::into_inner));
+        reader()
     }
 
     /// What Settings › Privacy says now.

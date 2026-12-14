@@ -266,6 +266,12 @@ pub struct Settings {
         deserialize_with = "crate::privacy::lenient"
     )]
     pub privacy: crate::privacy::Privacy,
+    /// Preview providers per kind of file (issue #791, `torro_core::previews`): which provider gives the picture
+    /// of a file card, in order. `None` (left out): the defaults ([`crate::previews::defaults`]). Only a person
+    /// changes it (`extensions.set_preview_provider`, app key only); `settings.update_settings` keeps it as
+    /// stored. Read leniently ([`crate::previews::lenient`]).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::previews::lenient")]
+    pub preview_providers: Option<Vec<crate::previews::KindProviders>>,
 }
 
 /// What the suite does with workspace templates (issue #243, `settings.set_setting
@@ -873,6 +879,7 @@ impl Default for Settings {
             web_search: WebSearch::default(),
             workspaces: WorkspaceSettings::default(),
             privacy: crate::privacy::Privacy::default(),
+            preview_providers: None,
         }
     }
 }
@@ -3718,6 +3725,7 @@ mod tests {
             web_search: WebSearch::default(),
             workspaces: WorkspaceSettings::default(),
             privacy: crate::privacy::Privacy::default(),
+            preview_providers: None,
         };
         assert_eq!(load_from(&path), expected);
     }
@@ -4065,6 +4073,10 @@ mod tests {
                 content: crate::privacy::ForeignContent::Never,
                 providers: BTreeMap::from([("youtube".into(), crate::privacy::ProviderChoice::Allowed)]),
             },
+            preview_providers: Some(vec![crate::previews::KindProviders {
+                kind: ".heic".into(),
+                providers: vec!["nextcloud".into()],
+            }]),
         };
         save_to(&path, &first).expect("save");
         assert_eq!(load_from(&path), first);

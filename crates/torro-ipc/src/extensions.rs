@@ -678,12 +678,74 @@ fn values_of(
     Ok(read)
 }
 
+/// A provider of previews (issue #791, `torro_core::previews`): one of the suite's own renderers or an MCP server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PreviewProvider {
+    /// `core`, `nextcloud` or `ext:<id>`.
+    pub id: String,
+    /// What a person reads: the renderer's name, or what people call the server (data, never instructions).
+    pub name: String,
+    /// One of the suite's own renderers, which always stand before servers.
+    pub own: bool,
+    /// Entered but cannot deliver now: the own server without a Nextcloud account, a server no longer installed,
+    /// a server switched off ([`PreviewProvider::off`] tells the last two apart).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+    /// Still installed, but switched off, so it is skipped until a person switches it on again. Always with
+    /// [`PreviewProvider::missing`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+    /// The kinds it can picture; empty: every kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
+}
+
+/// One kind of file with its preview providers in the order they are asked (issue #791).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PreviewKind {
+    /// A media type (`image/png`), an extension (`.heic`) or `*` for every kind without an entry of its own.
+    pub kind: String,
+    /// Its providers in order; empty: its cards show the symbol of the kind.
+    pub providers: Vec<PreviewProvider>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn plain(value: &str) -> Value {
         Value::Plain(value.into())
+    }
+
+    /// Review of #791: the core reads a stored preview provider `ext:<id>` with its own copy of this rule
+    /// (`torro_core::previews::valid_server_id`), because `torro-core` cannot reach `torro-ipc`. The two must
+    /// stay the same, or a list edited by hand lets through what the core would never install.
+    #[test]
+    fn the_core_judges_a_server_id_exactly_as_this_crate_does() {
+        let cases = [
+            "wordcraft",
+            "art-craft",
+            "a",
+            "a1",
+            "",
+            "1first",
+            "-first",
+            "Upper",
+            "under_score",
+            "dot.ted",
+            "ext:nested",
+            "with space",
+            &"a".repeat(MAX_ID_CHARS),
+            &"a".repeat(MAX_ID_CHARS + 1),
+        ];
+        for id in cases {
+            assert_eq!(
+                valid_id(id),
+                torro_core::previews::valid_server_id(id),
+                "{id:?} is judged differently by the two crates"
+            );
+        }
+        assert_eq!(MAX_ID_CHARS, torro_core::previews::MAX_SERVER_ID_CHARS);
     }
 
     /// Review of #302: `Debug` of a spec, and of every request and answer that holds one, shows no

@@ -169,7 +169,23 @@ pub async fn resolve(
             Err(err) => return Err(err),
         }
     };
-    Ok(card_of(link, file, reference, facts))
+    Ok(card_of(link, file, reference, facts).map(|card| pictured(card, &chat.previews())))
+}
+
+/// `card` with its picture only while the own server is a preview provider of the file's kind in `kinds` (issue
+/// #791, `torro_core::previews`): by its media type, else its extension, else `*`. Without, the card shows the
+/// symbol of its kind, and no window asks the server for a preview.
+fn pictured(card: LinkCard, kinds: &[torro_core::previews::KindProviders]) -> LinkCard {
+    if !card.image {
+        return card;
+    }
+    let (media_type, name) =
+        card.file.as_ref().map(|file| (file.content_type.as_str(), file.name.as_str())).unwrap_or_default();
+    // The own server is an own renderer: it pictures its files in the chat with people too.
+    let context = torro_core::previews::Context { people: true, tool_server: None };
+    let own = |provider: &str| provider == torro_core::previews::NEXTCLOUD;
+    let image = torro_core::previews::pick(kinds, media_type, name, context, own).is_some();
+    LinkCard { image, ..card }
 }
 
 /// What the server tells of the file of a share (its share info) or of a link by folder and name (`PROPFIND` on
@@ -439,6 +455,31 @@ mod tests {
     fn facts(id: u64, name: &str, size: u64, folder: bool) -> FileFacts {
         let mimetype = Some(if folder { "httpd/unix-directory" } else { "application/pdf" }.into());
         FileFacts { id: Some(id), name: name.into(), size: Some(size), mimetype, folder }
+    }
+
+    /// Issue #791: the own server pictures a file only while it is a preview provider of the file's kind; without,
+    /// the card shows the symbol and names no picture a window could ask for.
+    #[tokio::test]
+    async fn a_file_shows_the_servers_picture_only_while_the_server_is_its_kinds_provider() {
+        use torro_core::previews::{Change, apply, defaults};
+        let (chat, server) = service();
+        server.state().share_infos.insert("AbC123xyz".into(), facts(34, "Offer.pdf", 20480, false));
+        let link = format!("{SERVER}/s/AbC123xyz");
+        let share = FileLink::Share("AbC123xyz".into());
+        let mut kinds = defaults();
+        apply(
+            &mut kinds,
+            Change::Put { kind: "application/pdf".into(), provider: "ext:artcraft".into(), position: None },
+        )
+        .expect("put");
+        chat.set_previews(Arc::new(move || kinds.clone()));
+        let card = resolve(&chat, Reach::Suite, ACCOUNT, &link, &share).await.expect("asked").expect("a card");
+        assert!(!card.image, "only a server, which is never asked for a file of the own server");
+        let found = super::super::web::Resolved::found(Some(card), &LinkKind::NextcloudFile(share.clone()));
+        assert_eq!(found.picture, None);
+        chat.set_previews(Arc::new(defaults));
+        let card = resolve(&chat, Reach::Suite, ACCOUNT, &link, &share).await.expect("asked").expect("a card");
+        assert!(card.image, "every other kind from the own server");
     }
 
     /// Issue #924: a share the references know no file of gets name, size, type and its picture from the server's

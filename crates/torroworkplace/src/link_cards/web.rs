@@ -84,7 +84,10 @@ impl Resolved {
                     super::FileLink::Id(id) => Some(*id),
                     super::FileLink::Share(_) | super::FileLink::Files { .. } => None,
                 };
-                told.or(named).map(CardPicture::File)
+                // A card without a picture names none: a folder, or a kind the own server is no preview provider of
+                // (issue #791).
+                let pictured = card.as_ref().is_none_or(|card| card.image);
+                told.or(named).filter(|_| pictured).map(CardPicture::File)
             }
             _ => None,
         };

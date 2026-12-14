@@ -18,6 +18,7 @@ pub mod i18n;
 pub mod instance;
 pub mod maps;
 pub mod paths;
+pub mod previews;
 pub mod privacy;
 pub mod settings;
 pub mod shortcuts;

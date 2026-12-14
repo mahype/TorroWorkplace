@@ -212,6 +212,23 @@ impl Extensions {
         }
     }
 
+    /// The servers `reach` sees (issue #791, the preview providers); none when the store cannot be read. A server
+    /// switched off comes along: on the list it is a provider that cannot deliver right now, not one that is gone.
+    pub fn names(&self, reach: Reach<'_>) -> Vec<crate::previews::KnownServer> {
+        self.load()
+            .map(|all| {
+                all.into_iter()
+                    .filter(|stored| sees(reach, &stored.id))
+                    .map(|stored| crate::previews::KnownServer {
+                        id: stored.id,
+                        name: stored.name,
+                        enabled: stored.enabled,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// `extensions.get_extension`: the server `id` as [`Extensions::list`] shows it; `not-found` for an
     /// unknown id and for one the key has no level for.
     pub async fn get(&self, id: &str, reach: Reach<'_>) -> Response {
@@ -1335,7 +1352,8 @@ fn changed_meanwhile() -> Response {
 }
 
 /// Whether `reach` sees the server `id` at all: the app key every one, a client only one it has a level for.
-fn sees(reach: Reach<'_>, id: &str) -> bool {
+/// Says nothing about whether a server of that id is installed; `Extensions::names` and the rest ask the store.
+pub(crate) fn sees(reach: Reach<'_>, id: &str) -> bool {
     match reach {
         Reach::Suite => true,
         Reach::Client(rights) => rights.extension(id) != Level::NoAccess,

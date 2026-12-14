@@ -1642,7 +1642,9 @@ impl PimService {
             | Request::SetExtensionSecret { .. }
             | Request::SetExtensionFolder { .. }
             | Request::ReadExtensionLogs { .. }
-            | Request::RemoveExtension { .. } => return None,
+            | Request::RemoveExtension { .. }
+            | Request::ListPreviewProviders
+            | Request::SetPreviewProvider { .. } => return None,
             // No collection either: the web is outside the suite (issue #305).
             Request::WebSearch { .. } | Request::FetchPage { .. } | Request::ListSearchProviders => return None,
         };
@@ -1822,6 +1824,15 @@ impl PimService {
     pub async fn nextcloud_accounts(&self) -> Vec<String> {
         let state = self.state.read().await;
         state.accounts.iter().filter(|slot| slot.is_nextcloud()).map(|slot| slot.id().to_string()).collect()
+    }
+
+    /// Whether a Nextcloud server can be asked for a picture right now (issue #791, Sven's decision of
+    /// 2026-12-12): one of its accounts is connected and still holds its app password. Without the key nothing
+    /// is sent to the server ([`Slot::client`] is `None`), so its renderer cannot deliver. A chat account is no
+    /// condition: the picture comes over WebDAV, not over Talk.
+    pub async fn nextcloud_has_key(&self) -> bool {
+        let state = self.state.read().await;
+        state.accounts.iter().filter(|slot| slot.is_nextcloud()).any(|slot| !slot.connected.app_password.is_blank())
     }
 
     /// What the inbox's Nextcloud sources need to ask the server of account `id` over OCS (tasks
@@ -5119,6 +5130,21 @@ pub(crate) mod tests {
             checks: None,
             conflict: false,
         }
+    }
+
+    /// Issue #791, Sven's decision of 2026-12-12: the own Nextcloud server counts as a preview provider that can
+    /// deliver exactly while one of its accounts still holds its app password. Without an account, and with one
+    /// whose key is gone, nothing is sent to the server, so its renderer is skipped.
+    #[tokio::test]
+    async fn the_nextcloud_renderer_waits_for_an_app_password() {
+        let service = service();
+        assert!(!service.nextcloud_has_key().await, "no account, no key");
+        service.pretend_signed_in().await;
+        assert!(service.nextcloud_has_key().await, "signed in with its app password");
+        if let Some(slot) = service.state.write().await.accounts.first_mut() {
+            slot.connected.app_password = Secret::default();
+        }
+        assert!(!service.nextcloud_has_key().await, "the key is gone: it needs a new sign-in");
     }
 
     #[tokio::test]

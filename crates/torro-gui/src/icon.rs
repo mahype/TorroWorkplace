@@ -233,6 +233,11 @@ pub enum Icon {
     FileType,
     /// "Save as image" of a mail (issue #501): a picture.
     Image,
+    /// A file type without a preview provider (issue #791): a picture crossed out.
+    ImageOff,
+    /// A preview provider that is switched off (issue #791): switched off, not broken, so it carries no warning
+    /// colour.
+    PowerOff,
     /// "None" in the menu of a server's folder: no folder chosen (issue #303).
     FolderX,
     /// "Reply later" in the mail window (task E19.4): a pile of mail to answer.
@@ -423,6 +428,8 @@ impl Icon {
         Icon::Sheet,
         Icon::FileType,
         Icon::Image,
+        Icon::ImageOff,
+        Icon::PowerOff,
         Icon::FolderX,
         Icon::MessageSquareReply,
         Icon::Bookmark,
@@ -591,6 +598,8 @@ impl Icon {
             Icon::Sheet => include_bytes!("../assets/icons/sheet.svg"),
             Icon::FileType => include_bytes!("../assets/icons/file-type.svg"),
             Icon::Image => include_bytes!("../assets/icons/image.svg"),
+            Icon::ImageOff => include_bytes!("../assets/icons/image-off.svg"),
+            Icon::PowerOff => include_bytes!("../assets/icons/power-off.svg"),
             Icon::FolderX => include_bytes!("../assets/icons/folder-x.svg"),
             Icon::MessageSquareReply => include_bytes!("../assets/icons/message-square-reply.svg"),
             Icon::Bookmark => include_bytes!("../assets/icons/bookmark.svg"),
