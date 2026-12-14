@@ -265,6 +265,7 @@ pub struct Shell<'a, M> {
     side: Option<SideWidth<M>>,
     props_side: Option<PropsWidth<M>>,
     top: Option<TopRow<M>>,
+    interaction: Option<(Element<'a, M>, Option<f32>)>,
 }
 
 /// The width of the properties column the person drags ([`Shell::props_width`]).
@@ -315,6 +316,7 @@ pub fn shell<'a, M: 'a>(
         side: None,
         props_side: None,
         top: None,
+        interaction: None,
     }
 }
 
@@ -377,54 +379,101 @@ impl<'a, M: Clone + 'a> Shell<'a, M> {
         self.top = Some(top);
         self
     }
+
+    /// Draws the interaction rail (issue #899, [`widgets::interaction_rail`]) at the window's right
+    /// edge over its whole height, beside the top row too: the window gets the width the rail leaves.
+    /// With `over` the rail lies over the content with a shadow instead (E7: expanded where the
+    /// reading column would fall below 360), and the content keeps only `over` – the collapsed
+    /// rail's width – clear. `None` draws no rail.
+    pub fn interaction_rail(mut self, rail: Option<Element<'a, M>>, over: Option<f32>) -> Self {
+        self.interaction = rail.map(|rail| (rail, over));
+        self
+    }
 }
 
 impl<'a, M: Clone + 'a> From<Shell<'a, M>> for Element<'a, M> {
     fn from(shell: Shell<'a, M>) -> Self {
-        let Shell { class, sidebar, header, body, props, rail, drawer: on_dismiss, overlay, side, props_side, top } =
-            shell;
+        let Shell {
+            class,
+            sidebar,
+            header,
+            body,
+            props,
+            rail,
+            drawer: on_dismiss,
+            overlay,
+            side,
+            props_side,
+            top,
+            interaction,
+        } = shell;
         let props = Props { column: props, side: props_side };
         // With the top row the header lies in it, and the content starts with the body.
         let (header, top) = match top {
             Some(top) => (None, Some((top, header))),
             None => (Some(header_box(class, header)), None),
         };
-        let mut layers = Vec::new();
+        // The drawer's scrim covers the interaction rail at the window's edge too (review of #899):
+        // a click there closes the drawer, as a click anywhere beside it does.
+        let rail_dismiss = on_dismiss.clone().filter(|_| class != SizeClass::Wide);
         let rail = rail.filter(|_| matches!(class, SizeClass::Wide | SizeClass::Medium));
         // The top row's part over the sidebar: as wide as the expanded sidebar beside the content.
         let lead = (class == SizeClass::Wide && rail.is_none())
             .then(|| side.as_ref().map_or(size::sidebar(), |side| side.width));
-        if class == SizeClass::Wide {
+        // The window, and the drawer over it while it is open.
+        let (base, over) = if class == SizeClass::Wide {
             match rail {
                 Some(rail) => {
-                    layers.push(resizable(inset_window(rail, self::rail(), header, body, props, false), side, false));
+                    (resizable(inset_window(rail, self::rail(), header, body, props, false), side, false), None)
                 }
                 None => {
                     let width = side.as_ref().map_or(size::sidebar(), |side| side.width);
                     let dragging = side.as_ref().is_some_and(|side| side.dragging);
-                    layers.push(resizable(inset_window(sidebar, width, header, body, props, dragging), side, true));
+                    (resizable(inset_window(sidebar, width, header, body, props, dragging), side, true), None)
                 }
             }
         } else if let Some(rail) = rail {
-            layers.push(resizable(inset_window(rail, self::rail(), header, body, props, false), side, false));
-            if let Some(on_dismiss) = on_dismiss {
-                layers.push(drawer(sidebar, on_dismiss));
-            }
+            let base = resizable(inset_window(rail, self::rail(), header, body, props, false), side, false);
+            (base, on_dismiss.map(|on_dismiss| drawer(sidebar, on_dismiss)))
         } else {
             let window = container(column(header).push(container(body).width(Fill).height(Fill)))
                 .width(Fill)
                 .height(Fill)
                 .style(style::container::panel_flush);
-            layers.push(window.into());
-            if let Some(on_dismiss) = on_dismiss {
-                layers.push(drawer(sidebar, on_dismiss));
-            }
-        }
-        layers.extend(overlay);
-        let window = if layers.len() == 1 { layers.remove(0) } else { stack(layers).into() };
-        match top {
+            (window.into(), on_dismiss.map(|on_dismiss| drawer(sidebar, on_dismiss)))
+        };
+        // Always three layers – the window, the drawer, the overlay –, each in its place also while
+        // it is empty: were the window returned alone without a layer over it, a menu, a panel over
+        // the list or a floating button that comes or goes would move it in the widget tree, and
+        // Iced would build it anew – a text field typed into loses the keyboard (issue #1033).
+        let empty = || Element::from(blank());
+        let window: Element<'a, M> = stack![base, over.unwrap_or_else(empty), overlay.unwrap_or_else(empty)].into();
+        let window = match top {
             Some((top, header)) => with_top_row(window, top, header, class, lead),
             None => window,
+        };
+        let interaction = interaction.map(|(rail, over)| {
+            let rail: Element<'a, M> = match rail_dismiss {
+                Some(dismiss) => {
+                    let catcher =
+                        mouse_area(container(blank().width(Fill).height(Fill)).style(scrim)).on_press(dismiss);
+                    stack![rail, opaque(catcher)].into()
+                }
+                None => rail,
+            };
+            (rail, over)
+        });
+        match interaction {
+            None => window,
+            Some((rail, None)) => row![window, rail].width(Fill).height(Fill).into(),
+            Some((rail, Some(room))) => {
+                let rail = container(rail).height(Fill).style(|t: &iced::Theme| container::Style {
+                    shadow: palette(t).shadow,
+                    ..container::Style::default()
+                });
+                let over = container(rail).width(Fill).height(Fill).align_right(Fill);
+                stack![row![window, blank().width(room)].width(Fill).height(Fill), over].into()
+            }
         }
     }
 }
@@ -699,6 +748,12 @@ pub fn below_titlebar(size: Size, zoom: f32) -> Size {
 /// lights' centre line ([`LIGHTS`] on macOS), so the lights sit in its middle. The same on every
 /// system, so the windows of the suite look alike.
 const TOP_ROW: f32 = 40.0;
+
+/// How high the window's top row stands at `zoom`, its line included ([`TOP_ROW`] points): what the
+/// head of the interaction rail beside it takes, so both lines run level (issue #899).
+pub fn top_row_height(zoom: f32) -> f32 {
+    TOP_ROW / zoom
+}
 
 /// Where the top row's own pieces start on macOS, in points from the left edge: the traffic lights
 /// end a light's radius after the third centre ([`LIGHTS`] + 2 × [`LIGHTS_PITCH`]), and half a pitch
@@ -2496,6 +2551,69 @@ mod tests {
             ));
             let _: Element<'_, Msg> =
                 shell(class, side, header, blank(), props).drawer(true, Msg::Close).overlay(layer).into();
+        }
+    }
+
+    /// Whether the text field `id` holds the keyboard.
+    struct Focused(&'static str, bool);
+
+    impl iced::advanced::widget::Operation for Focused {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+
+        fn focusable(
+            &mut self,
+            id: Option<&iced::widget::Id>,
+            _bounds: iced::Rectangle,
+            state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if id == Some(&iced::widget::Id::new(self.0)) && state.is_focused() {
+                self.1 = true;
+            }
+        }
+    }
+
+    /// Issue #1033: a text field in the body keeps the keyboard while the drawer and a layer over the
+    /// window come and go, in every class with a drawer, with the rail and without – the window stays in
+    /// its place in the widget tree.
+    #[test]
+    fn the_body_keeps_its_state_while_the_drawer_and_layers_come_and_go() {
+        use iced_test::runtime::{UserInterface, user_interface};
+        let _one = one_simulator();
+        const FIELD: &str = "shell-field";
+        let mut renderer = iced::futures::executor::block_on(
+            <iced::Renderer as iced::advanced::renderer::Headless>::new(iced::Font::DEFAULT, iced::Pixels(16.0), None),
+        )
+        .expect("a renderer without a window");
+        let cases = [
+            (SizeClass::Wide, Size::new(1400.0, 900.0), false),
+            (SizeClass::Wide, Size::new(1400.0, 900.0), true),
+            (SizeClass::Medium, Size::new(800.0, 600.0), false),
+            (SizeClass::Medium, Size::new(800.0, 600.0), true),
+            (SizeClass::Narrow, Size::new(480.0, 800.0), false),
+        ];
+        for (class, size, with_rail) in cases {
+            let build = |drawer: bool, layer: bool| -> Element<'static, Msg> {
+                let side = sidebar(sidebar_tools(SidebarMode::Expanded, true, Msg::Switcher), vec![], vec![]);
+                let rail =
+                    with_rail.then(|| sidebar(sidebar_tools(SidebarMode::Rail, true, Msg::Switcher), vec![], vec![]));
+                let header = header_bar([sidebar_toggle(Msg::Close)], header_title(None, "Mail", None), []);
+                let field = iced::widget::text_input("Search", "bud").id(FIELD).on_input(|_| Msg::Close);
+                let layer = layer.then(|| blank().width(Fill).height(Fill).into());
+                shell(class, side, header, field, None).rail(rail).drawer(drawer, Msg::Close).overlay(layer).into()
+            };
+            let mut ui =
+                UserInterface::build(build(false, false), size, user_interface::Cache::default(), &mut renderer);
+            ui.operate(&renderer, &mut iced::advanced::widget::operation::focusable::focus(FIELD.into()));
+            let mut cache = ui.into_cache();
+            for (drawer, layer) in [(false, true), (true, true), (true, false), (false, false), (false, true)] {
+                let mut ui = UserInterface::build(build(drawer, layer), size, cache, &mut renderer);
+                let mut focused = Focused(FIELD, false);
+                ui.operate(&renderer, &mut focused);
+                assert!(focused.1, "{class:?} rail {with_rail}: drawer {drawer}, layer {layer}");
+                cache = ui.into_cache();
+            }
         }
     }
 }

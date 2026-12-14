@@ -4294,6 +4294,14 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ),
     ("The AI server sent an answer that is not JSON.", "Der KI-Server hat eine Antwort geschickt, die kein JSON ist."),
     ("The AI server's answer could not be shown.", "Die Antwort des KI-Servers kann nicht angezeigt werden."),
+    (
+        "The AI service cannot be reached right now (HTTP {status}). Try again later.",
+        "Der KI-Dienst ist gerade nicht erreichbar (HTTP {status}). Versuche es später erneut.",
+    ),
+    (
+        "The AI service did not answer in time (HTTP {status}). Try again later.",
+        "Der KI-Dienst hat nicht rechtzeitig geantwortet (HTTP {status}). Versuche es später erneut.",
+    ),
     ("The address of its OpenAI-compatible API.", "Die Adresse seiner OpenAI-kompatiblen API."),
     ("The answer has no message.", "Die Antwort enthält keine Nachricht."),
     ("The answer has no model list.", "Die Antwort enthält keine Modellliste."),
@@ -10588,4 +10596,16 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ),
     ("Your Nextcloud server", "Dein Nextcloud-Server"),
     ("{n} file types", "{n} Dateitypen"),
+    // The interaction rail (issue #899, `torro_gui::widgets::interaction_rail`).
+    ("Because of the window height ({n})", "Wegen der Fensterhöhe hier ({n})"),
+    ("Rarely used", "Selten gebraucht"),
+    ("In other apps", "In anderen Apps"),
+    ("AI assistant", "KI-Assistent"),
+    ("Close AI assistant", "KI-Assistent schließen"),
+    ("Fetch", "Abrufen"),
+    ("This mail", "Diese Mail"),
+    // A mail's state in "Mark ▸" (issue #899, E11), not the verb "Read".
+    ("state|Read", "Gelesen"),
+    ("Nothing more for this view", "Nichts weiter für diese Ansicht"),
+    ("More – scroll", "Weitere – scrollen"),
 ];
