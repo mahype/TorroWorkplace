@@ -1675,6 +1675,8 @@ mod tests {
             &[("input", &long)],
         );
         assert_eq!(kind_problem(long, &data.previews), Some(said));
+        // 16 after the dot is what the sentence allows, so the dialog takes it.
+        assert_eq!(kind_problem(".abcdefghijklmnop", &data.previews), None, "16 after the dot");
         // Without its dot the person's own words stand in the sentence, not the dot the dialog adds.
         let said = trf(
             "“{input}” is not a valid extension. Extensions have at most 16 characters, only a–z and 0–9, such as .heic.",
