@@ -174,8 +174,8 @@ impl Cascade {
         let level = level.max(1);
         self.open.truncate(level - 1);
         self.pending = None;
-        for deeper in level..=CASCADE_DEPTH {
-            self.cursor[deeper] = None;
+        for deeper in self.cursor.iter_mut().skip(level) {
+            *deeper = None;
         }
     }
 
@@ -331,8 +331,8 @@ impl Cascade {
     /// the keyboard cursor of the new level at `cursor`.
     fn open_at(&mut self, path: Vec<usize>, cursor: Option<usize>) -> CascadeChange {
         let level = path.len();
-        for deeper in level..=CASCADE_DEPTH {
-            self.cursor[deeper] = None;
+        for deeper in self.cursor.iter_mut().skip(level) {
+            *deeper = None;
         }
         self.cursor[level] = cursor;
         self.open = path.clone();

@@ -21,6 +21,10 @@ use crate::i18n::{tr, trf};
 /// The longest server text an error keeps: enough for "model 'x' not found", never a whole page.
 const MAX_MESSAGE: usize = 300;
 
+/// How much of a body [`looks_like_html`] reads: enough for the longest tag it knows plus the
+/// space of `<!DOCTYPE html>`, and short enough that a huge page costs nothing to check.
+const MARKUP_PEEK: usize = 16;
+
 /// The body of `POST <base>/chat/completions` for `request`: model, messages, the tools as
 /// `function` tools (left out when there are none), `max_tokens` when set, and `stream`.
 pub fn chat_body(request: &ChatRequest, stream: bool) -> Value {
@@ -497,9 +501,11 @@ pub fn ollama_runs_elsewhere(id: &str, tags: Option<&HashMap<String, bool>>) -> 
 /// The error of an answer with HTTP `status` and `body`: 401 and 403 are [`AiError::Auth`] (never
 /// with the server's words), 404 [`AiError::NotFound`], 402, 429 and 529 [`AiError::Busy`], everything
 /// else [`AiError::Server`] with the server's message on one line. The message is read from
-/// `{"error": {"message": …}}`, `{"error": "…"}` or `{"message": …}`, else the body as text. It is
-/// whole: always pass the result through [`scrub`], which checks it for the key and then shortens
-/// it to [`MAX_MESSAGE`] characters.
+/// `{"error": {"message": …}}`, `{"error": "…"}` or `{"message": …}`, else the body as text –
+/// except an HTML error page, which a gateway in front of the server sends instead of JSON (issue
+/// #1051): it carries no message a person could use, so it is dropped and the error keeps its
+/// status alone. The message is whole: always pass the result through [`scrub`], which checks it
+/// for the key and then shortens it to [`MAX_MESSAGE`] characters.
 ///
 /// Reads no field that belongs to one protocol, so [`super::anthropic`] uses it as well: its error
 /// bodies are `{"type": "error", "error": {"type": …, "message": …}}`.
@@ -563,7 +569,8 @@ fn shortened(message: String) -> String {
     }
 }
 
-/// The server's message in an error body, on one line, whole ([`scrub`] shortens it).
+/// The server's message in an error body, on one line, whole ([`scrub`] shortens it). An HTML
+/// error page says nothing a person can use, so it yields no message ([`looks_like_html`]).
 fn message_of(body: &[u8]) -> String {
     let text = match serde_json::from_slice::<Value>(body) {
         Ok(json) => [json.pointer("/error/message"), json.get("error"), json.get("message"), json.get("detail")]
@@ -572,9 +579,26 @@ fn message_of(body: &[u8]) -> String {
             .find_map(Value::as_str)
             .map(str::to_string)
             .unwrap_or_default(),
-        Err(_) => String::from_utf8_lossy(body).into_owned(),
+        Err(_) => {
+            let text = String::from_utf8_lossy(body);
+            if looks_like_html(&text) {
+                return String::new();
+            }
+            text.into_owned()
+        }
     };
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `body` is an HTML page rather than a message: what a gateway answers with when the
+/// server behind it is gone or too slow (issue #1051). Looks at the first tag only, in any case
+/// and after a byte order mark or blank lines, because the page's text ("504 Gateway Time-out",
+/// a provider's logo, a request id) is markup from a machine the account never addressed and
+/// must reach neither the screen nor the log.
+fn looks_like_html(body: &str) -> bool {
+    let start = body.trim_start_matches('\u{feff}').trim_start();
+    let head: String = start.chars().take(MARKUP_PEEK).collect::<String>().to_ascii_lowercase();
+    ["<!doctype html", "<html", "<head", "<body"].iter().any(|tag| head.starts_with(tag))
 }
 
 fn text_of(value: Option<&Value>) -> Option<String> {
@@ -976,6 +1000,48 @@ mod tests {
             panic!("server")
         };
         assert_eq!(message.chars().count(), MAX_MESSAGE + 1, "cut with an ellipsis");
+    }
+
+    /// A gateway in front of the server answers with an HTML page (issue #1051). None of it may
+    /// become the message: the error keeps its status, and `AiError`'s `Display` turns that into a
+    /// sentence a person can act on.
+    #[test]
+    fn an_html_error_page_is_no_message() {
+        let page = b"<!DOCTYPE html>\n<html><head><title>504 Gateway Time-out</title></head>\n            <body><center><h1>504 Gateway Time-out</h1></center><hr><center>nginx</center></body></html>";
+        assert_eq!(error_of(504, page), AiError::Server { status: 504, message: String::new() });
+        for body in [
+            &b"<html lang=\"en\"><body>502 Bad Gateway</body></html>"[..],
+            b"\n\n  <!doctype HTML><body>503</body>",
+            b"\xef\xbb\xbf<!DOCTYPE html><body>oops</body>",
+            b"<HEAD><title>Error</title></HEAD>",
+            b"<body>Service Unavailable</body>",
+        ] {
+            assert_eq!(
+                error_of(502, body),
+                AiError::Server { status: 502, message: String::new() },
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        // A plain text body is still a message, and so is JSON that merely mentions markup.
+        assert_eq!(
+            error_of(502, b"upstream connect error"),
+            AiError::Server { status: 502, message: "upstream connect error".into() }
+        );
+        assert_eq!(
+            error_of(500, br#"{"error":{"message":"template <html> is broken"}}"#),
+            AiError::Server { status: 500, message: "template <html> is broken".into() }
+        );
+        // An XML answer is no HTML page: whatever it says is the server's own and stays.
+        assert_eq!(
+            error_of(500, b"<?xml version=\"1.0\"?><Error>NoSuchBucket</Error>"),
+            AiError::Server { status: 500, message: "<?xml version=\"1.0\"?><Error>NoSuchBucket</Error>".into() }
+        );
+        // 404 counts the page as no message too, so the address is what the sentence names.
+        assert_eq!(
+            error_of(404, b"<html><body>404</body></html>"),
+            AiError::NotFound(tr("The AI server knows no such address or model. Check the address.").into())
+        );
     }
 
     #[test]

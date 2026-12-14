@@ -1157,6 +1157,17 @@ impl fmt::Display for AiError {
             | AiError::Busy(message)
             | AiError::Invalid(message)
             | AiError::Format(message) => f.write_str(message),
+            // A gateway in front of the server answers these without a message of its own, as an
+            // HTML page the error drops (issue #1051). The status stays in the sentence: it is
+            // what tells a reader, and a support thread, which hop gave up.
+            AiError::Server { status: status @ 504, message } if message.is_empty() => f.write_str(&trf(
+                "The AI service did not answer in time (HTTP {status}). Try again later.",
+                &[("status", status)],
+            )),
+            AiError::Server { status: status @ (502 | 503), message } if message.is_empty() => f.write_str(&trf(
+                "The AI service cannot be reached right now (HTTP {status}). Try again later.",
+                &[("status", status)],
+            )),
             AiError::Server { status, message } if message.is_empty() => {
                 f.write_str(&trf("The AI server answered with HTTP {status}.", &[("status", status)]))
             }
@@ -1733,5 +1744,38 @@ mod tests {
         assert_eq!(AiError::Auth.code(), "auth");
         let server = AiError::Server { status: 500, message: String::new() };
         assert_eq!(server.to_string(), trf("The AI server answered with HTTP {status}.", &[("status", &500)]));
+    }
+
+    /// A gateway's HTML page leaves the error without a message (`openai::error_of`, issue #1051);
+    /// what a person then reads says what happened and keeps the status.
+    #[test]
+    fn a_gateway_that_gave_up_says_so_with_its_status() {
+        let timed_out = AiError::Server { status: 504, message: String::new() };
+        assert_eq!(
+            timed_out.to_string(),
+            trf("The AI service did not answer in time (HTTP {status}). Try again later.", &[("status", &504)])
+        );
+        for status in [502u16, 503] {
+            let unreachable = AiError::Server { status, message: String::new() };
+            assert_eq!(
+                unreachable.to_string(),
+                trf(
+                    "The AI service cannot be reached right now (HTTP {status}). Try again later.",
+                    &[("status", &status)]
+                ),
+                "HTTP {status}"
+            );
+            assert!(unreachable.to_string().contains("50"), "the status stays in the sentence");
+        }
+        // The server's own words win where it sent any: only the empty message is ours to fill.
+        let spoken = AiError::Server { status: 504, message: "upstream pool exhausted".into() };
+        assert_eq!(
+            spoken.to_string(),
+            trf(
+                "The AI server answered with HTTP {status}: {message}",
+                &[("status", &504), ("message", &"upstream pool exhausted")]
+            )
+        );
+        assert_eq!(timed_out.code(), "error", "an error either way");
     }
 }

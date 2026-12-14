@@ -4294,6 +4294,14 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ),
     ("The AI server sent an answer that is not JSON.", "Der KI-Server hat eine Antwort geschickt, die kein JSON ist."),
     ("The AI server's answer could not be shown.", "Die Antwort des KI-Servers kann nicht angezeigt werden."),
+    (
+        "The AI service cannot be reached right now (HTTP {status}). Try again later.",
+        "Der KI-Dienst ist gerade nicht erreichbar (HTTP {status}). Versuche es später erneut.",
+    ),
+    (
+        "The AI service did not answer in time (HTTP {status}). Try again later.",
+        "Der KI-Dienst hat nicht rechtzeitig geantwortet (HTTP {status}). Versuche es später erneut.",
+    ),
     ("The address of its OpenAI-compatible API.", "Die Adresse seiner OpenAI-kompatiblen API."),
     ("The answer has no message.", "Die Antwort enthält keine Nachricht."),
     ("The answer has no model list.", "Die Antwort enthält keine Modellliste."),
