@@ -84,7 +84,7 @@ use std::time::{Duration, Instant};
 use iced::theme::Mode;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, responsive, row, rule, scrollable, stack, svg};
-use iced::{Alignment, Element, Fill, Padding, Size, Subscription, Task, Theme};
+use iced::{Alignment, Element, Fill, Length, Padding, Size, Subscription, Task, Theme};
 use torro_core::AppId;
 use torro_core::design::{Part, Selection};
 use torro_core::i18n::tr;
@@ -728,9 +728,10 @@ impl Ui {
                 ui.setup = Some(setup::State::new(step, &ui.data.settings));
             }
         }
-        if let Some(open) = open {
-            ui.open(open);
-        }
+        let jump = match open {
+            Some(open) => ui.open(open),
+            None => Task::none(),
+        };
         // `--section assistant` and `--section bot:<id>` bring the assistant's window to the front
         // once the core answers (task S.35); the demo starts nothing.
         ui.target = ui.launch.client.clone().filter(|_| !demo);
@@ -784,12 +785,15 @@ impl Ui {
             import,
             hooks,
             slots,
+            jump,
         ]);
         (ui, task)
     }
 
-    /// Goes to the state `--open` asks for, the way a click would: through the pages' messages.
-    fn open(&mut self, open: Open) {
+    /// Goes to the state `--open` asks for, the way a click would: through the pages' messages. Their tasks are
+    /// dropped, so a picture shows no focus or request of a message; only the jump of "Go to" comes back, which the
+    /// state is about (issue #1054).
+    fn open(&mut self, open: Open) -> Task<Message> {
         let first_account = accounts::listed(&self.data.accounts).next().map(|account| account.id.clone());
         let first_template = self.data.templates.first().map(|template| template.id.clone());
         let messages = match open {
@@ -1413,6 +1417,10 @@ impl Ui {
         };
         for message in messages {
             let _ = self.update(message);
+        }
+        match open {
+            Open::FilePreviewsGoTo => self.perform(Action::ScrollTo(connections::previews::group_id(".heic"))),
+            _ => Task::none(),
         }
     }
 
@@ -2588,15 +2596,25 @@ impl Ui {
             // after it leave.
             (HeadForm::MenuThenPage, Some((name, back))) => {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
-                let mut title = row![
-                    widgets::path_menu_fit(nav, Some(section.icon()), section.label().to_string(), menu),
-                    path_chevron(),
-                ];
-                if let Some((step, up)) = parent {
-                    title = title.push(widgets::path_step(step, Some(up))).push(path_chevron());
-                }
-                let title = title.push(page_name(name)).spacing(space::xs()).align_y(Alignment::Center);
-                (vec![arrow], title.into())
+                let nav = nav.clone();
+                let title = responsive(move |room| {
+                    // The step between goes first when the section's menu would keep no letter of its name.
+                    let parent = parent.clone().filter(|(step, _)| medium_path_fits(section, step, &name, room.width));
+                    let label = section.label().to_string();
+                    // The menu takes what the steps after it leave, at most its whole name: set here, since the
+                    // header measures the steps anyway.
+                    let rest = medium_path_rest(parent.as_ref().map(|(step, _)| step.as_str()), &name);
+                    let width = (room.width - rest).clamp(0.0, widgets::path_menu_width(true, &label));
+                    let fit = widgets::path_menu_fit(&nav, Some(section.icon()), label, menu.clone());
+                    let mut title = row![container(fit).width(width), path_chevron()];
+                    if let Some((step, up)) = parent {
+                        title = title.push(widgets::path_step(step, Some(up))).push(path_chevron());
+                    }
+                    title.push(page_name(name.clone())).spacing(space::xs()).align_y(Alignment::Center).into()
+                })
+                .height(Length::Shrink);
+                // Nearly all of the header's free room, as a path's last step takes it ([`widgets::path_here`]).
+                (vec![arrow], container(title).width(Length::FillPortion(1000)).into())
             }
             // Narrow: the page alone, without the section's icon, so its name keeps its room (issue #1054).
             (HeadForm::MenuOfPage, Some((name, back))) => {
@@ -2764,6 +2782,26 @@ fn crumb<'a>(section: Section, parent: Option<(String, Message)>, name: String, 
         path = path.push(widgets::path_step(step, Some(up))).push(path_chevron());
     }
     path.push(widgets::path_here(name)).spacing(space::xs()).align_y(Alignment::Center).into()
+}
+
+/// Whether a medium path with the step `parent` between section and page leaves the section's menu room for the
+/// start of its name in `room` (issue #1054): the menu's icon, chevron and padding, and about three letters with "…".
+/// Else the step goes, as the arrow and the page's name lead back as well.
+fn medium_path_fits(section: Section, parent: &str, page: &str, room: f32) -> bool {
+    let start: String = section.label().chars().take(3).collect();
+    let menu = widgets::path_menu_frame(true) + typo::text_width(&format!("{start}…"), typo::body());
+    menu + medium_path_rest(Some(parent), page) <= room
+}
+
+/// The width of a medium path after the section's menu: its chevrons, the step `parent` when there is one, the
+/// page's name ([`page_name`]) and the gaps between them.
+fn medium_path_rest(parent: Option<&str>, page: &str) -> f32 {
+    let step = |words: &str, level| typo::text_width(words, level) + 2.0 * space::xs();
+    let page = step(page, typo::body_strong()).ceil();
+    match parent {
+        Some(parent) => 2.0 * icon::SIZE_SM + 4.0 * space::xs() + step(parent, typo::body()).ceil() + page,
+        None => icon::SIZE_SM + 2.0 * space::xs() + page,
+    }
 }
 
 /// The page's name as the last step of a medium path: whole, in `BODY_STRONG`, with the room of a path step at

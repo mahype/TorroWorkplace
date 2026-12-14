@@ -3437,11 +3437,9 @@ pub fn path_menu_fit<'a, M: Clone + 'a>(
     on_press: M,
 ) -> Element<'a, M> {
     let anchor = anchor.clone();
-    let icon_room = if icon.is_some() { icon::SIZE_SM + ICON_GAP } else { 0.0 };
-    let pad = style::button_padding();
-    let fixed = pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM;
+    let fixed = path_menu_frame(icon.is_some());
     // As wide as the whole label wants, so the row gives the room to the steps after it first.
-    let natural = fixed + typo::text_width(&label, typo::body()).min(PATH_MENU_ROOM);
+    let natural = path_menu_width(icon.is_some(), &label);
     let fit = responsive(move |room| {
         let shown = typo::ellipsize(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
         let cut = shown != label;
@@ -3449,7 +3447,20 @@ pub fn path_menu_fit<'a, M: Clone + 'a>(
         if cut { with_tooltip(b, label.clone()) } else { b }
     })
     .height(Length::Shrink);
-    container(fit).width(Length::FillPortion(PATH_PORTION)).max_width(natural.ceil()).into()
+    container(fit).width(Length::FillPortion(PATH_PORTION)).max_width(natural).into()
+}
+
+/// What a [`path_menu_fit`] needs besides its label: padding, the icon (with `icon`) and the chevron with their gaps.
+pub fn path_menu_frame(icon: bool) -> f32 {
+    let icon_room = if icon { icon::SIZE_SM + ICON_GAP } else { 0.0 };
+    let pad = style::button_padding();
+    pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM
+}
+
+/// How wide a [`path_menu_fit`] is with its whole `label` (at most [`PATH_MENU_ROOM`] of it): a header that sets its
+/// width itself gives it at most this.
+pub fn path_menu_width(icon: bool, label: &str) -> f32 {
+    (path_menu_frame(icon) + typo::text_width(label, typo::body()).min(PATH_MENU_ROOM)).ceil()
 }
 
 /// The inner padding of a text button ([`text_button`]) at its right: how far its word stands from its edge, the

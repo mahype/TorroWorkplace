@@ -967,11 +967,16 @@ fn add_row<'a>(state: &'a State, data: &'a Data, entry: &'a PreviewKind) -> Elem
     }
 }
 
-/// `row` with the 2-px focus ring laid over its edge, so the row keeps its size: where "Go to {type}" sent the
-/// focus (issue #1054).
+/// `row`, the last of its group, with the 2-px focus ring laid over its edge, so the row keeps its size: where
+/// "Go to {type}" sent the focus (issue #1054).
 fn focus_ring<'a>(row: Element<'a, super::Message>) -> Element<'a, super::Message> {
     let ring = container(Space::new()).width(Fill).height(Fill).style(|t: &Theme| container::Style {
-        border: iced::Border { color: palette(t).focus_ring, width: style::FOCUS_RING_WIDTH, radius: 0.0.into() },
+        // The row is the group's last: its lower corners follow the group's.
+        border: iced::Border {
+            color: palette(t).focus_ring,
+            width: style::FOCUS_RING_WIDTH,
+            radius: iced::border::Radius::default().bottom(torro_gui::theme::radius::md()),
+        },
         ..container::Style::default()
     });
     stack![row, ring].into()
