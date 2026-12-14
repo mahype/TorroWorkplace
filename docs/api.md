@@ -1525,6 +1525,18 @@ Diese Liste ist abschließend. Alles andere muss es auf allen drei Wegen geben.
     entscheidet, wer welche Dateien zu sehen bekommt; ein Agent könnte sich sonst selbst zum Anbieter für fremde
     Dateien machen (wie die Freigaben in Punkt 3). Entschieden von Sven am 2026-11-25.
 
+    Zwei Festlegungen dazu, entschieden von Sven am 2026-12-12:
+    - **Die Liste hängt am Bereich `extensions`, nicht an `settings`.** Wer `extensions.list_preview_providers`
+      nicht rufen darf, bekommt in `settings.get_settings` unter `preview_providers` gar keine Liste mehr
+      (`None`), nicht nur eine ohne einzelne Server. Geprüft wird der ganze Befehl, also zählen auch eine zu
+      niedrige Stufe und ein Befehl, den ein Mensch in `denied` abgeschaltet hat.
+    - **`missing` des eigenen Renderers verrät den Stand des Nextcloud-App-Schlüssels.** Der eigene
+      Nextcloud-Server gilt genau dann als nicht lieferfähig, wenn kein Konto seinen App-Schlüssel hält. Jeder
+      Leser in `extensions` liest daran ab, ob eine Nextcloud-Anmeldung steht. Bewusst in Kauf genommen: Ohne
+      diese Angabe stünde ein Anbieter in der Liste, der nichts zeichnet, und niemand könnte den Grund sehen. Ein
+      Konto, seine Adresse, sein Anmeldename und der Schlüssel selbst bleiben draußen
+      ([inhaltskarten.md](inhaltskarten.md), „Wann ein Anbieter nicht liefern kann“).
+
 Allgemein gilt: Jeder Befehl mit `Mcp::Never` ist nur mit dem App-Schlüssel erlaubt. `Rights::allows`
 setzt das durch (seit G.1), auch ein Script-Schlüssel mit Admin-Rechten bekommt `forbidden`.
 

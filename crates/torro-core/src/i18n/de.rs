@@ -10548,7 +10548,10 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ("MCP servers that deliver previews", "MCP-Server, die Vorschauen liefern"),
     ("MP4 video", "MP4-Video"),
     ("Name a provider to enter.", "Nenne einen Anbieter, der eingetragen werden soll."),
-    ("No Nextcloud account, so it is skipped", "Kein Nextcloud-Konto, darum wird er übersprungen"),
+    (
+        "No Nextcloud account is signed in, so it is skipped",
+        "Kein Nextcloud-Konto ist angemeldet, darum wird er übersprungen",
+    ),
     ("No provider", "Kein Anbieter"),
     ("Not installed any more, so it is skipped", "Nicht mehr installiert, darum wird er übersprungen"),
     ("PDF document", "PDF-Dokument"),

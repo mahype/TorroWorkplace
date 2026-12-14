@@ -443,8 +443,9 @@ fn delivers(provider: &PreviewProvider) -> bool {
     !provider.missing
 }
 
-/// The core answered a change of this page. A step of an "Undo" of a kind goes on with the next; a refusal shows above
-/// the page (or in the dialog that waits for it) and drops the row "Removed" of a removal that did not happen.
+/// The core answered a change of this page. A step of an "Undo" of a kind goes on with the next, refused or not; a
+/// refusal of the last step shows above the page (or in the dialog that waits for it) and drops the row "Removed" of
+/// a removal that did not happen.
 pub fn answered(state: &mut State, asked: Asked, result: &Result<Response, String>) -> Action {
     let refused = match result {
         Ok(Response::Error { code, message }) => Some((Some(code.as_str()), message.clone())),
@@ -452,12 +453,22 @@ pub fn answered(state: &mut State, asked: Asked, result: &Result<Response, Strin
         Err(message) => Some((None, message.clone())),
     };
     let Asked { change, mut then, dialog } = asked;
-    let Some((code, why)) = refused else {
-        if !then.is_empty() {
-            let next = then.remove(0);
-            let request = next.request();
-            return Action::AskConnections(super::Asked::Previews(Asked { change: next, then, dialog }), request);
+    // A chain walks on although a step was refused (review (4) of #791): "Undo" of a whole kind puts its providers
+    // back one by one, and a server that is gone answers `not-found`, while the others still belong back. Stopping
+    // there left the kind half filled and took its row "Removed · Undo" with it, because the kind was on the list
+    // again – so a second try was impossible. What went wrong is kept and said once the chain is through; the first
+    // refusal stands, since the ones after it usually follow from it.
+    if !then.is_empty() {
+        if let Some((code, why)) = &refused
+            && state.problem.is_none()
+        {
+            state.problem = Some(said_above(refusal(*code, &change), why));
         }
+        let next = then.remove(0);
+        let request = next.request();
+        return Action::AskConnections(super::Asked::Previews(Asked { change: next, then, dialog }), request);
+    }
+    let Some((code, why)) = refused else {
         (state.busy, state.adding) = (false, None);
         if dialog {
             state.dialog = None;
@@ -472,12 +483,20 @@ pub fn answered(state: &mut State, asked: Asked, result: &Result<Response, Strin
         return Action::None;
     }
     state.removed.retain(|removed| !removed.is_of(&change));
-    state.problem = Some(match what {
+    // A single change cleared the line when it was sent ([`send`]), so this writes it; in a chain the first
+    // refusal stands and the ones after it stay quiet.
+    state.problem.get_or_insert_with(|| said_above(what, &why));
+    Action::None
+}
+
+/// A refusal as the line above the page reads it: what it means for a person, else the core's own words behind
+/// "It could not be saved."
+fn said_above(what: Option<&'static str>, why: &str) -> String {
+    match what {
         Some(what) => what.to_string(),
         None if why.is_empty() => tr("It could not be saved.").to_string(),
         None => format!("{} {why}", tr("It could not be saved.")),
-    });
-    Action::None
+    }
 }
 
 /// What a refusal of `change` with the core's `code` means for a person; `None` when only the core's words tell.
@@ -858,7 +877,7 @@ fn provider_detail(provider: &PreviewProvider) -> String {
     let text = match (provider.id.as_str(), provider.missing) {
         (torro_core::previews::CORE, _) => tr("Built into Torro"),
         (NEXTCLOUD, false) => tr("Your Nextcloud server"),
-        (NEXTCLOUD, true) => tr("No Nextcloud account, so it is skipped"),
+        (NEXTCLOUD, true) => tr("No Nextcloud account is signed in, so it is skipped"),
         (_, false) => tr("MCP server · Only files from its own tools, in the assistant and bots"),
         (_, true) if provider.off => tr("Switched off, so it is skipped"),
         (_, true) => tr("Not installed any more, so it is skipped"),
@@ -1078,6 +1097,53 @@ mod tests {
 
     fn ok() -> Result<Response, String> {
         Ok(Response::Ok)
+    }
+
+    /// Review (4) of #791: a step of an "Undo" that the core refuses does not end the chain. The demo's `.acproj`
+    /// holds `ext:artcraft`, which is not installed any more, so putting it back answers `not-found`; the providers
+    /// after it still belong back, the row "Removed · Undo" stays until the chain is through, and the page says once
+    /// what did not work.
+    #[test]
+    fn a_refused_step_of_an_undo_does_not_end_it() {
+        let data = data();
+        let mut state = State::default();
+        let (sent, _) = asked(update(&mut state, Message::RemoveKind(".acproj".into()), &data));
+        let _ = answered(&mut state, sent, &ok());
+        assert_eq!(state.removed.len(), 1, "the kind waits with its Undo");
+
+        let (mut step, request) = asked(update(&mut state, Message::Undo(0), &data));
+        let gone = Ok(Response::Error { code: "not-found".into(), message: "no such server".into() });
+        let mut sent = vec![request];
+        loop {
+            // Only `ext:artcraft` is refused; it is the second of the three steps.
+            let answer = match sent.last() == Some(&put(".acproj", "ext:artcraft", Some(1))) {
+                true => gone.clone(),
+                false => ok(),
+            };
+            match answered(&mut state, step, &answer) {
+                Action::AskConnections(super::super::Asked::Previews(next), request) => {
+                    sent.push(request);
+                    step = next;
+                }
+                other => {
+                    assert!(matches!(other, Action::None), "{other:?}");
+                    break;
+                }
+            }
+            assert_eq!(state.removed.len(), 1, "the row stays while the chain runs");
+        }
+        assert_eq!(
+            sent,
+            [
+                put(".acproj", "nextcloud", Some(0)),
+                put(".acproj", "ext:artcraft", Some(1)),
+                put(".acproj", "ext:gridcraft", Some(2))
+            ],
+            "the refused step did not stop the one after it"
+        );
+        assert!(!state.busy);
+        assert_eq!(state.problem.as_deref(), Some(tr("This MCP server isn't installed any more.")), "said once");
+        assert_eq!(state.removed.len(), 1, "and the Undo is still there for a second try");
     }
 
     #[test]

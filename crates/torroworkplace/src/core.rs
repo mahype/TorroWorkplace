@@ -17,7 +17,7 @@ use torro_core::AppId;
 use torro_core::account::AccountKind;
 use torro_core::i18n::{tr, trf};
 use torro_core::settings::ListOrderEntry;
-use torro_ipc::api::{Access, Area, Level, Selection};
+use torro_ipc::api::{Access, Area, Selection};
 use torro_ipc::assistant::Mode;
 use torro_ipc::mail::{BackupScope, BackupVerification};
 use torro_ipc::{API_VERSION, AccountInfo, Door, IssuedKey, Key, Request, Response, SettingKey, Status};
@@ -7817,16 +7817,19 @@ impl Core {
                     }
                     // Nor what a person allowed the terminal for good (issue #754): commands and folders of theirs.
                     settings.tools.terminal.always.clear();
-                    // Nor the preview providers at all without a level in the area `extensions` (Sven's
-                    // decision of 2026-12-12): the list belongs to the extensions, not to the settings, so a
-                    // client that may not call `extensions.list_preview_providers` does not read it here either.
-                    // With a level in the area an MCP server it has no level for still goes (issue #791, point 16
-                    // of "Was nie nach außen geht"): `extensions.list_preview_providers` leaves such an entry out,
-                    // so the whole settings must not name it either. A kind whose providers all go stays as an
-                    // entry without providers, as it does on the other way and after a person removes the last one.
-                    match rights.area(Area::Extensions).level == Level::NoAccess {
-                        true => settings.preview_providers = None,
-                        false => {
+                    // Nor the preview providers at all for a client that may not call
+                    // `extensions.list_preview_providers` (Sven's decision of 2026-12-12): the list belongs to
+                    // the extensions, not to the settings, so the other way must not hand it out. The request
+                    // itself decides, not its area alone, so a level too low and the command switched off in
+                    // `denied` both close this way as well (review (4) of #791).
+                    // May the client read the list, an MCP server it has no level for still goes (issue #791,
+                    // point 16 of "Was nie nach außen geht"): `extensions.list_preview_providers` leaves such an
+                    // entry out, so the whole settings must not name it either. A kind whose providers all go
+                    // stays as an entry without providers, as it does on the other way and after a person removes
+                    // the last one.
+                    match rights.allows_request(&Request::ListPreviewProviders) {
+                        false => settings.preview_providers = None,
+                        true => {
                             if let Some(kinds) = settings.preview_providers.as_mut() {
                                 for entry in kinds.iter_mut() {
                                     entry.providers.retain(|provider| sees_preview_provider(rights, provider));
@@ -19782,6 +19785,18 @@ mod tests {
         };
         assert_eq!(whole.preview_providers, None, "no level in `extensions`, no preview providers");
         assert_eq!(code(&ask(&core, Some(&apart), Request::ListPreviewProviders).await), "forbidden", "nor the list");
+
+        // Not the level alone: a client with a level in `extensions` whose command a person switched off reads
+        // `forbidden` on the one way, so the whole settings keep the list from it too (review (4) of #791).
+        let mut switched_off = RightsTemplate::ReadOnly.rights();
+        switched_off.denied.insert(Request::ListPreviewProviders.operation().name().to_owned());
+        let (_, without) = client(&core, switched_off).await;
+        assert_eq!(code(&ask(&core, Some(&without), Request::ListPreviewProviders).await), "forbidden");
+        let whole = match ask(&core, Some(&without), Request::Settings).await {
+            Response::Settings { settings } => settings,
+            other => panic!("expected the settings, got {other:?}"),
+        };
+        assert_eq!(whole.preview_providers, None, "the command is off, so this way is closed as well");
     }
 
     /// Issue #225, point 9 of "Was nie nach außen geht": no client sets the PDF folder or a
