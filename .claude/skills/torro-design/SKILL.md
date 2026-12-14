@@ -125,13 +125,19 @@ aus einem Guss wirkt:
   Liegt die Seite in einem Reiter des Abschnitts, steht er als zweite Stufe dazwischen („MCP-Server › Eingebaut ›
   Dateivorschauen“, #1054); beide Stufen führen zurück. Mittel gibt zuerst der Menüknopf des Abschnitts nach
   (`widgets::path_menu_fit`): passt sein Name nicht ganz, zeigt er nur Symbol und ▾, der Name steht im Tooltip – nie
-  ein Wortstumpf wie „MCP-Ser…“; erst wenn auch das nicht passt, entfällt die mittlere Stufe. Der Seitenname wird nie
-  gekürzt. Schmal zeigt nur die Seite, ohne Symbol des Abschnitts, und die obere Zeile lässt dort den App-Namen und
-  die Lücke dahinter weg. Die Knöpfe der oberen Zeile sind 28 hoch wie der Einstellungsknopf, der
-  Rand rechts 16 wie links (schmal 8 und 8).
+  ein Wortstumpf wie „MCP-Ser…“. Reicht der Platz für den Seitennamen dann immer noch nicht, wird er in dieser
+  Reihenfolge frei: die mittlere Stufe entfällt, der Menüknopf entfällt, die obere Zeile lässt den App-Namen weg, die
+  Kopfknöpfe zeigen nur ihr Symbol (mit Tooltip). Erst danach bricht der Seitenname auf höchstens zwei Zeilen um
+  (`typo::two_lines`, Zeilenhöhe `widgets::HEAD_LINE` 18: zwei Zeilen stehen mittig in der 40 hohen oberen Zeile,
+  ohne dass sie wächst), „…“ nur am Ende der zweiten Zeile, der ganze Name im Tooltip. Schmal zeigt nur die Seite,
+  ohne Symbol des Abschnitts, die obere Zeile lässt dort den App-Namen und die Lücke dahinter weg, die Kopfknöpfe sind
+  Symbole; ein zu langer Name bricht ebenso auf zwei Zeilen um. Die Knöpfe der oberen Zeile sind 28 hoch wie der
+  Einstellungsknopf, der Rand rechts 16 wie links (schmal 8 und 8); der **Paneelkopf** hält denselben Rand (16 und 16,
+  schmal 8 und 8), sein ✕ steht bündig wie ein randloser Knopf am Zeilenende.
 - **Randlose Knöpfe am Zeilenende** (#1054): Ein `ghost`- oder Icon-Knopf am Ende einer Zeile oder eines
   Gruppenkopfs steht mit `widgets::flush_end` bündig: sein Wort (`widgets::text_inset()`) bzw. sein Symbol
-  (`widgets::icon_inset()`) endet an der Textkante, an der die Zeile links beginnt; die Hover-Fläche ragt in den
+  (`widgets::icon_inset(symbol)`, beim ✕ samt der Luft zwischen Symbolkasten und Linie, `icon::inner_air`) endet
+  an der Textkante, an der die Zeile links beginnt – höchstens 1 px Abweichung; die Hover-Fläche ragt in den
   Rand. Gerahmte Knöpfe (`secondary`, `primary`) bleiben, wo sie sind. Erst umgesetzt auf der Seite
   Dateivorschauen und im Dialogkopf der MCP-Server; die übrigen Seiten folgen in einem eigenen Issue.
 - **Mail-Ausnahme der oberen Zeile** (#564, angenommenes Zielbild): Die gesamte normale Kopffläche
