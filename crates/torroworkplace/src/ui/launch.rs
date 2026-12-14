@@ -167,6 +167,16 @@ pub enum Open {
     FilePreviewsAdd,
     /// The same with `image/heic` typed into the dialog and a provider chosen, before "Add".
     FilePreviewsAddValid,
+    /// The dialog with `Image/HEIC` typed and Nextcloud chosen: "Will be added as image/heic", the note that `.heic`
+    /// is listed already, and the foot's sentence (issue #1054).
+    FilePreviewsAddHint,
+    /// The dialog after "Add" on `ACPROJ`, which is listed: the error with "Go to .acproj" (issue #1054).
+    FilePreviewsAddDuplicate,
+    /// The dialog after the kind changed to one the provider chosen cannot show: the choice is empty again and says
+    /// why (K3 of issue #1054).
+    FilePreviewsAddDropped,
+    /// The page after "Go to .heic": its "Add provider…" carries the focus ring (issue #1054).
+    FilePreviewsGoTo,
     /// The same with "Add provider…" of `.acproj` open, which stands at the head of a short list, so the menu is
     /// whole in the picture.
     FilePreviewsMenu,
@@ -280,7 +290,7 @@ impl Open {
 }
 
 impl Open {
-    pub const ALL: [(&'static str, Open); 162] = [
+    pub const ALL: [(&'static str, Open); 166] = [
         ("setup-ai-form", Open::AiSetup("form")),
         ("setup-ai-download", Open::AiSetup("download")),
         ("setup-ai-warning", Open::AiSetup("warning")),
@@ -390,6 +400,10 @@ impl Open {
         ("file-previews", Open::FilePreviews),
         ("file-previews-add", Open::FilePreviewsAdd),
         ("file-previews-add-valid", Open::FilePreviewsAddValid),
+        ("file-previews-add-hint", Open::FilePreviewsAddHint),
+        ("file-previews-add-duplicate", Open::FilePreviewsAddDuplicate),
+        ("file-previews-add-dropped", Open::FilePreviewsAddDropped),
+        ("file-previews-goto", Open::FilePreviewsGoTo),
         ("file-previews-menu", Open::FilePreviewsMenu),
         ("file-previews-states", Open::FilePreviewsStates),
         ("file-previews-removed", Open::FilePreviewsRemoved),

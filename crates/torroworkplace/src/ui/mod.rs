@@ -337,6 +337,9 @@ pub enum Action {
     /// as it opens, issue #299; the first field marked wrong in the form of a server of one's own,
     /// #302).
     Focus(iced::widget::Id),
+    /// Scroll the page until the container with this id stands 16 below the header bar (issue #1054, "Go to
+    /// {type}" of the file previews). Nothing happens when it is not on the page.
+    ScrollTo(iced::widget::Id),
     /// Put this text on the clipboard (a new key, task A.6).
     Copy(String),
     /// Find, connect or disconnect a coding agent's MCP entry or hooks (task A.7), or read the
@@ -1108,6 +1111,10 @@ impl Ui {
             Open::FilePreviews
             | Open::FilePreviewsAdd
             | Open::FilePreviewsAddValid
+            | Open::FilePreviewsAddHint
+            | Open::FilePreviewsAddDuplicate
+            | Open::FilePreviewsAddDropped
+            | Open::FilePreviewsGoTo
             | Open::FilePreviewsMenu
             | Open::FilePreviewsStates
             | Open::FilePreviewsRemoved
@@ -1145,6 +1152,25 @@ impl Ui {
                     Open::FilePreviewsAddValid => {
                         messages.extend([page(Previews::OpenAdd), page(Previews::KindText("image/heic".into()))]);
                     }
+                    // Issue #1054: the live hint with the note on `.heic` and the foot's sentence, "Go to" under a kind
+                    // listed already, a provider dropped by a new kind, and the ring after "Go to".
+                    Open::FilePreviewsAddHint => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("Image/HEIC".into())),
+                        page(Previews::Provider("nextcloud".into())),
+                    ]),
+                    Open::FilePreviewsAddDuplicate => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("ACPROJ".into())),
+                        page(Previews::SubmitAdd),
+                    ]),
+                    Open::FilePreviewsAddDropped => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("image/webp".into())),
+                        page(Previews::Provider("core".into())),
+                        page(Previews::KindText("image/tiff".into())),
+                    ]),
+                    Open::FilePreviewsGoTo => messages.push(page(Previews::GoTo(".heic".into()))),
                     Open::FilePreviewsMenu => {
                         let toggle = widgets::DropdownEvent::Toggle(Menu::Add(".acproj".into()));
                         messages.push(page(Previews::Menus(toggle)));
@@ -1979,6 +2005,18 @@ impl Ui {
         self.drawer = false;
     }
 
+    /// The step between the section and the page open below it in the header's path ("MCP servers › Built-in ›
+    /// File previews", issue #1054), with what pressing it sends; `None` where the page lies right below the
+    /// section. Asked of the page as its header is, so the pages that have no such step stay as they are.
+    fn page_parent(&self) -> Option<(String, Message)> {
+        match self.section {
+            Section::Connections => {
+                connections::parent(&self.connections).map(|(name, back)| (name, Message::Connections(back)))
+            }
+            _ => None,
+        }
+    }
+
     /// The way up from the page open below the section, as the header's arrow sends it; `None` on the
     /// section's own page.
     fn page_back(&self) -> Option<Message> {
@@ -2172,6 +2210,7 @@ impl Ui {
             }
             Action::Copy(text) => iced::clipboard::write(text),
             Action::Focus(id) => iced::widget::operation::focus(id),
+            Action::ScrollTo(id) => widgets::scroll_to_widget(page_scroll(), id, space::l()),
             Action::Setup(job) => {
                 Task::perform(crate::client_setup::perform(job), |outcome| Message::Mcp(mcp::Message::Setup(outcome)))
             }
@@ -2291,13 +2330,20 @@ impl Ui {
     /// The window's top row (issue #459): the panel button and what lies over the top of the window.
     /// No settings button (issue #803): this window is the settings of the suite, and "General" stands
     /// at the sidebar's foot.
+    /// Whether the top row names the app. A narrow window gives a page below the section that room (issue #1054, the
+    /// designer's review of #791): the page's name is never cut, and the drawer still names the app.
+    fn shows_app_title(&self, class: SizeClass) -> bool {
+        class != SizeClass::Narrow || self.page_back().is_none()
+    }
+
     fn top_row(&self, class: SizeClass) -> TopRow<Message> {
         let label = shell::sidebar_button_label(class, self.sidebar, self.drawer);
-        TopRow::new(self.zoom.factor(), Message::DragWindow)
-            .title(AppId::WORKPLACE)
-            .sidebar(label, Message::ToggleSidebar)
-            .sidebar_at_edge(true)
-            .cover(self.cover())
+        let top = TopRow::new(self.zoom.factor(), Message::DragWindow);
+        let top = match self.shows_app_title(class) {
+            true => top.title(AppId::WORKPLACE),
+            false => top,
+        };
+        top.sidebar(label, Message::ToggleSidebar).sidebar_at_edge(true).cover(self.cover())
     }
 
     /// What lies over the top of the window, which the top row repeats: the page's dialog, else
@@ -2529,28 +2575,33 @@ impl Ui {
     /// back button and its name; the page's actions right.
     fn header(&self, class: SizeClass, nav: &Anchor) -> Element<'_, Message> {
         let Header { sub_page, actions } = self.page_header(class);
+        let parent = self.page_parent();
         let section = self.section;
         let menu = Message::ToggleMenu(Menu::Nav);
         let form = head_form(class, sub_page.is_some());
         let (leading, title): (Vec<Element<'_, Message>>, Element<'_, Message>) = match (form, sub_page) {
             (HeadForm::Path, Some((name, back))) => {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back.clone()));
-                (vec![arrow], crumb(section, name, back))
+                (vec![arrow], crumb(section, parent, name, back))
             }
+            // Only the section's name may be cut, never the page's (issue #1054): the menu takes what the steps
+            // after it leave.
             (HeadForm::MenuThenPage, Some((name, back))) => {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
-                let title = row![
-                    widgets::path_menu_button(nav, Some(section.icon()), section.label(), menu),
+                let mut title = row![
+                    widgets::path_menu_fit(nav, Some(section.icon()), section.label().to_string(), menu),
                     path_chevron(),
-                    widgets::path_here(name),
-                ]
-                .spacing(space::xs())
-                .align_y(Alignment::Center);
+                ];
+                if let Some((step, up)) = parent {
+                    title = title.push(widgets::path_step(step, Some(up))).push(path_chevron());
+                }
+                let title = title.push(page_name(name)).spacing(space::xs()).align_y(Alignment::Center);
                 (vec![arrow], title.into())
             }
+            // Narrow: the page alone, without the section's icon, so its name keeps its room (issue #1054).
             (HeadForm::MenuOfPage, Some((name, back))) => {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
-                (vec![arrow], widgets::path_menu_here(nav, Some(section.icon()), name, menu))
+                (vec![arrow], widgets::path_menu_here(nav, None, name, menu))
             }
             // How many apps are installed and wait for an update stands at the catalog's title on Overview
             // (issue #803), not beside the page's title.
@@ -2637,6 +2688,7 @@ impl Ui {
         // padding, 6 around the symbol, 2 inside the icon), and never floats to the middle.
         let page = container(page.width(Fill)).width(Fill).padding(page_margin(class));
         let page = scrollable(page)
+            .id(page_scroll())
             .direction(scrollable::Direction::Vertical(style::scrollbar()))
             .style(style::scrollable)
             .height(Fill);
@@ -2704,12 +2756,25 @@ fn path_chevron<'a>() -> Element<'a, Message> {
 }
 
 /// "Accounts › cloud.example.org": the section in `text_3`, pressable, leading `back` up to its own
-/// page (issue #264); the page below it in `BODY_STRONG`.
-fn crumb<'a>(section: Section, name: String, back: Message) -> Element<'a, Message> {
-    row![widgets::path_step(section.label(), Some(back)), path_chevron(), widgets::path_here(name),]
-        .spacing(space::xs())
-        .align_y(Alignment::Center)
-        .into()
+/// page (issue #264); the page below it in `BODY_STRONG`. A `parent` step stands between them ("MCP servers ›
+/// Built-in › File previews", issue #1054), pressable as well.
+fn crumb<'a>(section: Section, parent: Option<(String, Message)>, name: String, back: Message) -> Element<'a, Message> {
+    let mut path = row![widgets::path_step(section.label(), Some(back)), path_chevron()];
+    if let Some((step, up)) = parent {
+        path = path.push(widgets::path_step(step, Some(up))).push(path_chevron());
+    }
+    path.push(widgets::path_here(name)).spacing(space::xs()).align_y(Alignment::Center).into()
+}
+
+/// The page's name as the last step of a medium path: whole, in `BODY_STRONG`, with the room of a path step at
+/// its sides (issue #1054: the section's menu before it is cut instead).
+fn page_name<'a>(name: String) -> Element<'a, Message> {
+    container(typo::text(typo::body_strong(), name).wrapping(Wrapping::None)).padding([0.0, space::xs()]).into()
+}
+
+/// The id of the page's scrollable, which [`Action::ScrollTo`] scrolls.
+fn page_scroll() -> iced::widget::Id {
+    iced::widget::Id::from("torroworkplace-page")
 }
 
 // ----- Building blocks of the pages -----------------------------------------------------------
@@ -3246,6 +3311,27 @@ mod tests {
             assert!(!setup.has_top_row(), "{size:?}: the setup keeps its band");
             let _ = setup.view();
         }
+    }
+
+    /// Issue #1054: a page of the tab "Built-in" names that tab between the section and itself, and a narrow window
+    /// leaves the app's name out of the top row on such a page, so the page's name keeps its room.
+    #[test]
+    fn a_built_in_page_names_its_tab_and_a_narrow_one_drops_the_app_title() {
+        let mut ui = started(&["--demo", "--open", "file-previews"]);
+        assert_eq!(ui.page_parent().map(|(name, _)| name), Some(tr("Built-in").to_string()));
+        for (size, title) in [
+            (Size::new(1600.0, 1000.0), true),
+            (Size::new(800.0, 600.0), true),
+            (Size::new(480.0, 900.0), false),
+            (Size::new(390.0, 844.0), false),
+        ] {
+            let _ = ui.update(Message::Resized(size));
+            assert_eq!(ui.shows_app_title(layout::of(size)), title, "{size:?}");
+            let _ = ui.view();
+        }
+        let list = started(&["--demo", "--open", "connections"]);
+        assert!(list.page_parent().is_none(), "the section's own page");
+        assert!(list.shows_app_title(SizeClass::Narrow));
     }
 
     /// The top row (issue #459), like the band before it, repeats what lies over the window.

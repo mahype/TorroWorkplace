@@ -1639,6 +1639,18 @@ pub fn header<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Header<
     }
 }
 
+/// The step between "MCP servers" and a page of the tab "Built-in" in the header's path ("MCP servers ›
+/// Built-in › File previews", issue #1054): the tab it lies in, leading back to the list, where that tab is
+/// open. `None` for a server's page, which lies in no tab of its own.
+pub fn parent(state: &State) -> Option<(String, Message)> {
+    match state.page {
+        Page::PdfTemplates | Page::SearchProviders | Page::Terminal | Page::FilePreviews => {
+            Some((tr("Built-in").to_string(), Message::Back))
+        }
+        Page::Server(_) | Page::List => None,
+    }
+}
+
 /// Whether what [`overlay`] shows is a menu (a dropdown of a PDF template, the folders of a
 /// server) rather than a dialog: a menu leaves the window undimmed (design review of #554).
 pub fn menu_open(state: &State) -> bool {
@@ -3013,6 +3025,8 @@ fn dialog_head<'a>(
     let words = column![typo::text(typo::title(), title)].push(facts).spacing(space::xs()).width(Fill);
     let close = widgets::icon_button(Icon::X, tr("Close"), Some(close));
     let buttons = row![].push(website.map(website_button)).push(close).spacing(space::xs());
+    // The close icon's glyph stands at the dialog's edge, as the title's text does at the other (issue #1054).
+    let buttons = widgets::flush_end(buttons, widgets::icon_inset());
     row![words, buttons].spacing(space::m()).align_y(Alignment::Start).into()
 }
 
