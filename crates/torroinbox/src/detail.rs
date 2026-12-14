@@ -123,27 +123,28 @@ pub struct Anchors {
     /// "+N" in the mail's head while the person whose menu is open slid behind it (a narrower window,
     /// issue #905): their menu hangs under it instead.
     pub person_more: Anchor,
-    /// The icons of the groups of the mail's action rail (task E14.3, `mail::action_groups`): an
-    /// open group hangs at its icon, and – through [`Anchors::with_rail`] – so do the menus and
-    /// dialogs of its items while their row is not on screen.
+    /// The buttons of the interaction rail (issue #899, `mail::rail_groups`): an open card hangs at its
+    /// button, and – through [`Anchors::with_rail`] – so do the menus and dialogs of its items while
+    /// their row is not on screen, at "More" while the window's height moved their button there.
     pub rail: RailAnchors,
 }
 
-/// The icons of the groups of the mail's action rail (task E14.3, decision 2 of E14 in
-/// `docs/tasks/eingang.md`), one anchor per group, registered by `widgets::action_rail` (`RailGroup::at`)
-/// and passed to `widgets::rail_flyout` for the group's open card. The rail lists the groups in this
-/// order; a group without items is left out, its anchor then stays empty.
+/// The buttons of the interaction rail (issue #899; the groups of task E14.3 before), one anchor per
+/// button, registered by `widgets::interaction_rail` (`RailGroup::at`) and passed to
+/// `interaction_rail::flyout` for the button's open card. A button the rail does not draw (no items,
+/// or moved into "More" by the window's height) leaves its anchor empty.
 #[derive(Debug, Clone, Default)]
 pub struct RailAnchors {
     /// Reply · Reply all · Forward.
     pub reply: Anchor,
-    /// Archive · Later… · Move to … · Delete (task E18.5: mail has no Done): the snooze menu and the
-    /// lane question fall back to it.
+    /// Archive · Later… · Move to … · Delete (task E18.5: mail has no Done), in the interaction rail
+    /// the button "Archive" (issue #899): the lane question falls back to it.
     pub file: Anchor,
-    /// Task · Event · Category… · Re-categorize: the dialogs of Task and Event and the list of
-    /// categories fall back to it.
+    /// The first cross-reference of the interaction rail (issue #899) – in the context menu the group
+    /// "Torro": the dialogs of the kinds of action without an anchor of their own fall back to it.
     pub torro: Anchor,
-    /// Flag · Mark read.
+    /// Flag · Mark read, in the interaction rail with Category ▸ and Re-categorize (issue #899): the
+    /// list of categories falls back to it.
     pub mark: Anchor,
     /// Save as PDF · Save as image · Save attachments (issue #501): their menus fall back to it.
     pub save: Anchor,
@@ -176,8 +177,9 @@ impl Anchors {
     }
 
     /// The same anchors with the items' anchors falling back to the icon of their group in the
-    /// mail's action rail (task E14.3, [`RailAnchors`]): Later and "Move to …" to File, Task, Event
-    /// and "Category ▸" to Torro, the bell to Mute. Expanded, an item's row registers its own anchor
+    /// mail's action rail (task E14.3, [`RailAnchors`]): Later and "Move to …" to File (Archive), Task
+    /// and Event to Torro (the first cross-reference), "Category ▸" to Mark (issue #899), the bell to
+    /// Mute. Expanded, an item's row registers its own anchor
     /// and its menu hangs there; collapsed – or once the open group closed on the click – the row
     /// is not on screen and the menu hangs at the group's icon. The rail is fixed beside the mail,
     /// so that icon is always in view. Where no rail is drawn (the hub, the App Feed) the fallbacks
@@ -187,16 +189,20 @@ impl Anchors {
     pub fn with_rail(self) -> Anchors {
         let rail = self.rail.clone();
         Anchors {
-            snooze: self.snooze.or(&rail.file),
-            lane: self.lane.or(&rail.file),
-            task: self.task.or(&rail.torro),
-            event: self.event.or(&rail.torro),
-            category: self.category.or(&rail.torro),
-            hide: self.hide.or(&rail.mute),
-            save_rail: self.save_rail.or(&rail.save),
-            save_pdf: self.save_pdf.or(&rail.save),
-            save_image: self.save_image.or(&rail.save),
-            save_eml: self.save_eml.or(&rail.save),
+            // Issue #899: a button the window's height moved into "More" is not drawn; its menu hangs
+            // at "More" then.
+            // Follow up is a button of its own: hidden, its menu goes to "More", not to Archive.
+            snooze: self.snooze.or(&rail.more),
+            lane: self.lane.or(&rail.file).or(&rail.more),
+            task: self.task.or(&rail.torro).or(&rail.more),
+            event: self.event.or(&rail.torro).or(&rail.more),
+            // Issue #899: "Category ▸" stands under Mark in the interaction rail.
+            category: self.category.or(&rail.mark).or(&rail.more),
+            hide: self.hide.or(&rail.mute).or(&rail.more),
+            save_rail: self.save_rail.or(&rail.save).or(&rail.more),
+            save_pdf: self.save_pdf.or(&rail.save).or(&rail.more),
+            save_image: self.save_image.or(&rail.save).or(&rail.more),
+            save_eml: self.save_eml.or(&rail.save).or(&rail.more),
             ..self
         }
     }

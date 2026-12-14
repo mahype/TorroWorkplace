@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="de">
+<!-- Entwurf v3 zu Issue #899 „Interaktionsleiste“ (TorroWorkplace), Stand 26.11.2026.
+     Grundlage: Svens Änderungswünsche vom 26.11.2026, 22:50 Uhr. Tokens und Maße wie in TorroWorkplace
+     (crates/torro-core/src/design.rs STANDARD_*, designs/torro/design.toml, Symbole aus crates/torro-gui/assets/icons),
+     Regeln aus Toolwerk UI (main 1a891cd inkl. #31 und #33). Gebaut mit src/build.py (Schrift und Symbole eingebettet).
+     URL-Parameter:
+       app=mail|calendar|contacts   sel=1|0 (Objekt gewählt)   rail=auto|closed|open
+       ai=0|1|done|switch           menu=<Knopf-ID>|more        hover=<Knopf-ID>  focus=<Knopf-ID>
+       theme=light|dark             view=app|pattern|measure    check=1 (Messung, Ergebnis in #check-result)
+       chrome=0 (ohne Umschaltleiste, für Bilder)
+     Größenklassen wie torro_gui::layout::of: Mini (< 360 breit), Leiste/Strip (< 280 hoch, ≥ 600 breit),
+     Schmal (< 600), Mittel (< 1024), Breit. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interaktionsleiste v3 – Entwurf #899</title>
+<style>
+/*@FONTS@*/
+:root{
+  /* STANDARD_DARK aus crates/torro-core/src/design.rs */
+  --bg:#08090A; --panel:#0F1011; --raised:#141518; --hover:#16171A; --selected:#1C1E22; --menu:#17181B;
+  --text:#EDEEF0; --text2:#B4B8BF; --text3:#8A8F98;
+  --line:rgba(255,255,255,.06); --line-strong:rgba(255,255,255,.10); --line-sel:rgba(255,255,255,.28);
+  --focus:rgba(255,255,255,.35); --accent:#D50C0C; --on-accent:#FFFFFF; --unread:#66A3FF;
+  --ok:#3FB984; --attention:#FF9500; --shadow:0 12px 32px rgba(0,0,0,.5);
+  /* Interaktionsleiste: klareres Schwarz, auch im hellen Thema dunkel (Entscheidung 21.11.2026) */
+  --rail-bg:#000000; --rail-line:rgba(255,255,255,.10); --rail-text:#EDEEF0; --rail-text2:#B4B8BF; --rail-text3:#8A8F98;
+  --rail-hover:rgba(255,255,255,.08); --rail-on:rgba(255,255,255,.14); --rail-focus:#FFFFFF;
+  --ai-hover:#BB0B0B; --ai-open:#A50909;
+  /* App-Farben (Vorschlag) für die Farbmarke an Querverweisen */
+  --app-mail:#5B8CFF; --app-calendar:#3FB984; --app-contacts:#E8A33D; --app-tasks:#A78BFA; --app-notes:#D96CA8;
+  color-scheme:dark;
+}
+:root[data-theme="light"]{
+  --bg:#F4F5F6; --panel:#FFFFFF; --raised:#F8F9FA; --hover:#F0F1F3; --selected:#E9EAED; --menu:#FFFFFF;
+  --text:#18191B; --text2:#4F535A; --text3:#62666D;
+  --line:rgba(0,0,0,.07); --line-strong:rgba(0,0,0,.11); --line-sel:rgba(0,0,0,.32);
+  --focus:rgba(0,0,0,.5); --unread:#2563D8; --ok:#1F9D68; --attention:#B06F12; --shadow:0 12px 32px rgba(0,0,0,.14);
+  --rail-bg:#111214;
+  --app-mail:#3B6EF0; --app-calendar:#1F9D68; --app-contacts:#B06F12; --app-tasks:#7C5CE6; --app-notes:#C2508F;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:400 14px/22px Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.tr{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+kbd{font:500 11px/16px Inter;color:var(--text3);border:1px solid var(--line-strong);border-radius:4px;padding:0 5px;min-width:18px;text-align:center;display:inline-block}
+
+/* Umschaltleiste des Entwurfs (nicht Teil der App) */
+.chrome{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px;flex:none;background:var(--bg)}
+.chrome .lb{color:var(--text3);margin:0 2px 0 10px}
+.chrome button{height:26px;padding:0 8px;border-radius:4px;border:1px solid var(--line-strong);background:var(--raised);font:500 12px/1 Inter}
+.chrome button[aria-pressed="true"]{border-color:var(--text);}
+html[data-chrome="0"] .chrome{display:none}
+
+#app{flex:1;min-height:0;display:flex;position:relative;background:var(--panel);overflow:hidden}
+
+/* Seitenleiste der App */
+.side{flex:none;background:var(--bg);border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.switcher{display:flex;align-items:center;gap:10px;height:40px;padding:0 8px;margin-bottom:8px}
+.logo{width:22px;height:22px;border-radius:5px;background:var(--accent);display:grid;place-items:center;color:#fff;font:600 12px/1 Inter;flex:none}
+.nav{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:4px;color:var(--text2)}
+.nav.on{background:var(--selected);color:var(--text)}
+.nav .g{flex:1}.nav .n{font:400 12px/16px 'Inter Tabular',Inter;color:var(--text3)}
+.grp{font:500 12px/16px Inter;color:var(--text3);padding:16px 10px 6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}
+.side.icons{padding:12px 10px;align-items:center}
+.side.icons .nav{width:40px;height:40px;padding:0;justify-content:center}
+
+/* Spalten */
+.col{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.list{flex:none;border-right:1px solid var(--line)}
+.main{flex:1}
+.hdr{height:64px;flex:none;display:flex;align-items:center;gap:10px;padding:0 24px;border-bottom:1px solid var(--line)}
+.hdr b{font-weight:500}.hdr .grow{flex:1}.hdr .faint{color:var(--text3);font-size:13px}
+.ib{width:36px;height:36px;display:grid;place-items:center;border-radius:4px;color:var(--text2);flex:none}
+.scw{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+.sc{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+.hint{position:absolute;left:0;right:0;bottom:0;height:44px;display:none;align-items:flex-end;justify-content:center;padding-bottom:8px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--hint-bg,var(--panel)) 70%)}
+.hint span{pointer-events:auto;display:flex;gap:6px;align-items:center;font:500 12px/16px Inter;color:var(--text2);background:var(--raised);border:1px solid var(--line-strong);border-radius:4px;padding:3px 8px}
+.scw.more>.hint{display:flex}
+
+.msg{height:100px;display:flex;gap:12px;align-items:center;padding:0 24px;border-bottom:1px solid var(--line);position:relative}
+.msg.sel{background:var(--selected)}
+.msg.sel:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
+.msg .u{width:8px;height:8px;border-radius:50%;background:var(--unread);position:absolute;left:9px;top:50%;margin-top:-4px}
+.av{width:40px;height:40px;border-radius:50%;flex:none;display:grid;place-items:center;color:#fff;font:600 13px/1 Inter;background:var(--c)}
+.msg .t{flex:1;min-width:0}
+.msg .f{display:flex;gap:8px;justify-content:space-between;font-weight:500}
+.msg .f span{font:400 13px/22px Inter;color:var(--text3);flex:none}
+.msg .p{color:var(--text3);font-size:13px}
+
+.reader{padding:40px 48px}
+.reader .colw{max-width:600px}
+.reader h1{font:600 22px/28px Inter;margin:0 0 20px}
+.from{display:flex;gap:12px;align-items:center;margin-bottom:24px;min-width:0}
+.from b{font-weight:500;display:block}.from .m{font-size:13px;line-height:18px;color:var(--text3)}
+.body p{font-size:16px;line-height:26px;margin:0 0 16px}
+.atts{display:flex;gap:10px;margin-top:8px;flex-wrap:wrap}
+.att{display:flex;gap:10px;align-items:center;border:1px solid var(--line-strong);border-radius:4px;padding:8px 12px;font-size:13px;max-width:100%}
+.att span{color:var(--text3)}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:100%;color:var(--text3);text-align:center;padding:24px}
+.empty b{color:var(--text);font-weight:500}
+.crumb{color:var(--text3);font-size:13px}
+.props{display:grid;grid-template-columns:auto 1fr;gap:10px 20px;font-size:14px;margin:8px 0 24px}
+.props dt{color:var(--text3)}.props dd{margin:0;min-width:0}
+.ev{display:flex;gap:12px;align-items:center;height:64px;padding:0 24px;border-bottom:1px solid var(--line);position:relative}
+.ev.sel{background:var(--selected)}.ev.sel:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
+.ev .tm{font:400 13px/18px 'Inter Tabular',Inter;color:var(--text3);width:84px;flex:none}
+.ev .bar{width:3px;height:36px;border-radius:2px;background:var(--c);flex:none}
+.ev .t{flex:1;min-width:0}.ev .t div:last-child{font-size:13px;color:var(--text3)}
+.ct{display:flex;gap:12px;align-items:center;height:60px;padding:0 24px;border-bottom:1px solid var(--line);position:relative}
+.ct.sel{background:var(--selected)}.ct.sel:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
+.ct .t{min-width:0;flex:1}.ct .t div:last-child{font-size:13px;color:var(--text3)}
+.dayh{font:500 12px/16px Inter;color:var(--text3);padding:14px 24px 6px}
+
+/* Flache Leiste (Höhe < 280): Variante A, KI jetzt in der Leiste rechts */
+.strip-h{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px 0 16px;border-bottom:1px solid var(--line)}
+.badge{font:600 11px/16px 'Inter Tabular',Inter;background:var(--accent);color:#fff;border-radius:4px;padding:0 6px}
+.search{display:flex;align-items:center;gap:8px;height:30px;border:1px solid var(--line-strong);border-radius:4px;padding:0 10px;color:var(--text3);font-size:13px;flex:0 1 260px;min-width:120px;margin-left:auto;background:var(--raised)}
+.srow{height:28px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);font-size:13px}
+.srow .u{width:6px;height:6px;border-radius:50%;background:var(--unread);flex:none}.srow .u.n{background:none}
+.srow b{font-weight:500;width:140px;flex:none}.srow .s{flex:1}.srow .tm{color:var(--text3);font:400 12px 'Inter Tabular',Inter;flex:none}
+
+/* ---------- Interaktionsleiste ---------- */
+.rail-slot{flex:none;position:relative;height:100%}
+.rail{position:absolute;top:0;right:0;bottom:0;background:var(--rail-bg);color:var(--rail-text2);display:flex;flex-direction:column;border-left:1px solid var(--rail-line);z-index:30}
+.rail.overlay{box-shadow:-16px 0 32px rgba(0,0,0,.35)}
+.rail-items{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.rail-foot{flex:none;display:flex;flex-direction:column}
+.sep{height:1px;background:var(--rail-line);flex:none}
+.gt{height:28px;flex:none;display:flex;align-items:flex-end;padding:0 16px 4px;font:500 12px/16px Inter;color:var(--rail-text3);white-space:nowrap}
+/* Ein Leistenknopf: rechteckig, volle Breite, keine Rundung, Hover bis zum Rand */
+.rb{position:relative;display:flex;align-items:center;width:100%;height:44px;flex:none;border-radius:0;color:var(--rail-text2);text-align:left;outline:none}
+.rb .lab{display:flex;align-items:center;flex:1;min-width:0;padding-left:16px;font:400 14px/22px Inter;color:var(--rail-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rb .k{flex:none;margin-left:8px}
+.rb .k kbd{color:var(--rail-text3);border-color:rgba(255,255,255,.16)}
+.rb .ico{width:var(--rw);height:44px;flex:none;display:grid;place-items:center;position:relative;margin-left:auto}
+.rb .ico svg.i{width:18px;height:18px}
+.rail.closed .rb .lab,.rail.closed .rb .k,.rail.closed .gt{display:none}
+.rb:hover,.rb.is-hover{background:var(--rail-hover);color:var(--rail-text)}
+.rb[aria-expanded="true"],.rb[aria-pressed="true"]{background:var(--rail-on);color:var(--rail-text)}
+.rb.head[aria-expanded="true"]{background:none}
+.rb:focus-visible,.rb.is-focus{box-shadow:inset 0 0 0 2px var(--rail-focus);}
+.rb[aria-disabled="true"]{color:var(--rail-text3)}
+.rb.flagged .ico{color:var(--attention)}
+.rb .mk{position:absolute;top:10px;right:calc(50% - 13px);width:6px;height:6px;border-radius:50%;background:var(--m);box-shadow:0 0 0 2px var(--rail-bg)}
+.rb .cnt{position:absolute;top:6px;right:calc(50% - 20px);min-width:16px;height:16px;padding:0 4px;border-radius:4px;background:#2C2F35;color:#EDEEF0;font:600 10px/16px 'Inter Tabular',Inter;text-align:center}
+.rb.head .ico svg.i{width:16px;height:16px}
+/* KI-Assistent: immer unten rechts, Fläche in Torro-Rot (accent), quadratisch in Leistenbreite */
+.rb.ai{height:var(--rw);background:var(--accent);color:var(--on-accent)}
+.rb.ai .ico{height:var(--rw)}
+.rb.ai .ico svg.i{width:20px;height:20px;stroke-width:1.9}
+.rb.ai .lab{color:var(--on-accent);font-weight:500}
+.rb.ai .k kbd{color:#fff;border-color:rgba(255,255,255,.55)}
+.rb.ai:hover,.rb.ai.is-hover{background:var(--ai-hover);color:#fff}
+.rb.ai[aria-expanded="true"]{background:var(--ai-open)}
+.rb.ai:focus-visible,.rb.ai.is-focus{box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 4px var(--accent)}
+
+/* Tooltip links der Leiste */
+.tip{position:absolute;z-index:60;display:flex;gap:8px;align-items:center;white-space:nowrap;background:var(--menu);color:var(--text);border:1px solid var(--line-strong);border-radius:4px;padding:5px 8px;font:500 12px/16px Inter;box-shadow:var(--shadow)}
+.tip .d{color:var(--text3);font-weight:400}
+
+/* Ausklapper einer Gruppe (rail_flyout): links neben dem Knopf */
+.fly{position:absolute;z-index:50;width:280px;background:var(--menu);color:var(--text);border:1px solid var(--line-strong);border-radius:4px;box-shadow:var(--shadow);padding:6px 0;display:flex;flex-direction:column;max-height:calc(100% - 16px)}
+.fly .ft{font:500 12px/16px Inter;color:var(--text3);padding:8px 14px 4px}
+.fly .fs{height:1px;background:var(--line);margin:6px 0}
+.fr{display:flex;align-items:center;gap:10px;height:36px;padding:0 14px;color:var(--text);font-size:14px;width:100%;text-align:left}
+.fr .tr{flex:1}.fr svg.i{color:var(--text2)}
+.fr:hover,.fr.is-hover{background:var(--hover)}
+.fr.danger{color:#E5484D}
+:root[data-theme="light"] .fr.danger{color:#C4271F}
+.fr .mk2{width:6px;height:6px;border-radius:50%;background:var(--m);flex:none}
+.ck{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--text3);display:grid;place-items:center;flex:none}
+.ck.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.ck.on svg.i{width:12px;height:12px;stroke-width:2.5}
+.rd{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--text3);flex:none;display:grid;place-items:center}
+.rd.on{border-color:var(--accent)}.rd.on:after{content:"";width:8px;height:8px;border-radius:50%;background:var(--accent)}
+
+/* ---------- KI-Paneel ---------- */
+.ai-panel{flex:none;background:var(--panel);border-left:1px solid var(--line-strong);display:flex;flex-direction:column;min-width:0;z-index:40;position:relative}
+.ai-panel.overlay{position:absolute;top:0;bottom:0;box-shadow:var(--shadow)}
+.aih{height:64px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 16px;border-bottom:1px solid var(--line)}
+.aih b{font-weight:500;flex:1}
+.ctx{flex:none;padding:12px 16px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.ctx .lbl{font:500 12px/16px Inter;color:var(--text3)}
+.chip{display:flex;align-items:center;gap:8px;height:32px;border:1px solid var(--line-strong);border-radius:4px;padding:0 4px 0 10px;background:var(--raised);min-width:0}
+.chip .tr{flex:1;font-size:13px}.chip .ap{font-weight:500;flex:none}
+.chip .ib{width:28px;height:28px}
+.reach{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--text3);line-height:16px}
+.reach .ra{display:flex;gap:4px;align-items:center;border:1px solid var(--line);border-radius:4px;padding:2px 6px;color:var(--text2)}
+.reach .ra svg.i{width:12px;height:12px}
+.conv{padding:16px;display:flex;flex-direction:column;gap:14px}
+.um{align-self:flex-end;max-width:85%;background:var(--selected);border-radius:4px;padding:8px 12px;font-size:14px}
+.st{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text3);flex-wrap:wrap}
+.tool{display:flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:4px;padding:2px 8px;color:var(--text2)}
+.tool svg.i{width:12px;height:12px}
+.am{font-size:14px;line-height:22px}
+.card{border:1px solid var(--line-strong);border-radius:4px;background:var(--panel);display:flex;flex-direction:column}
+.card .chd{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);min-width:0}
+.card .apt{display:flex;align-items:center;gap:6px;font:500 13px/18px Inter;min-width:0}
+.card .apt .sq{width:22px;height:22px;border-radius:4px;display:grid;place-items:center;background:color-mix(in srgb,var(--m) 18%,transparent);color:var(--m);flex:none}
+.card .apt .sq svg.i{width:14px;height:14px}
+.card .kv{margin-left:auto;display:flex;gap:4px;align-items:center;font-size:12px;color:var(--text3);flex:none}
+.card .kv svg.i{width:12px;height:12px}
+.card .cb{padding:10px 12px;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px;line-height:20px}
+.card .cb dt{color:var(--text3)}.card .cb dd{margin:0;min-width:0}
+.card .ctext{padding:10px 12px;font-size:13px;line-height:20px;color:var(--text2)}
+.card .opt{display:flex;align-items:center;gap:8px;padding:0 12px 10px;font-size:13px}
+.card .cf{display:flex;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--line);flex-wrap:wrap}
+.btn{height:32px;padding:0 10px;border-radius:4px;font:500 13px/1 Inter;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;border:1px solid var(--line-strong);background:var(--raised);color:var(--text)}
+.btn.ghost{border-color:transparent;background:none;color:var(--text2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;margin-left:auto}
+.btn svg.i{width:14px;height:14px}
+.done{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line-strong);border-left:3px solid var(--ok);border-radius:4px;padding:10px 12px;font-size:13px;line-height:20px}
+.done .okc{color:var(--ok);margin-top:2px}
+.done .acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.note{font-size:12px;line-height:16px;color:var(--text3);display:flex;gap:6px;align-items:flex-start}
+.note svg.i{width:12px;height:12px;margin-top:2px}
+.switch-note{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text3);line-height:16px}
+.switch-note:before,.switch-note:after{content:"";flex:1;height:1px;background:var(--line-strong)}
+.sugg{display:flex;flex-direction:column;gap:6px}
+.sg{display:flex;align-items:center;gap:8px;min-height:36px;border:1px solid var(--line-strong);border-radius:4px;padding:6px 10px;font-size:13px;text-align:left;width:100%}
+.sg .sq{width:22px;height:22px;border-radius:4px;display:grid;place-items:center;background:color-mix(in srgb,var(--m) 18%,transparent);color:var(--m);flex:none}
+.sg .sq svg.i{width:14px;height:14px}
+.sg .d{margin-left:auto;color:var(--text3);font-size:12px;flex:none}
+.ain{flex:none;border-top:1px solid var(--line);padding:12px 16px}
+.ain .box{border:1px solid var(--line-strong);border-radius:4px;background:var(--raised);padding:8px 8px 8px 12px}
+.ain .ph{color:var(--text3);font-size:14px;min-height:22px}
+.ain .row{display:flex;align-items:center;justify-content:space-between;margin-top:6px}
+.send{width:32px;height:32px;border-radius:4px;background:var(--accent);color:#fff;display:grid;place-items:center}
+
+/* Musterbild und Maßzeichnung */
+.pat{flex:1;display:flex;gap:28px;padding:24px 28px;overflow:hidden;background:var(--bg)}
+.pcol{display:flex;flex-direction:column;gap:10px;min-width:0}
+.pcol h2{font:600 16px/22px Inter;margin:0;display:flex;gap:8px;align-items:center}
+.pcol .sub{font-size:12px;line-height:16px;color:var(--text3)}
+.pframe{display:flex;gap:16px;align-items:stretch}
+.pr{position:relative;height:var(--ph);border:1px solid var(--line-strong);background:var(--panel)}
+.legend{width:300px;flex:none;font-size:13px;line-height:20px;color:var(--text2);display:flex;flex-direction:column;gap:10px}
+.legend h2{font:600 16px/22px Inter;color:var(--text);margin:0}
+.legend ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.meas{flex:1;display:flex;gap:56px;align-items:center;justify-content:center;background:var(--bg);padding:24px}
+.mbox{display:flex;flex-direction:column;gap:14px;align-items:center}
+.mbox h3{font:600 15px/20px Inter;margin:0}
+.mzoom{position:relative}
+.dim{position:absolute;font:500 13px/16px Inter;color:var(--text);white-space:nowrap}
+.dl{position:absolute;background:var(--text2)}
+.mtab{font-size:13px;line-height:20px;border-collapse:collapse}
+.mtab td,.mtab th{border-bottom:1px solid var(--line-strong);padding:4px 10px;text-align:left}
+.mtab th{color:var(--text3);font-weight:500}
+#check-result{display:none}
+</style>
+</head>
+<body>
+<!--@SPRITE@-->
+<div class="chrome" id="chrome"></div>
+<div id="app"></div>
+<pre id="check-result"></pre>
+<script>
+const Q=new URLSearchParams(location.search);
+const S={app:Q.get('app')||'mail', sel:Q.get('sel')??'1', rail:Q.get('rail')||'auto', ai:Q.get('ai')||'0',
+  menu:Q.get('menu')||'', hover:Q.get('hover')||'', focus:Q.get('focus')||'', theme:Q.get('theme')||'light',
+  view:Q.get('view')||'app', check:Q.get('check')==='1'};
+document.documentElement.dataset.theme=S.theme;
+document.documentElement.dataset.chrome=Q.get('chrome')==='0'?'0':'1';
+/* ?w=&h= legt die Fenstergröße des Entwurfs fest (Chrome headless kann nicht schmaler als 500 px). */
+const FW=+Q.get('w')||0, FH=+Q.get('h')||0;
+const ic=(n,cls='')=>`<svg class="i ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+
+/* ---------- Inhalte ---------- */
+const MAILS=[
+ {n:'Anna Becker',i:'AB',c:'#3767C8',t:'10:42',s:'Angebot Relaunch – Termin nächste Woche?',p:'Hallo Sven, anbei das Angebot als PDF …',u:1},
+ {n:'Max Krüger',i:'MK',c:'#2E8049',t:'09:15',s:'Re: Grillen am Samstag',p:'Ich bringe den Salat mit, wer macht …',u:1},
+ {n:'GitHub',i:'GH',c:'#6A4FC4',t:'Gestern',s:'[TorroWorkplace] PR #893 gemergt',p:'mahype merged 1 commit into main …',u:1},
+ {n:'Lena Schulz',i:'LS',c:'#B05A0E',t:'Gestern',s:'Fotos vom Wochenende',p:'Hier die Bilder, die schönsten sind …'},
+ {n:'Nextcloud',i:'NC',c:'#9238A0',t:'Mo',s:'Speicher fast voll',p:'Du nutzt 92 % deines Speichers …'},
+ {n:'Tom Braun',i:'TB',c:'#3F4FB0',t:'Mo',s:'Rechnung November',p:'Anbei die Rechnung Nr. 2026-114 …'},
+ {n:'Jana Wolf',i:'JW',c:'#17807A',t:'So',s:'Buchtipp',p:'Das hier könnte dir gefallen …'},
+ {n:'Paul Weber',i:'PW',c:'#4F6478',t:'Sa',s:'Re: Vertrag Hosting',p:'Passt so, ich unterschreibe heute …'},
+ {n:'Katrin Nolte',i:'KN',c:'#7A6A12',t:'Fr',s:'Reisepläne Mai',p:'Wie wäre es mit Lissabon …'},
+ {n:'Sandra Maier',i:'SM',c:'#8A5536',t:'Fr',s:'Einladung Geburtstag',p:'Am 12. Dezember feiern wir …'},
+ {n:'Jan Koch',i:'JK',c:'#3767C8',t:'Do',s:'Fotos vom Wochenende',p:'Hier der Link zum Album …'},
+ {n:'Petra Lang',i:'PL',c:'#2E8049',t:'Do',s:'Elternabend Donnerstag',p:'Bitte denkt an die Rückmeldung …'},
+];
+const EVENTS=[
+ {tm:'09:00–09:30',t:'Daily Torro',d:'Video · Team Produkt',c:'#5B8CFF'},
+ {tm:'11:00–12:00',t:'Abstimmung Relaunch',d:'Studio Nord · Anna Becker',c:'#5B8CFF'},
+ {tm:'13:00–13:45',t:'Mittag mit Max',d:'Café Linde',c:'#3FB984'},
+ {tm:'15:00–15:30',t:'Review PR #893',d:'Video · mahype',c:'#5B8CFF'},
+ {tm:'17:30–18:30',t:'Elternabend',d:'Grundschule Am Park',c:'#E8A33D'},
+ {tm:'19:00–21:00',t:'Chorprobe',d:'Gemeindehaus',c:'#3FB984'},
+];
+const CONTACTS=[
+ {n:'Anna Becker',i:'AB',c:'#3767C8',o:'Studio Nord · Projektleitung'},
+ {n:'Jan Koch',i:'JK',c:'#2E8049',o:'Privat'},
+ {n:'Katrin Nolte',i:'KN',c:'#7A6A12',o:'Reisebüro Nolte'},
+ {n:'Lena Schulz',i:'LS',c:'#B05A0E',o:'Privat'},
+ {n:'Max Krüger',i:'MK',c:'#2E8049',o:'Nachbar'},
+ {n:'Paul Weber',i:'PW',c:'#4F6478',o:'Hostwerk GmbH'},
+ {n:'Petra Lang',i:'PL',c:'#9238A0',o:'Elternbeirat'},
+ {n:'Sandra Maier',i:'SM',c:'#8A5536',o:'Privat'},
+ {n:'Tom Braun',i:'TB',c:'#3F4FB0',o:'Braun Steuerberatung'},
+];
+
+/* ---------- Leisten-Muster: jede App liefert nur ihre Gruppen ----------
+   p = Priorität (1 bleibt am längsten sichtbar, 4 wandert zuerst in „Mehr“). m = Ziel-App eines Querverweises. */
+const APPS={
+ mail:{name:'Mail',full:'Torro Inbox',icon:'mail',
+  groups:sel=>sel?[
+   {id:'app',title:'Mail',items:[
+    {id:'new',icon:'square-pen',label:'Neue Mail',key:'N',p:1},
+    {id:'fetch',icon:'refresh-cw',label:'Abrufen',key:'G',p:4}]},
+   {id:'ctx',title:'Diese Mail',items:[
+    {id:'reply',icon:'reply',label:'Antworten',key:'R',p:1,menu:[{icon:'reply',label:'Antworten',key:'R'},{icon:'reply-all',label:'Allen antworten',key:'⇧R'},{icon:'forward',label:'Weiterleiten',key:'F'}]},
+    {id:'archive',icon:'archive',label:'Archivieren',key:'E',p:1,menu:[{icon:'archive',label:'Archivieren',key:'E'},{icon:'folder',label:'Verschieben …',key:'V'},{sep:1},{icon:'trash-2',label:'Löschen',key:'#',danger:1}]},
+    {id:'later',icon:'calendar-clock',label:'Wiedervorlage …',key:'S',p:2},
+    {id:'mark',icon:'flag',label:'Markieren',p:2,menu:[{check:1,on:1,label:'Gelesen',key:'⇧U'},{check:1,on:0,label:'Markiert',key:'⇧F'}]},
+    {id:'save',icon:'download',label:'Speichern',p:3,menu:[{icon:'file-type',label:'Als PDF speichern …'},{icon:'image',label:'Als Bild speichern …'},{icon:'mail',label:'Als EML speichern …'},{sep:1},{icon:'paperclip',label:'Anhänge speichern (2) …'}]},
+    {id:'mute',icon:'bell-off',label:'Stummschalten …',key:'M',p:4}]},
+   {id:'x',title:'In anderen Apps',items:[
+    {id:'task',icon:'list-todo',label:'Aufgabe daraus …',key:'T',p:2,m:'tasks',app:'Aufgaben'},
+    {id:'event',icon:'calendar-plus',label:'Termin daraus …',key:'C',p:2,m:'calendar',app:'Kalender'},
+    {id:'contact',icon:'user-plus',label:'Kontakt speichern',key:'K',p:3,m:'contacts',app:'Kontakte'}]}]
+  :[
+   {id:'app',title:'Mail',items:[
+    {id:'new',icon:'square-pen',label:'Neue Mail',key:'N',p:1},
+    {id:'fetch',icon:'refresh-cw',label:'Abrufen',key:'G',p:2}]},
+   {id:'ctx',title:'Posteingang',items:[
+    {id:'allread',icon:'mail-open',label:'Alle als gelesen markieren',p:2},
+    {id:'filter',icon:'list-filter',label:'Filter …',p:3},
+    {id:'folders',icon:'folder',label:'Ordner verwalten …',p:4}]}],
+  more:sel=>sel?[{icon:'contrast',label:'Anzeige: Text oder HTML',key:'⇧V'},{icon:'copy',label:'Text kopieren'},{icon:'copy',label:'Absender kopieren'},{icon:'filter',label:'Filter für Absender …'},{icon:'list-checks',label:'Workflow ausführen …'},{icon:'sparkles',label:'Workflow mit KI erstellen …'},{sep:1},{icon:'x',label:'Mail schließen',key:'Esc'}]
+   :[{icon:'settings',label:'Konten und Einstellungen …'},{icon:'list-checks',label:'Workflows …'}],
+  ctxChip:sel=>sel?['Mail',MAILS[S.ai==='switch'?1:0].s]:['Mail','Posteingang · 12 ungelesen']},
+ calendar:{name:'Kalender',full:'Torro Calendar',icon:'calendar',
+  groups:sel=>[
+   {id:'app',title:'Kalender',items:[
+    {id:'new',icon:'calendar-plus',label:'Neuer Termin',key:'N',p:1},
+    {id:'today',icon:'calendar-days',label:'Heute',key:'H',p:2}]},
+   ...(sel?[{id:'ctx',title:'Dieser Termin',items:[
+    {id:'join',icon:'video',label:'Beitreten',key:'J',p:1},
+    {id:'edit',icon:'file-pen-line',label:'Bearbeiten',key:'E',p:1},
+    {id:'rsvp',icon:'circle-check',label:'Teilnahme',p:2,menu:[{radio:1,on:1,label:'Zusagen'},{radio:1,on:0,label:'Vielleicht'},{radio:1,on:0,label:'Absagen'}]},
+    {id:'move',icon:'calendar-clock',label:'Verschieben …',key:'V',p:2},
+    {id:'people',icon:'users',label:'Teilnehmer',p:3},
+    {id:'remind',icon:'bell',label:'Erinnerung',p:3,menu:[{check:1,on:1,label:'10 Minuten vorher'},{check:1,on:0,label:'1 Stunde vorher'},{check:1,on:0,label:'Am Vortag'}]},
+    {id:'del',icon:'trash-2',label:'Löschen',key:'#',p:4}]},
+   {id:'x',title:'In anderen Apps',items:[
+    {id:'mailto',icon:'mail',label:'Mail an Teilnehmer …',key:'⇧M',p:2,m:'mail',app:'Mail'},
+    {id:'note',icon:'file-text',label:'Notiz zum Termin',key:'O',p:3,m:'notes',app:'Notizen'},
+    {id:'task',icon:'list-todo',label:'Aufgabe daraus …',key:'T',p:3,m:'tasks',app:'Aufgaben'}]}]:[])],
+  more:()=>[{icon:'copy',label:'Link kopieren'},{icon:'download',label:'Als .ics speichern …'},{icon:'repeat',label:'Wiederholung …'}],
+  ctxChip:()=>['Kalender','Abstimmung Relaunch · Do 11:00']},
+ contacts:{name:'Kontakte',full:'Torro Contacts',icon:'user',
+  groups:sel=>[
+   {id:'app',title:'Kontakte',items:[
+    {id:'new',icon:'user-plus',label:'Neuer Kontakt',key:'N',p:1},
+    {id:'groups',icon:'users',label:'Gruppen',p:4}]},
+   ...(sel?[{id:'ctx',title:'Dieser Kontakt',items:[
+    {id:'call',icon:'phone',label:'Anrufen',key:'A',p:1},
+    {id:'edit',icon:'file-pen-line',label:'Bearbeiten',key:'E',p:1},
+    {id:'fav',icon:'star',label:'Favorit',p:2,pressed:1},
+    {id:'vcard',icon:'download',label:'Als vCard speichern …',p:3},
+    {id:'merge',icon:'git-merge',label:'Zusammenführen …',p:4}]},
+   {id:'x',title:'In anderen Apps',items:[
+    {id:'mailto',icon:'mail',label:'Mail schreiben',key:'⇧M',p:1,m:'mail',app:'Mail'},
+    {id:'event',icon:'calendar-plus',label:'Termin planen …',key:'C',p:2,m:'calendar',app:'Kalender'},
+    {id:'mails',icon:'inbox',label:'Letzte Mails',p:3,m:'mail',app:'Mail'},
+    {id:'task',icon:'list-todo',label:'Aufgabe …',key:'T',p:3,m:'tasks',app:'Aufgaben'}]}]:[])],
+  more:()=>[{icon:'copy',label:'Adresse kopieren'},{icon:'trash-2',label:'Löschen',key:'#',danger:1}],
+  ctxChip:()=>['Kontakte','Anna Becker · Studio Nord']},
+};
+const AI={id:'ai',icon:'sparkles',label:'KI-Assistent',key:'I'};
+
+/* ---------- Größenklasse und Platz ---------- */
+function layoutFor(W,H){
+  const cls = W<360 ? 'mini' : (H<280 ? (W<600?'mini':'strip') : W<600 ? 'narrow' : W<1024 ? 'medium' : 'wide');
+  const rw = (cls==='wide'||cls==='medium') ? 60 : 48;
+  const sel = S.sel==='1';
+  const aiOpen = S.ai!=='0';
+  // Start: unter 1024 px immer zu; ab 1024 gilt die gemerkte Wahl je App (hier: rail=open|closed), auto = offen ab 1680 px.
+  let railOpen = cls==='wide' ? (S.rail==='open' || (S.rail==='auto' && W>=1680)) : S.rail==='open';
+  let railOverlay = railOpen && cls!=='wide';
+  const side = cls==='wide' ? 240 : cls==='medium' ? 60 : 0;
+  let list = cls==='wide' ? (W>=1280?440:364) : cls==='medium' ? 364 : 0;
+  const P = (cls==='narrow'||cls==='mini') ? W-rw-1 : 400;
+  let aiDock=false, readerW=0, showList=true, showReader=true;
+  const rwide = 248;
+  const reader = (rOpen,l)=>W-side-l-(rOpen?rwide:rw)-1-(aiOpen?P:0);
+  if(cls==='wide'){
+    const opts=[[railOpen,list],[false,list],[false,364]];
+    let ok=null; for(const o of opts){ if(reader(o[0],o[1])>=360){ok=o;break;} }
+    if(aiOpen){ if(ok){aiDock=true; railOpen=ok[0]; list=ok[1];} else {aiDock=false; railOpen=false; } }
+    else if(railOpen && reader(true,list)<360){ railOverlay=true; }
+  } else if(cls==='medium'){
+    showList = !(sel) || (W-side-list-rw>=360);
+    showReader = sel;
+    if(!sel){ list = W-side-rw; }
+    if(aiOpen) aiDock = (W-side-(showList&&sel?list:0)-rw-P)>=360;
+    if(sel && !showList) list=0;
+  } else {
+    showList=!sel; showReader=sel; list = sel?0:W-rw;
+  }
+  if(cls==='strip'||cls==='mini'&&H<280){ aiDock=false; }
+  return {W,H,cls,rw,sel,aiOpen,aiDock,railOpen,railOverlay,side,list,P,showList,showReader};
+}
+
+/* ---------- Bausteine ---------- */
+const sideHTML=(L,app)=>{
+  if(!L.side) return '';
+  const navs = app==='mail'?[['inbox','Posteingang','12',1],['clock','Später','3'],['send','Gesendet'],['archive','Archiv']]
+   : app==='calendar'?[['calendar-days','Heute','',1],['calendar-range','Woche'],['calendar','Monat']]
+   : [['users','Alle Kontakte','214',1],['star','Favoriten','12'],['building-2','Firmen']];
+  const cats = app==='mail'?[['Arbeit','#5B8CFF','8'],['Privat','#3FB984','4'],['Familie','#E8A33D']]:app==='calendar'?[['Arbeit','#5B8CFF'],['Privat','#3FB984'],['Familie','#E8A33D']]:[['Arbeit','#5B8CFF'],['Familie','#E8A33D']];
+  if(L.side===60) return `<nav class="side icons" style="width:60px" aria-label="Navigation"><div class="logo" style="margin:9px 0 18px" title="${APPS[app].full}">T</div>${navs.map(n=>`<div class="nav ${n[3]?'on':''}" title="${n[1]}">${ic(n[0])}</div>`).join('')}</nav>`;
+  return `<nav class="side" style="width:${L.side}px" aria-label="Navigation"><div class="switcher"><div class="logo">T</div><b class="tr">${APPS[app].full}</b></div>
+   ${navs.map(n=>`<div class="nav ${n[3]?'on':''}">${ic(n[0])}<span class="g tr">${n[1]}</span><span class="n">${n[2]||''}</span></div>`).join('')}
+   <div class="grp">${app==='contacts'?'Gruppen':'Kategorien'}</div>${cats.map(c=>`<div class="nav"><span class="dot" style="--c:${c[1]}"></span><span class="g tr">${c[0]}</span><span class="n">${c[2]||''}</span></div>`).join('')}</nav>`;
+};
+const scw=(inner,cls='')=>`<div class="scw"><div class="sc ${cls}">${inner}</div><div class="hint" aria-hidden="true"><span>${ic('chevron-down')}Weitere – scrollen</span></div></div>`;
+const narrowHead=(L,title,back)=>`<div class="hdr" style="padding:0 12px 0 8px;height:56px">${back?`<button class="ib" aria-label="Zurück">${ic('chevron-left')}</button>`:`<button class="ib" aria-label="Navigation öffnen">${ic('panel-left')}</button>`}<b class="tr grow">${title}</b><button class="ib" aria-label="Suchen">${ic('search')}</button></div>`;
+
+function listHTML(L,app){
+  const selI = S.ai==='switch'?1:0;
+  const narrow = L.cls==='narrow'||L.cls==='mini';
+  let head, rows;
+  if(app==='mail'){
+    head = narrow?narrowHead(L,'Posteingang'):`<div class="hdr"><b>Posteingang</b><span class="faint">12 ungelesen</span><span class="grow"></span><button class="ib" aria-label="Suchen">${ic('search')}</button></div>`;
+    rows = MAILS.map((m,i)=>`<div class="msg ${L.sel&&i===selI?'sel':''}" ${narrow?'style="padding:0 16px"':''}>${m.u?'<span class="u"></span>':''}<div class="av" style="--c:${m.c}">${m.i}</div><div class="t"><div class="f"><span class="tr" style="font:500 14px/22px Inter;color:var(--text)">${m.n}</span><span>${m.t}</span></div><div class="tr">${m.s}</div><div class="tr p">${m.p}</div></div></div>`).join('');
+  } else if(app==='calendar'){
+    head = narrow?narrowHead(L,'Heute'):`<div class="hdr"><b>Heute</b><span class="faint">Do, 26. November</span><span class="grow"></span><button class="ib" aria-label="Suchen">${ic('search')}</button></div>`;
+    rows = `<div class="dayh">Donnerstag, 26. November</div>`+EVENTS.map((e,i)=>`<div class="ev ${L.sel&&i===1?'sel':''}"><span class="tm">${e.tm}</span><span class="bar" style="--c:${e.c}"></span><div class="t"><div class="tr" style="font-weight:500">${e.t}</div><div class="tr">${e.d}</div></div></div>`).join('')+`<div class="dayh">Freitag, 27. November</div>`+EVENTS.slice(0,4).map(e=>`<div class="ev"><span class="tm">${e.tm}</span><span class="bar" style="--c:${e.c}"></span><div class="t"><div class="tr" style="font-weight:500">${e.t}</div><div class="tr">${e.d}</div></div></div>`).join('');
+  } else {
+    head = narrow?narrowHead(L,'Kontakte'):`<div class="hdr"><b>Alle Kontakte</b><span class="faint">214</span><span class="grow"></span><button class="ib" aria-label="Suchen">${ic('search')}</button></div>`;
+    rows = CONTACTS.concat(CONTACTS).map((c,i)=>`<div class="ct ${L.sel&&i===0?'sel':''}"><div class="av" style="--c:${c.c}">${c.i}</div><div class="t"><div class="tr" style="font-weight:500">${c.n}</div><div class="tr">${c.o}</div></div></div>`).join('');
+  }
+  return `<section class="col list" style="width:${L.list}px;${L.showReader?'':'flex:1;border-right:0'}" aria-label="Liste">${head}${scw(rows)}</section>`;
+}
+function readerHTML(L,app){
+  const narrow = L.cls==='narrow'||L.cls==='mini';
+  const back = !L.showList || narrow;
+  const pad = narrow? 'padding:20px 16px' : L.cls==='medium' ? 'padding:32px 32px' : '';
+  let head, body;
+  if(app==='mail'){
+    const m = MAILS[S.ai==='switch'?1:0];
+    head = narrow?narrowHead(L,'Posteingang',true):`<div class="hdr">${back?`<button class="ib" aria-label="Zurück zur Liste">${ic('chevron-left')}</button>`:''}<span class="crumb tr">Posteingang › Arbeit</span></div>`;
+    if(!L.sel) return `<section class="col main" aria-label="Lesebereich">${narrow?'':'<div class="hdr"><span class="crumb">Posteingang</span></div>'}<div class="empty"><b>Keine Mail gewählt</b><span>12 ungelesen · 3 zur Wiedervorlage</span><span>Wähle links eine Mail. Die Leiste rechts zeigt solange die Aktionen des Posteingangs.</span></div></section>`;
+    body = S.ai==='switch'
+     ? `<h1>${m.s}</h1><div class="from"><div class="av" style="--c:${m.c}">${m.i}</div><div style="min-width:0"><b>${m.n}</b><div class="m tr">max.krueger@posteo.de · an dich · ${m.t}</div></div></div><div class="body"><p>Hi Sven,</p><p>ich bringe den Salat mit. Wer macht das Fleisch, und fangen wir um 18 Uhr an?</p><p>Gruß, Max</p></div>`
+     : `<h1>${m.s}</h1><div class="from"><div class="av" style="--c:${m.c}">${m.i}</div><div style="min-width:0"><b>${m.n}</b><div class="m tr">anna.becker@studio-nord.de · an dich · ${m.t}</div></div></div>
+       <div class="body"><p>Hallo Sven,</p><p>anbei wie besprochen unser Angebot für den Relaunch. Wir haben die drei Pakete aus dem Workshop aufgenommen und die Umsetzung in zwei Phasen geteilt.</p><p>Hättest du nächste Woche Zeit für eine kurze Abstimmung? Donnerstagnachmittag wäre bei uns ideal. Eine Rückmeldung bis Freitag wäre super.</p><p>Viele Grüße<br>Anna</p></div>
+       <div class="atts"><div class="att">${ic('paperclip')}<b class="tr" style="font-weight:400">Angebot_Relaunch.pdf</b><span>412 KB</span></div><div class="att">${ic('paperclip')}<b class="tr" style="font-weight:400">Zeitplan.xlsx</b><span>38 KB</span></div></div>`;
+  } else if(app==='calendar'){
+    head = narrow?narrowHead(L,'Heute',true):`<div class="hdr">${back?`<button class="ib" aria-label="Zurück">${ic('chevron-left')}</button>`:''}<span class="crumb tr">Heute › Termin</span></div>`;
+    body = `<h1>Abstimmung Relaunch</h1><dl class="props"><dt>Wann</dt><dd>Do, 26. Nov · 11:00–12:00</dd><dt>Wo</dt><dd class="tr">Studio Nord, Hafenstraße 12 · und per Video</dd><dt>Kalender</dt><dd><span style="display:inline-flex;gap:6px;align-items:center"><span class="dot" style="--c:#5B8CFF"></span>Arbeit</span></dd><dt>Teilnehmer</dt><dd>Anna Becker (zugesagt), Sven Wagener</dd></dl><div class="body"><p>Angebot durchgehen, Phasen und Termine festlegen. Unterlagen kommen per Mail.</p></div>`;
+  } else {
+    head = narrow?narrowHead(L,'Kontakte',true):`<div class="hdr">${back?`<button class="ib" aria-label="Zurück">${ic('chevron-left')}</button>`:''}<span class="crumb tr">Alle Kontakte › Anna Becker</span></div>`;
+    body = `<div class="from"><div class="av" style="--c:#3767C8;width:48px;height:48px;font-size:15px">AB</div><div style="min-width:0"><h1 style="margin:0">Anna Becker</h1><div class="m">Studio Nord · Projektleitung</div></div></div><dl class="props"><dt>Mail</dt><dd class="tr">anna.becker@studio-nord.de</dd><dt>Telefon</dt><dd>+49 40 555 0123</dd><dt>Firma</dt><dd>Studio Nord GmbH</dd><dt>Adresse</dt><dd>Hafenstraße 12, 20457 Hamburg</dd></dl>`;
+  }
+  return `<section class="col main" aria-label="Detail">${head}${scw(`<div class="reader" style="${pad}"><div class="colw">${body}</div></div>`)}</section>`;
+}
+function stripHTML(L){
+  const rows = MAILS.map(m=>`<div class="srow"><span class="u ${m.u?'':'n'}"></span><b class="tr">${m.n}</b><span class="s tr">${m.s}</span><span class="tm">${m.t}</span></div>`).join('');
+  return `<section class="col main" aria-label="Posteingang"><div class="strip-h">${ic('inbox')}<b>Posteingang</b><span class="badge" aria-label="12 ungelesen">12</span><div class="search">${ic('search')}<span class="tr">Suchen</span></div></div>${scw(rows)}</section>`;
+}
+
+/* ---------- Interaktionsleiste ---------- */
+function rbHTML(it,L,open,extra=''){
+  const st=[];
+  const isMenu = !!it.menu;
+  const exp = S.menu===it.id;
+  const attrs = [`id="rb-${it.id}"`,`data-p="${it.p||0}"`,`aria-label="${esc(it.label.replace(' …','').replace('…',''))}${it.app?' – in '+it.app:''}"`, it.key?`aria-keyshortcuts="${esc(it.key)}"`:'', isMenu?`aria-haspopup="menu" aria-expanded="${exp}"`:'', it.pressed!==undefined?`aria-pressed="${!!it.pressed}"`:'', `tabindex="${it.first?0:-1}"`];
+  const cls=['rb',it.cls||'',S.hover===it.id?'is-hover':'',S.focus===it.id?'is-focus':'',it.flagged?'flagged':''].join(' ');
+  const mk = it.m?`<span class="mk" style="--m:var(--app-${it.m})" aria-hidden="true"></span>`:'';
+  const tipOn = (S.hover===it.id||S.focus===it.id) && !open && S.menu!==it.id;
+  const tip = tipOn?`<template class="tipsrc">${esc(it.label.replace(' …',''))}${it.app?` <span class="d">· ${it.app}</span>`:''}${it.key?`<kbd>${esc(it.key)}</kbd>`:''}</template>`:'';
+  const ckb = (it.pressed!==undefined) ? `<span class="ck ${it.pressed?'on':''}" style="margin-right:10px;border-color:var(--rail-text3)">${it.pressed?ic('check'):''}</span>` : '';
+  if(it.pressed!==undefined && open){ attrs.push('role="checkbox"',`aria-checked="${!!it.pressed}"`); attrs.splice(attrs.findIndex(a=>a.startsWith('aria-pressed')),1); }
+  return `<button class="${cls}" ${attrs.join(' ')} ${extra}><span class="lab">${open?ckb:''}<span class="tr">${esc(it.label)}</span></span>${it.key?`<span class="k"><kbd>${esc(it.key)}</kbd></span>`:''}<span class="ico">${ic(it.icon)}${mk}${it.cnt?`<span class="cnt">+${it.cnt}</span>`:''}</span>${tip}</button>`;
+}
+function railHTML(L,app){
+  const A=APPS[app];
+  const open = L.railOpen;
+  const groups = A.groups(L.sel);
+  let first=true;
+  const head = (L.cls==='wide') ? `<button class="rb head ${S.hover==='toggle'?'is-hover':''}" id="rb-toggle" data-p="0" aria-label="${open?'Aktionen einklappen':'Aktionen ausklappen'}" aria-keyshortcuts="]" aria-expanded="${open}" tabindex="-1"><span class="lab" style="color:var(--rail-text2);font-size:12px">${open?'Einklappen':'Ausklappen'}</span><span class="k"><kbd>]</kbd></span><span class="ico">${ic('panel-right')}</span></button><div class="sep" role="separator"></div>`:'';
+  const gHTML = groups.map((g,gi)=>`${gi?'<div class="sep" role="separator" data-sep></div>':''}<div role="group" aria-label="${g.title}" data-g="${g.id}" style="display:flex;flex-direction:column"><div class="gt">${g.title}</div>${g.items.map(it=>{ if(first){it.first=1;first=false;} if(app==='mail'&&it.id==='mark')it.flagged=0; return rbHTML(it,L,open);}).join('')}</div>`).join('');
+  const more = {id:'more',icon:'ellipsis',label:'Mehr',p:0,menu:[1]};
+  const ai = {...AI, cls:'ai'};
+  const aiBtn = `<button class="rb ai ${S.hover==='ai'?'is-hover':''} ${S.focus==='ai'?'is-focus':''}" id="rb-ai" aria-label="${L.aiOpen?'KI-Assistent schließen':'KI-Assistent'}" aria-keyshortcuts="I" aria-expanded="${L.aiOpen}" aria-controls="ai-panel" tabindex="-1"><span class="lab">KI-Assistent</span><span class="k"><kbd>I</kbd></span><span class="ico">${ic(L.aiOpen?'x':'sparkles')}</span>${(S.hover==='ai'||S.focus==='ai')&&!open?`<template class="tipsrc">${L.aiOpen?'KI-Assistent schließen':'KI-Assistent'} <span class="d">· mit dem Kontext dieser App</span><kbd>I</kbd></template>`:''}</button>`;
+  const w = (open?248:L.rw)+1; // Breite plus die Linie links (RailMode::width)
+  return `<div class="rail-slot" style="width:${((open&&!L.railOverlay)?248:L.rw)+1}px"><div class="rail ${open?'open':'closed'} ${L.railOverlay?'overlay':''}" style="width:${w}px;--rw:${L.rw}px" role="toolbar" aria-orientation="vertical" aria-label="Interaktionsleiste ${A.name}">${head}<div class="rail-items">${gHTML}</div><div class="rail-foot"><div class="sep" role="separator"></div>${rbHTML(more,L,open)}${aiBtn}</div></div></div>`;
+}
+/* Priorität je Höhe: was nicht passt, wandert der Reihe nach (p 4 → 1, unten zuerst) in „Mehr“ – sichtbar am Zähler. */
+function fitRail(){
+  const rail=document.querySelector('.rail'); if(!rail) return [];
+  const box=rail.querySelector('.rail-items');
+  const btns=[...box.querySelectorAll('.rb')];
+  const order=btns.map((b,i)=>({b,i,p:+b.dataset.p})).sort((a,b)=>b.p-a.p||b.i-a.i);
+  const hidden=[];
+  const tidy=()=>{ // Gruppen ohne sichtbare Knöpfe und deren Trenner ausblenden
+    let firstVisible=true;
+    box.querySelectorAll('[data-g]').forEach(g=>{
+      const vis=[...g.querySelectorAll('.rb')].some(b=>b.style.display!=='none');
+      g.style.display=vis?'flex':'none';
+      const sep=g.previousElementSibling; if(sep&&sep.hasAttribute('data-sep')) sep.style.display=(vis&&!firstVisible)?'block':'none';
+      if(vis) firstVisible=false;
+    });
+  };
+  tidy();
+  for(const o of order){ if(box.scrollHeight<=box.clientHeight+0.5) break; o.b.style.display='none'; hidden.push(o.b.id.slice(3)); tidy(); }
+  const more=document.getElementById('rb-more');
+  if(more){ more.querySelector('.cnt')?.remove(); if(hidden.length){ const c=document.createElement('span'); c.className='cnt'; c.textContent='+'+hidden.length; more.querySelector('.ico').appendChild(c); more.setAttribute('aria-label',`Mehr, ${hidden.length} ausgeblendet`); more.dataset.hidden=hidden.length; } else more.dataset.hidden=0; }
+  // erstes sichtbares Element bekommt tabindex 0 (Roving tabindex)
+  const vis=[...rail.querySelectorAll('.rb')].filter(b=>b.offsetParent);
+  vis.forEach((b,i)=>b.tabIndex=i===0?0:-1);
+  return hidden;
+}
+function flyHTML(L,app,hidden){
+  if(!S.menu) return '';
+  const A=APPS[app];
+  const all=A.groups(L.sel).flatMap(g=>g.items);
+  let rows='', title='';
+  const row=r=>r.sep?'<div class="fs"></div>':r.check?`<button class="fr" role="menuitemcheckbox" aria-checked="${!!r.on}"><span class="ck ${r.on?'on':''}">${r.on?ic('check'):''}</span><span class="tr">${r.label}</span>${r.key?`<kbd>${r.key}</kbd>`:''}</button>`
+    : r.radio?`<button class="fr" role="menuitemradio" aria-checked="${!!r.on}"><span class="rd ${r.on?'on':''}"></span><span class="tr">${r.label}</span></button>`
+    : `<button class="fr ${r.danger?'danger':''} ${r.hl?'is-hover':''}" role="menuitem">${ic(r.icon)}<span class="tr">${esc(r.label)}</span>${r.m?`<span class="mk2" style="--m:var(--app-${r.m})" title="${r.app}"></span>`:''}${r.key?`<kbd>${esc(r.key)}</kbd>`:''}</button>`;
+  if(S.menu==='more'){
+    const hid=all.filter(it=>hidden.includes(it.id));
+    title='Mehr';
+    rows = (hid.length?`<div class="ft">Wegen der Fensterhöhe hier (${hid.length})</div>`+hid.map(it=>row({...it})).join('')+'<div class="fs"></div><div class="ft">Selten gebraucht</div>':'')+A.more(L.sel).map(row).join('');
+  } else {
+    const it=all.find(x=>x.id===S.menu); if(!it||!it.menu) return '';
+    title=it.label; rows=it.menu.map(row).join('');
+  }
+  return `<div class="fly" id="fly" role="menu" aria-label="${esc(title)}" style="--hint-bg:var(--menu)"><div class="ft" style="color:var(--text);font-weight:500;font-size:13px">${esc(title)}</div>${scw(rows)}</div>`;
+}
+function placeFly(){
+  const f=document.getElementById('fly'); if(!f) return;
+  const b=document.getElementById('rb-'+S.menu); const app=document.getElementById('app').getBoundingClientRect();
+  const r=b.getBoundingClientRect(); const rail=document.querySelector('.rail').getBoundingClientRect();
+  f.style.right=(app.right-rail.left+4)+'px';
+  const h=f.offsetHeight; let top=r.top-app.top; if(top+h>app.height-8) top=Math.max(8,app.height-8-h);
+  f.style.top=top+'px';
+}
+
+/* ---------- KI-Paneel ---------- */
+function aiHTML(L,app){
+  const A=APPS[app]; const [ap,txt]=A.ctxChip(L.sel);
+  const reach = ['mail','calendar','contacts','tasks','notes'].filter(a=>a!==app).map(a=>({mail:['mail','Mail'],calendar:['calendar','Kalender'],contacts:['user','Kontakte'],tasks:['list-todo','Aufgaben'],notes:['file-text','Notizen']})[a]);
+  let conv='';
+  if(app==='mail' && S.ai==='switch'){
+    conv=`<div class="switch-note">Kontext gewechselt</div>
+     <div class="note">${ic('history')}<span>Das Gespräch zu „Angebot Relaunch – Termin nächste Woche?“ bleibt bei dieser Mail gespeichert und ist wieder da, wenn du sie öffnest.</span></div>
+     <div class="am">Neue Mail von Max Krüger. Was soll ich tun?</div>
+     <div class="sugg">
+      <button class="sg" style="--m:var(--app-mail)"><span class="sq">${ic('reply')}</span><span class="tr">Antwort entwerfen</span><span class="d">Mail</span></button>
+      <button class="sg" style="--m:var(--app-calendar)"><span class="sq">${ic('calendar-plus')}</span><span class="tr">Grillen am Samstag, 18 Uhr, eintragen</span><span class="d">Kalender</span></button>
+      <button class="sg" style="--m:var(--app-tasks)"><span class="sq">${ic('list-todo')}</span><span class="tr">Aufgabe: Fleisch besorgen</span><span class="d">Aufgaben</span></button></div>
+     <div class="note">${ic('info')}<span>Vorschläge in anderen Apps legen erst nach deiner Bestätigung etwas an.</span></div>`;
+  } else if(app==='mail'){
+    const card1 = S.ai==='done'
+     ? `<div class="done" role="status"><span class="okc">${ic('circle-check')}</span><div><b style="font-weight:500">Termin im Kalender angelegt</b><div style="color:var(--text2)">Abstimmung Relaunch · Do, 3. Dez · 15:00–15:30 · Einladung an Anna gesendet</div><div class="acts"><button class="btn">${ic('calendar')}Im Kalender öffnen</button><button class="btn ghost">${ic('rotate-ccw')}Rückgängig</button></div></div></div>`
+     : `<article class="card" style="--m:var(--app-calendar)" aria-label="Vorschlag für den Kalender"><div class="chd"><span class="apt"><span class="sq">${ic('calendar-plus')}</span><span class="tr">Kalender · Termin anlegen</span></span><span class="kv">${ic('sparkles')}KI-Vorschlag</span></div>
+       <dl class="cb"><dt>Titel</dt><dd class="tr">Abstimmung Relaunch</dd><dt>Wann</dt><dd>Do, 3. Dez · 15:00–15:30</dd><dt>Wer</dt><dd class="tr">Anna Becker, du</dd><dt>Kalender</dt><dd><span style="display:inline-flex;gap:6px;align-items:center"><span class="dot" style="--c:#5B8CFF"></span>Arbeit</span></dd></dl>
+       <label class="opt"><span class="ck on">${ic('check')}</span>Anna eine Einladung senden</label>
+       <div class="cf"><button class="btn ghost">Verwerfen</button><button class="btn" title="Im Kalender bearbeiten">Bearbeiten</button><button class="btn primary">${ic('check')}Termin anlegen</button></div></article>`;
+    conv=`<div class="um">Schlag Anna einen Termin nächste Woche vor und trag ihn ein.</div>
+     <div class="st">${ic('check')}<span>Fertig in 3 s</span><span class="tool">${ic('calendar')}Kalender gelesen · 2 freie Zeiten</span><span class="tool">${ic('mail')}Mail gelesen</span></div>
+     <div class="am">Donnerstag, 3. Dezember, passt: Du hast von 15:00 bis 16:00 frei, und Anna wünscht sich den Nachmittag. Ich schlage einen Termin und eine kurze Antwort vor.</div>
+     ${card1}
+     <article class="card" style="--m:var(--app-mail)" aria-label="Vorschlag für Mail"><div class="chd"><span class="apt"><span class="sq">${ic('reply')}</span><span class="tr">Mail · Antwort an Anna</span></span><span class="kv">${ic('sparkles')}KI-Vorschlag</span></div>
+       <div class="ctext">Hallo Anna, danke für das Angebot! Donnerstag, 3. Dezember, um 15:00 passt mir gut. Die Einladung kommt gleich. Viele Grüße, Sven</div>
+       <div class="cf"><button class="btn ghost">Verwerfen</button><button class="btn primary">${ic('square-pen')}Als Entwurf öffnen</button></div></article>
+     <div class="note">${ic('info')}<span>Nichts wird ohne deine Bestätigung angelegt oder gesendet. Laufende Schritte kannst du jederzeit stoppen.</span></div>`;
+  } else if(app==='calendar'){
+    conv=`<div class="um">Bereite den Termin vor.</div>
+     <div class="st">${ic('check')}<span>Fertig in 2 s</span><span class="tool">${ic('mail')}3 Mails mit Anna gelesen</span></div>
+     <div class="am">Aus den letzten Mails: Angebot mit drei Paketen, Umsetzung in zwei Phasen, offene Frage zum Zeitplan.</div>
+     <article class="card" style="--m:var(--app-notes)"><div class="chd"><span class="apt"><span class="sq">${ic('file-text')}</span><span class="tr">Notizen · Agenda anlegen</span></span><span class="kv">${ic('sparkles')}KI-Vorschlag</span></div><div class="ctext">1. Pakete aus dem Workshop · 2. Phasen und Termine · 3. Zeitplan.xlsx klären</div><div class="cf"><button class="btn ghost">Verwerfen</button><button class="btn primary">${ic('check')}Notiz anlegen</button></div></article>
+     <article class="card" style="--m:var(--app-mail)"><div class="chd"><span class="apt"><span class="sq">${ic('mail')}</span><span class="tr">Mail · Agenda an Anna</span></span><span class="kv">${ic('sparkles')}KI-Vorschlag</span></div><div class="ctext">Hallo Anna, für Donnerstag habe ich drei Punkte vorbereitet …</div><div class="cf"><button class="btn ghost">Verwerfen</button><button class="btn primary">${ic('square-pen')}Als Entwurf öffnen</button></div></article>`;
+  } else {
+    conv=`<div class="am">Was soll ich zu Anna Becker tun?</div><div class="sugg">
+      <button class="sg" style="--m:var(--app-mail)"><span class="sq">${ic('inbox')}</span><span class="tr">Letzte Mails zusammenfassen</span><span class="d">Mail</span></button>
+      <button class="sg" style="--m:var(--app-calendar)"><span class="sq">${ic('calendar-plus')}</span><span class="tr">Nächsten Termin vorschlagen</span><span class="d">Kalender</span></button>
+      <button class="sg" style="--m:var(--app-contacts)"><span class="sq">${ic('phone')}</span><span class="tr">Neue Nummer aus der Signatur übernehmen</span><span class="d">Kontakte</span></button></div>`;
+  }
+  const style = L.aiDock?`width:${L.P}px`:`width:${L.P}px;right:${(L.railOpen&&!L.railOverlay?248:L.rw)+1}px`;
+  return `<aside class="ai-panel ${L.aiDock?'':'overlay'}" id="ai-panel" role="dialog" aria-modal="false" aria-label="KI-Assistent" style="${style}">
+   <div class="aih">${ic('sparkles')}<b>KI-Assistent</b><button class="ib" aria-label="Neues Gespräch">${ic('plus')}</button><button class="ib" aria-label="KI-Assistent schließen">${ic('x')}</button></div>
+   <div class="ctx"><span class="lbl">Bezieht sich auf</span><div class="chip">${ic(A.icon)}<span class="ap">${ap}:</span><span class="tr">${esc(txt)}</span><button class="ib" aria-label="Kontext anheften" title="Kontext anheften: bleibt beim Wechsel stehen">${ic('pin')}</button></div>
+    <div class="reach"><span>Kann auch:</span>${reach.map(r=>`<span class="ra">${ic(r[0])}${r[1]}</span>`).join('')}</div></div>
+   ${scw(`<div class="conv">${conv}</div>`)}
+   <div class="ain"><div class="box"><div class="ph">Frag etwas oder sag, was passieren soll …</div><div class="row"><button class="ib" style="width:28px;height:28px" aria-label="Datei anhängen">${ic('paperclip')}</button><button class="send" aria-label="Senden">${ic('arrow-up')}</button></div></div></div></aside>`;
+}
+
+/* ---------- Ansichten ---------- */
+function renderApp(){
+  const W=document.getElementById('app').clientWidth, H=document.getElementById('app').clientHeight;
+  const L=layoutFor(W,H), app=S.app;
+  let main='';
+  if(L.cls==='strip' || (L.cls==='mini'&&H<280)) main=stripHTML(L);
+  else main = sideHTML(L,app) + (L.showList?listHTML(L,app):'') + (L.showReader?readerHTML(L,app):'');
+  const ai = L.aiOpen ? aiHTML(L,app) : '';
+  document.getElementById('app').innerHTML = main + (L.aiDock?ai:'') + railHTML(L,app) + (!L.aiDock?ai:'');
+  // Leiste über dem Overlay-Paneel? Nein: das Paneel liegt links neben der Leiste, die Leiste bleibt sichtbar.
+  const hidden = fitRail();
+  if(S.menu){ document.getElementById('app').insertAdjacentHTML('beforeend',flyHTML(L,app,hidden)); placeFly(); }
+  placeTips(); markScroll(); titleTruncated();
+  window.__L=L; window.__hidden=hidden;
+}
+function placeTips(){ const app=document.getElementById('app'), A=app.getBoundingClientRect(); document.querySelectorAll('#app .rb .tipsrc').forEach(t=>{ const b=t.closest('.rb'); if(!b.offsetParent) return; const r=b.getBoundingClientRect(); const rail=b.closest('.rail').getBoundingClientRect(); const d=document.createElement('div'); d.className='tip'; d.setAttribute('role','tooltip'); d.id='tip-'+b.id; d.innerHTML=t.innerHTML; app.appendChild(d); b.setAttribute('aria-describedby',d.id); d.style.right=(A.right-rail.left+8)+'px'; let top=r.top-A.top+(r.height-d.offsetHeight)/2; top=Math.min(Math.max(4,top),A.height-d.offsetHeight-4); d.style.top=top+'px'; }); }
+function markScroll(){ document.querySelectorAll('.scw').forEach(w=>{const s=w.querySelector('.sc'); w.classList.toggle('more', s.scrollHeight>s.clientHeight+1 && s.scrollTop+s.clientHeight<s.scrollHeight-1); }); }
+function titleTruncated(){ document.querySelectorAll('.tr').forEach(e=>{ if(e.scrollWidth>e.clientWidth+0.5) e.title=e.textContent.trim(); else e.removeAttribute('title'); }); }
+
+function renderPattern(){
+  const H=document.getElementById('app').clientHeight-110;
+  const col=(app,title,sub)=>{
+    const L={cls:'wide',rw:60,sel:true,aiOpen:false,railOpen:false,railOverlay:false};
+    const Lo={...L,railOpen:true};
+    S.app=app;
+    return `<div class="pcol"><h2>${ic(APPS[app].icon)}${title}</h2><div class="sub">${sub}</div><div class="pframe" style="--ph:${H}px"><div class="pr" style="width:63px" data-app="${app}" data-mode="closed">${railHTML(L,app)}</div><div class="pr" style="width:251px" data-app="${app}" data-mode="open">${railHTML(Lo,app)}</div></div></div>`;
+  };
+  document.getElementById('app').innerHTML = `<div class="pat">${col('mail','Mail','eigene Symbole: Stift, Antworten, Archiv')}${col('calendar','Kalender','eigene Symbole: Kalender, Video')}${col('contacts','Kontakte','eigene Symbole: Person, Telefon, Stern')}
+   <div class="legend"><h2>Leisten-Muster</h2><ol>
+   <li><b>Reihenfolge fest:</b> Kopf · App · Kontext · In anderen Apps · Mehr · KI.</li>
+   <li><b>App</b> (oben, immer gleich): höchstens 2 Werkzeuge der App, das erste ist „Neu“ mit dem Anlege-Symbol der App.</li>
+   <li><b>Kontext</b>: Aktionen zum gewählten Objekt, höchstens 6. Ohne Auswahl: Aktionen der Ansicht.</li>
+   <li><b>In anderen Apps</b>: Symbol = Anlege-Symbol der Ziel-App, Farbmarke der Ziel-App, Tooltip nennt sie.</li>
+   <li><b>Mehr</b> sammelt Seltenes und alles, was die Höhe nicht fasst, mit Zähler „+n“.</li>
+   <li><b>KI</b> ist überall gleich: unten rechts, rot, quadratisch, Taste I.</li>
+   <li>Knöpfe rechteckig über die volle Breite, 44 px hoch, Symbole bleiben beim Ausklappen an ihrer Stelle.</li>
+   <li>Trenner zwischen Gruppen über die volle Breite, im ausgeklappten Zustand mit Gruppentitel.</li>
+   </ol></div></div>`;
+  document.querySelectorAll('.pr').forEach(p=>{ /* Priorität je Leiste einzeln anwenden */ });
+  document.querySelectorAll('.pr .rail').forEach(r=>{ const box=r.querySelector('.rail-items'); });
+  titleTruncated();
+}
+function renderMeasure(){
+  const z=4;
+  const box=(rw,label)=>{ const icon=20, gap=(rw-icon)/2; const s=rw*z;
+    return `<div class="mbox"><h3>${label}</h3><div class="mzoom" style="width:${s+160}px;height:${s+90}px">
+     <div style="position:absolute;left:0;top:0;width:${s}px;height:${s}px;background:var(--accent);color:#fff;display:grid;place-items:center"><svg class="i" style="width:${icon*z}px;height:${icon*z}px;stroke-width:1.9" aria-hidden="true"><use href="#i-sparkles"/></svg></div>
+     <div style="position:absolute;left:${gap*z}px;top:${gap*z}px;width:${icon*z}px;height:${icon*z}px;outline:1px dashed rgba(255,255,255,.8)"></div>
+     <div class="dl" style="left:0;top:${s+14}px;width:${s}px;height:1px"></div><div class="dim" style="left:0;top:${s+20}px;width:${s}px;text-align:center">Fläche ${rw} × ${rw} px · ${String(rw/16).replace('.',',')} × ${String(rw/16).replace('.',',')} rem</div>
+     <div class="dl" style="left:${(gap+icon)*z}px;top:${(gap+icon/2)*z}px;width:${gap*z}px;height:2px;background:#fff"></div><div class="dim" style="left:${s+10}px;top:${(gap+icon/2)*z-8}px">← rechts ${gap} px · ${String(gap/16).replace('.',',')} rem</div>
+     <div class="dl" style="left:${(gap+icon/2)*z}px;top:${(gap+icon)*z}px;width:2px;height:${gap*z}px;background:#fff"></div><div class="dim" style="left:${s+10}px;top:${s-gap*z/2-8}px">↓ unten ${gap} px · ${String(gap/16).replace('.',',')} rem</div>
+     <div class="dim" style="left:${s+10}px;top:${gap*z-4}px">Symbol ${icon} × ${icon} px · ${String(icon/16).replace('.',',')} rem</div>
+     <div class="dim" style="left:0;top:${s+44}px;color:var(--text3)">Fenster­rand rechts und unten = Kante der Fläche</div></div></div>`; };
+  document.getElementById('app').innerHTML = `<div class="meas">${box(60,'Breit und Mittel (Leiste 60 px)')}${box(48,'Schmal, Mini, flache Leiste (Leiste 48 px)')}
+   <div class="mbox" style="align-items:flex-start"><h3>Kontrast (WCAG 2.2)</h3><table class="mtab" id="ctab"></table><div style="font-size:12px;color:var(--text3);max-width:340px;line-height:16px">Rot = Torro-Rot <code>accent</code> #D50C0C aus dem Theme (Primärknopf, Logo, Heute). Die Fehlerfarbe <code>error</code> #FF3B30 bedeutet „kaputt, abgelehnt“ und hält mit Weiß nur 3,5 : 1.</div></div></div>`;
+  const rows=[['Weißes Symbol auf accent #D50C0C','#FFFFFF','#D50C0C',4.5],['Weißes Symbol auf Hover #BB0B0B','#FFFFFF','#BB0B0B',4.5],['Weißes Symbol auf offen #A50909','#FFFFFF','#A50909',4.5],['Fläche accent gegen Leiste dunkel #000000','#D50C0C','#000000',3],['Fläche accent gegen Leiste hell #111214','#D50C0C','#111214',3],['Fokusring Weiß auf accent','#FFFFFF','#D50C0C',3],['Zum Vergleich: Weiß auf error #FF3B30','#FFFFFF','#FF3B30',4.5]];
+  document.getElementById('ctab').innerHTML='<tr><th>Paar</th><th>Verhältnis</th><th>Ziel</th></tr>'+rows.map(r=>{const c=contrast(r[1],r[2]);return `<tr><td>${r[0]}</td><td><b style="font-weight:600">${c.toFixed(2).replace('.',',')} : 1</b></td><td>${c>=r[3]?'✓':'✗'} ${String(r[3]).replace('.',',')} : 1</td></tr>`}).join('');
+}
+function lum(hex){ const n=parseInt(hex.slice(1),16); return [n>>16&255,n>>8&255,n&255].map(v=>{v/=255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4}).reduce((a,v,i)=>a+v*[0.2126,0.7152,0.0722][i],0); }
+function contrast(a,b){ const x=lum(a),y=lum(b); return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05); }
+
+/* ---------- Messung: nichts abgeschnitten, Leiste nach Regeln ---------- */
+function rgbHex(c){ const m=c.match(/\d+(\.\d+)?/g); if(!m) return null; return '#'+m.slice(0,3).map(v=>(+v).toString(16).padStart(2,'0')).join(''); }
+function runCheck(){
+  const AR=document.getElementById("app").getBoundingClientRect(); const out={url:location.search, frame:[Math.round(AR.width),Math.round(AR.height)], cls:window.__L?.cls, problems:[], info:{}};
+  const P=(what,el)=>out.problems.push(what+(el?' · '+describe(el):''));
+  const describe=e=>{ let s=e.tagName.toLowerCase(); if(e.id) s+='#'+e.id; else if(e.className&&typeof e.className==='string') s+='.'+e.className.trim().split(/\s+/).slice(0,2).join('.'); const t=(e.getAttribute('aria-label')||e.textContent||'').trim().slice(0,40); return s+(t?` „${t}“`:''); };
+  const root=document.getElementById('app'); const R=root.getBoundingClientRect();
+  const visible=e=>{ const cs=getComputedStyle(e); if(cs.display==='none'||cs.visibility==='hidden') return false; const r=e.getBoundingClientRect(); return r.width>0&&r.height>0; };
+  const all=[...root.querySelectorAll('*')].filter(e=>!e.closest('svg')||e.tagName==='svg').filter(visible);
+  const scrollAnc=e=>{ for(let a=e.parentElement;a&&a!==root;a=a.parentElement){ const cs=getComputedStyle(a); if(/(auto|scroll)/.test(cs.overflowY+cs.overflowX)) return a; } return null; };
+  const isLeaf=e=>e.tagName==='svg'||e.tagName==='BUTTON'||e.tagName==='KBD'||[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim());
+  for(const e of all){
+    if(e.closest('.sr')) continue;
+    const r=e.getBoundingClientRect(); const cs=getComputedStyle(e);
+    const sa=scrollAnc(e);
+    if(isLeaf(e)){
+      // 1) außerhalb des Fensters (ohne Scrollbehälter)
+      if(!sa && (r.right>R.right+0.5||r.bottom>R.bottom+0.5||r.left<R.left-0.5||r.top<R.top-0.5)) P('außerhalb des Fensters',e);
+      // 2) von einem Vorfahren mit overflow hidden/clip abgeschnitten
+      for(let a=e.parentElement;a&&a!==root.parentElement;a=a.parentElement){ const ac=getComputedStyle(a); if(a===sa) break; if(/(hidden|clip)/.test(ac.overflowX+ac.overflowY)){ const ar=a.getBoundingClientRect(); if(a.classList.contains('tr')) break; if(r.right>ar.right+0.5||r.bottom>ar.bottom+0.5||r.left<ar.left-0.5||r.top<ar.top-0.5){ P('abgeschnitten von '+describe(a),e); } break; } }
+    }
+    // 3) gekürzter Text braucht Tooltip mit dem Volltext
+    if(/(hidden|clip)/.test(cs.overflowX) && e.scrollWidth>e.clientWidth+0.5 && !e.matches('.sc,.rail-items,#app,.side,.pat,.mzoom') && !e.closest('[title]')) P('gekürzt ohne Tooltip',e);
+    // 4) Scrollbehälter mit verborgenem Inhalt braucht sichtbaren Hinweis
+    if(/(auto|scroll)/.test(cs.overflowY) && e.scrollHeight>e.clientHeight+1){ const w=e.closest('.scw'); const h=w&&w.querySelector(':scope>.hint'); if(!h||getComputedStyle(h).display==='none') P('verborgener Inhalt ohne Scroll-Hinweis',e); }
+  }
+  // 5) Leiste: rechteckig, volle Breite, nichts überlappt, nichts versteckt ohne Zähler
+  document.querySelectorAll('#app .rail').forEach(rail=>{
+    const rr=rail.getBoundingClientRect(); const inner=rail.clientWidth;
+    const btns=[...rail.querySelectorAll('.rb')].filter(visible);
+    btns.forEach(b=>{ const cs=getComputedStyle(b); const br=b.getBoundingClientRect();
+      if(parseFloat(cs.borderTopLeftRadius)+parseFloat(cs.borderBottomRightRadius)>0) P('Leistenknopf gerundet',b);
+      if(Math.abs(br.width-inner)>0.5) P(`Leistenknopf nicht volle Breite (${br.width} statt ${inner})`,b);
+      if(br.bottom>rr.bottom+0.5||br.top<rr.top-0.5) P('Leistenknopf außerhalb der Leiste',b); });
+    for(let i=1;i<btns.length;i++){ if(btns[i].getBoundingClientRect().top<btns[i-1].getBoundingClientRect().bottom-0.5) P('Leistenknöpfe überlappen',btns[i]); }
+    const items=rail.querySelector('.rail-items'); if(items.scrollHeight>items.clientHeight+0.5) P('Leistenknöpfe abgeschnitten',items);
+    const more=rail.querySelector('#rb-more'); const hid=[...rail.querySelectorAll('.rail-items .rb')].filter(b=>b.style.display==='none').length;
+    if(hid && (!more||!visible(more)||+more.dataset.hidden!==hid)) P(`${hid} ausgeblendet, aber „Mehr“ zeigt es nicht`,rail);
+    out.info.sichtbar=btns.filter(b=>b.closest('.rail-items')).map(b=>b.id.slice(3)); out.info.inMehr=window.__hidden||[];
+    // 6) KI unten rechts, Abstand des Symbols unten = rechts
+    const ai=rail.querySelector('.rb.ai');
+    if(!ai) P('KI-Knopf fehlt',rail); else if(document.querySelector('.pat')==null){ const ar=ai.getBoundingClientRect(); const ir=ai.querySelector('.ico svg').getBoundingClientRect();
+      if(Math.abs(ar.right-R.right)>0.5||Math.abs(ar.bottom-R.bottom)>0.5) P(`KI-Knopf nicht unten rechts (${ar.right},${ar.bottom})`,ai);
+      const dB=+(ar.bottom-ir.bottom).toFixed(2), dR=+(ar.right-ir.right).toFixed(2);
+      if(Math.abs(dB-dR)>0.5) P(`KI-Symbol: unten ${dB} px, rechts ${dR} px`,ai);
+      const bg=rgbHex(getComputedStyle(ai).backgroundColor), fg=rgbHex(getComputedStyle(ai).color);
+      const c=contrast(fg,bg); if(c<4.5) P(`KI-Symbol Kontrast ${c.toFixed(2)}:1`,ai);
+      out.info.ki={flaeche:`${ar.width}×${ar.height}`, symbol:`${ir.width}×${ir.height}`, abstandUnten:dB, abstandRechts:dR, farbe:bg, kontrast:+c.toFixed(2)};
+    }
+  });
+  document.getElementById('check-result').textContent=JSON.stringify(out);
+  document.title=out.problems.length?'CHECK:FAIL '+out.problems.length:'CHECK:OK';
+  return out;
+}
+
+/* ---------- Umschaltleiste ---------- */
+function chrome(){
+  const B=(k,opts)=>`<span class="lb">${k}</span>`+opts.map(([v,l])=>`<button data-k="${k}" data-v="${v}" aria-pressed="${S[k]===v}">${l}</button>`).join('');
+  document.getElementById('chrome').innerHTML=B('view',[['app','App'],['pattern','Muster'],['measure','Maße']])+B('app',[['mail','Mail'],['calendar','Kalender'],['contacts','Kontakte']])+B('sel',[['1','Objekt gewählt'],['0','ohne Auswahl']])+B('rail',[['auto','Leiste auto'],['closed','zu'],['open','offen']])+B('ai',[['0','KI zu'],['1','KI offen'],['done','bestätigt'],['switch','Mail gewechselt']])+B('menu',[['','kein Menü'],['reply','Antworten ▸'],['mark','Markieren ▸'],['more','Mehr ▸']])+B('theme',[['light','Hell'],['dark','Dunkel']]);
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-k]'); if(b){ S[b.dataset.k]=b.dataset.v; const u=new URLSearchParams(location.search); u.set(b.dataset.k,b.dataset.v); history.replaceState(null,'','?'+u); if(b.dataset.k==='theme') document.documentElement.dataset.theme=S.theme; render(); return; }
+  const r=e.target.closest('.rb'); if(r){ const id=r.id.slice(3);
+    if(id==='ai'){ S.ai=S.ai==='0'?'1':'0'; S.menu=''; }
+    else if(id==='toggle'){ S.rail=(window.__L?.railOpen)?'closed':'open'; }
+    else if(r.hasAttribute('aria-haspopup')){ S.menu=S.menu===id?'':id; }
+    render(); }
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ if(S.menu){S.menu='';render();} else if(S.ai!=='0'){S.ai='0';render();document.getElementById('rb-ai')?.focus();} }
+  const t=e.target; if(t.classList&&t.classList.contains('rb')&&(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Home'||e.key==='End')){
+    const vis=[...document.querySelectorAll('.rail .rb')].filter(b=>b.offsetParent); let i=vis.indexOf(t);
+    i = e.key==='Home'?0:e.key==='End'?vis.length-1:(i+(e.key==='ArrowDown'?1:-1)+vis.length)%vis.length;
+    vis.forEach(b=>b.tabIndex=-1); vis[i].tabIndex=0; vis[i].focus(); e.preventDefault(); }
+});
+function render(){ chrome(); const a=document.getElementById('app'); if(FW){a.style.cssText=`flex:none;width:${FW}px;height:${FH}px`;} if(S.view==='pattern') renderPattern(); else if(S.view==='measure') renderMeasure(); else renderApp(); if(S.check) runCheck(); }
+addEventListener('resize',()=>render());
+document.fonts.ready.then(()=>{ render(); document.documentElement.dataset.ready='1'; });
+render();
+</script>
+</body>
+</html>

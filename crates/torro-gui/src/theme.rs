@@ -145,7 +145,10 @@ pub struct Palette {
     pub line_selected: Color,
     /// Keyboard focus: a 2-px ring with 1 px gap (translucent, never red).
     pub focus_ring: Color,
-    /// Torro red: only the primary button, today, the now line and the app logo.
+    /// Torro red: only the primary button, today, the now line, the app logo and – since issue #899
+    /// (E3) – the AI assistant at the bottom of the interaction rail
+    /// ([`crate::widgets::interaction_rail`]), the suite's one loud place for the AI. Never `error`
+    /// for it: white on `error` holds only 3.55:1, on `accent` 5.40:1.
     pub accent: Color,
     /// Text and icons on [`Palette::accent`] (white). Red itself is never used as small text.
     pub on_accent: Color,
@@ -827,6 +830,19 @@ pub mod size {
     /// `widgets::RailMode::Expanded`).
     pub fn rail_wide() -> f32 {
         design::with(|t| t.design.size.rail_wide)
+    }
+    /// 48: the interaction rail in narrow windows, mini and the strip (issue #899, E4): a
+    /// [`control_lg`] and [`super::space::s()`] beside it, so its icons keep their axis and the
+    /// content keeps its room. Derived, as it follows the button of the step: 42 in Dense, 54 in
+    /// Comfort.
+    pub fn rail_compact() -> f32 {
+        control_lg() + super::space::s()
+    }
+    /// 44: a button of the interaction rail (issue #899, E1), as high as a row the pointer meets
+    /// with ease and over the rail's whole width: [`control_lg`] and [`super::space::xs()`]. 40 in
+    /// Dense, 48 in Comfort.
+    pub fn rail_button() -> f32 {
+        control_lg() + super::space::xs()
     }
     /// 600: the widest the text of a mail stands in the reader (issue #291), the reading column; its
     /// padding is [`crate::layout::reading_padding`]. Console: 1200, the mail fills the reader.

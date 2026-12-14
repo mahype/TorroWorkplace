@@ -19,6 +19,11 @@ use crate::theme::palette;
 pub const SIZE: f32 = 16.0;
 /// Edge length of an icon inside a button, in logical pixels.
 pub const SIZE_SM: f32 = 14.0;
+/// Edge length of an icon on a button of the interaction rail (issue #899, E1), which is larger
+/// than a button elsewhere: the rail's buttons reach over its whole width.
+pub const SIZE_RAIL: f32 = 18.0;
+/// Edge length of the AI's sparkles at the bottom of the interaction rail (issue #899, E2).
+pub const SIZE_AI: f32 = 20.0;
 
 /// The bundled Lucide icons. Names follow the current Lucide names (`ellipsis`, `panel-left`,
 /// `square-check`, `chart-gantt`); older aliases from the prototypes map to these.
@@ -71,6 +76,10 @@ pub enum Icon {
     PanelLeft,
     /// "Expand actions" / "Collapse actions" (task E14.1): the action rail at the right of a mail.
     PanelRight,
+    /// `panel-right-open`: the interaction rail's head while it is collapsed – it expands (issue #899).
+    PanelRightOpen,
+    /// `panel-right-close`: the interaction rail's head while it is expanded – it collapses (issue #899).
+    PanelRightClose,
     ArrowUpRight,
     /// "Newest first" (task E8.15): sorted descending by arrival.
     ArrowDownWideNarrow,
@@ -327,6 +336,8 @@ impl Icon {
         Icon::CirclePlus,
         Icon::PanelLeft,
         Icon::PanelRight,
+        Icon::PanelRightOpen,
+        Icon::PanelRightClose,
         Icon::ArrowUpRight,
         Icon::ArrowDownWideNarrow,
         Icon::ArrowUpNarrowWide,
@@ -493,6 +504,8 @@ impl Icon {
             Icon::CirclePlus => include_bytes!("../assets/icons/circle-plus.svg"),
             Icon::PanelLeft => include_bytes!("../assets/icons/panel-left.svg"),
             Icon::PanelRight => include_bytes!("../assets/icons/panel-right.svg"),
+            Icon::PanelRightOpen => include_bytes!("../assets/icons/panel-right-open.svg"),
+            Icon::PanelRightClose => include_bytes!("../assets/icons/panel-right-close.svg"),
             Icon::ArrowUpRight => include_bytes!("../assets/icons/arrow-up-right.svg"),
             Icon::ArrowDownWideNarrow => include_bytes!("../assets/icons/arrow-down-wide-narrow.svg"),
             Icon::ArrowUpNarrowWide => include_bytes!("../assets/icons/arrow-up-narrow-wide.svg"),
