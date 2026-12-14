@@ -3463,6 +3463,12 @@ pub fn path_menu_frame(icon: bool) -> f32 {
     pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM
 }
 
+/// How wide a [`path_menu_fit`] with an icon is when its label does not fit: the icon and the chevron alone, with one
+/// gap between them.
+pub fn path_menu_icon_width() -> f32 {
+    (path_menu_frame(true) - ICON_GAP).ceil()
+}
+
 /// How wide a [`path_menu_fit`] is with its whole `label` (at most [`PATH_MENU_ROOM`] of it): a header that sets its
 /// width itself gives it at most this.
 pub fn path_menu_width(icon: bool, label: &str) -> f32 {

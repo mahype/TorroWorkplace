@@ -2341,7 +2341,7 @@ impl Ui {
     /// Whether the top row names the app. A narrow window gives a page below the section that room (issue #1054, the
     /// designer's review of #791): the page's name is never cut, and the drawer still names the app.
     fn shows_app_title(&self, class: SizeClass) -> bool {
-        class != SizeClass::Narrow || self.page_back().is_none()
+        class != SizeClass::Narrow || self.page_back().is_none() || self.drawer
     }
 
     fn top_row(&self, class: SizeClass) -> TopRow<Message> {
@@ -2608,10 +2608,14 @@ impl Ui {
                     let free = (room.width - rest).max(0.0);
                     let width = match free >= widgets::path_menu_width(true, &label) {
                         true => widgets::path_menu_width(true, &label),
-                        false => free.min(widgets::path_menu_frame(true).ceil()),
+                        false => widgets::path_menu_icon_width(),
                     };
-                    let fit = widgets::path_menu_fit(&nav, Some(section.icon()), label, menu.clone());
-                    let mut title = row![container(fit).width(width), path_chevron()];
+                    let mut title = row![];
+                    // Where not even its icon fits, the menu goes too: the arrow leads back, the page keeps its name.
+                    if free >= width {
+                        let fit = widgets::path_menu_fit(&nav, Some(section.icon()), label, menu.clone());
+                        title = title.push(container(fit).width(width)).push(path_chevron());
+                    }
                     if let Some((step, up)) = parent {
                         title = title.push(widgets::path_step(step, Some(up))).push(path_chevron());
                     }
@@ -2792,7 +2796,7 @@ fn crumb<'a>(section: Section, parent: Option<(String, Message)>, name: String, 
 /// Whether a medium path with the step `parent` between section and page leaves the section's menu room for its
 /// icon and chevron in `room` (issue #1054). Else the step goes, as the arrow and the page's name lead back as well.
 fn medium_path_fits(parent: &str, page: &str, room: f32) -> bool {
-    widgets::path_menu_frame(true) + medium_path_rest(Some(parent), page) <= room
+    widgets::path_menu_icon_width() + medium_path_rest(Some(parent), page) <= room
 }
 
 /// The width of a medium path after the section's menu: its chevrons, the step `parent` when there is one, the
@@ -3369,6 +3373,9 @@ mod tests {
             assert_eq!(ui.shows_app_title(layout::of(size)), title, "{size:?}");
             let _ = ui.view();
         }
+        // The drawer over a narrow page names the app again.
+        ui.drawer = true;
+        assert!(ui.shows_app_title(SizeClass::Narrow), "the drawer");
         let list = started(&["--demo", "--open", "connections"]);
         assert!(list.page_parent().is_none(), "the section's own page");
         assert!(list.shows_app_title(SizeClass::Narrow));

@@ -1243,9 +1243,10 @@ fn add_foot<'a>(
     status: Option<String>,
     busy: bool,
 ) -> Element<'a, super::Message> {
+    // "Adding…" carries the spinning icon ([`widgets::busy_button`]); the gap between the two buttons is one `s`.
     let buttons_width = widgets::text_button_width(false, tr("Cancel"))
-        + widgets::text_button_width(false, tr("Add")).max(widgets::text_button_width(false, tr("Adding…")))
-        + 2.0 * space::s();
+        + widgets::text_button_width(false, tr("Add")).max(widgets::text_button_width(true, tr("Adding…")))
+        + space::s();
     let line = responsive(move |room| {
         let cancel = widgets::text_button(None, tr("Cancel"), style::button::secondary, Some(msg(Message::CloseAdd)));
         let primary = match busy {
