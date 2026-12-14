@@ -209,6 +209,11 @@ nicht: Er bebildert nur PDFs, die sein eigenes Werkzeug geliefert hat, und nur i
   ihrer Art ist, sonst das Symbol. Den Renderer des Kerns fragt noch keine Karte: Die Dateien des Registers sind
   PDFs, und eine Karte für eine Bilddatei des Rechners gibt es noch nicht. Fotos kommen als Anbieter mit #799,
   MCP-Server werden mit #795 gefragt.
+- **Wann ein Anbieter nicht liefern kann** (Entscheidung von Sven, 12.12.2026): Der eigene Nextcloud-Server gilt
+  genau dann als nicht verfügbar, wenn sein **App-Schlüssel fehlt** – ohne ihn geht nichts an den Server, mit ihm
+  antwortet er über WebDAV. Ob im Konto ein Chat eingerichtet ist, sagt darüber nichts. Ein MCP-Server gilt als
+  nicht verfügbar, wenn er abgeschaltet ist (Symbol `power-off`, keine Warnfarbe) oder nicht mehr installiert ist
+  (dann steht in der Liste sein zuletzt bekannter Name, sonst seine Kennung).
 - **Im Chat mit Leuten nur eigene Renderer:** Dort gibt es kein Werkzeug, das den Server gerufen hätte, und er
   sähe sonst Dateien anderer Leute.
 - Ein Anbieter bekommt **nur die eine Datei**, die angezeigt wird, nie einen Ordner oder eine Liste.
