@@ -84,7 +84,7 @@ use std::time::{Duration, Instant};
 use iced::theme::Mode;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, responsive, row, rule, scrollable, stack, svg};
-use iced::{Alignment, Element, Fill, Padding, Size, Subscription, Task, Theme};
+use iced::{Alignment, Element, Fill, Length, Padding, Size, Subscription, Task, Theme};
 use torro_core::AppId;
 use torro_core::design::{Part, Selection};
 use torro_core::i18n::tr;
@@ -337,6 +337,9 @@ pub enum Action {
     /// as it opens, issue #299; the first field marked wrong in the form of a server of one's own,
     /// #302).
     Focus(iced::widget::Id),
+    /// Scroll the page until the container with this id stands 16 below the header bar (issue #1054, "Go to
+    /// {type}" of the file previews). Nothing happens when it is not on the page.
+    ScrollTo(iced::widget::Id),
     /// Put this text on the clipboard (a new key, task A.6).
     Copy(String),
     /// Find, connect or disconnect a coding agent's MCP entry or hooks (task A.7), or read the
@@ -725,9 +728,10 @@ impl Ui {
                 ui.setup = Some(setup::State::new(step, &ui.data.settings));
             }
         }
-        if let Some(open) = open {
-            ui.open(open);
-        }
+        let jump = match open {
+            Some(open) => ui.open(open),
+            None => Task::none(),
+        };
         // `--section assistant` and `--section bot:<id>` bring the assistant's window to the front
         // once the core answers (task S.35); the demo starts nothing.
         ui.target = ui.launch.client.clone().filter(|_| !demo);
@@ -781,12 +785,15 @@ impl Ui {
             import,
             hooks,
             slots,
+            jump,
         ]);
         (ui, task)
     }
 
-    /// Goes to the state `--open` asks for, the way a click would: through the pages' messages.
-    fn open(&mut self, open: Open) {
+    /// Goes to the state `--open` asks for, the way a click would: through the pages' messages. Their tasks are
+    /// dropped, so a picture shows no focus or request of a message; only the jump of "Go to" comes back, which the
+    /// state is about (issue #1054).
+    fn open(&mut self, open: Open) -> Task<Message> {
         let first_account = accounts::listed(&self.data.accounts).next().map(|account| account.id.clone());
         let first_template = self.data.templates.first().map(|template| template.id.clone());
         let messages = match open {
@@ -1108,6 +1115,10 @@ impl Ui {
             Open::FilePreviews
             | Open::FilePreviewsAdd
             | Open::FilePreviewsAddValid
+            | Open::FilePreviewsAddHint
+            | Open::FilePreviewsAddDuplicate
+            | Open::FilePreviewsAddDropped
+            | Open::FilePreviewsGoTo
             | Open::FilePreviewsMenu
             | Open::FilePreviewsStates
             | Open::FilePreviewsRemoved
@@ -1145,6 +1156,25 @@ impl Ui {
                     Open::FilePreviewsAddValid => {
                         messages.extend([page(Previews::OpenAdd), page(Previews::KindText("image/heic".into()))]);
                     }
+                    // Issue #1054: the live hint with the note on `.heic` and the foot's sentence, "Go to" under a kind
+                    // listed already, a provider dropped by a new kind, and the ring after "Go to".
+                    Open::FilePreviewsAddHint => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("Image/HEIC".into())),
+                        page(Previews::Provider("nextcloud".into())),
+                    ]),
+                    Open::FilePreviewsAddDuplicate => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("ACPROJ".into())),
+                        page(Previews::SubmitAdd),
+                    ]),
+                    Open::FilePreviewsAddDropped => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("image/webp".into())),
+                        page(Previews::Provider("core".into())),
+                        page(Previews::KindText("image/tiff".into())),
+                    ]),
+                    Open::FilePreviewsGoTo => messages.push(page(Previews::GoTo(".heic".into()))),
                     Open::FilePreviewsMenu => {
                         let toggle = widgets::DropdownEvent::Toggle(Menu::Add(".acproj".into()));
                         messages.push(page(Previews::Menus(toggle)));
@@ -1210,6 +1240,7 @@ impl Ui {
             Open::ExtensionDetail
             | Open::ExtensionReview
             | Open::ExtensionCrashed
+            | Open::ExtensionLongName
             | Open::ExtensionFolder
             | Open::ExtensionUnbounded
             | Open::ExtensionUnusable => {
@@ -1222,6 +1253,9 @@ impl Ui {
                 }
                 if open == Open::ExtensionUnusable {
                     launch::demo_unusable(&mut self.data);
+                }
+                if open == Open::ExtensionLongName {
+                    launch::demo_long_name(&mut self.data);
                 }
                 let id = match open {
                     Open::ExtensionCrashed => "github",
@@ -1387,6 +1421,10 @@ impl Ui {
         };
         for message in messages {
             let _ = self.update(message);
+        }
+        match open {
+            Open::FilePreviewsGoTo => self.perform(Action::ScrollTo(connections::previews::group_id(".heic"))),
+            _ => Task::none(),
         }
     }
 
@@ -1979,6 +2017,18 @@ impl Ui {
         self.drawer = false;
     }
 
+    /// The step between the section and the page open below it in the header's path ("MCP servers › Built-in ›
+    /// File previews", issue #1054), with what pressing it sends; `None` where the page lies right below the
+    /// section. Asked of the page as its header is, so the pages that have no such step stay as they are.
+    fn page_parent(&self) -> Option<(String, Message)> {
+        match self.section {
+            Section::Connections => {
+                connections::parent(&self.connections).map(|(name, back)| (name, Message::Connections(back)))
+            }
+            _ => None,
+        }
+    }
+
     /// The way up from the page open below the section, as the header's arrow sends it; `None` on the
     /// section's own page.
     fn page_back(&self) -> Option<Message> {
@@ -2172,6 +2222,7 @@ impl Ui {
             }
             Action::Copy(text) => iced::clipboard::write(text),
             Action::Focus(id) => iced::widget::operation::focus(id),
+            Action::ScrollTo(id) => widgets::scroll_to_widget(page_scroll(), id, space::l()),
             Action::Setup(job) => {
                 Task::perform(crate::client_setup::perform(job), |outcome| Message::Mcp(mcp::Message::Setup(outcome)))
             }
@@ -2291,13 +2342,58 @@ impl Ui {
     /// The window's top row (issue #459): the panel button and what lies over the top of the window.
     /// No settings button (issue #803): this window is the settings of the suite, and "General" stands
     /// at the sidebar's foot.
+    /// Whether the top row names the app. A narrow window gives a page below the section that room (issue #1054, the
+    /// designer's review of #791), a medium one where the page's name needs it ([`Ui::squeeze`]); the drawer still
+    /// names the app.
+    fn shows_app_title(&self, class: SizeClass) -> bool {
+        match class {
+            _ if self.drawer => true,
+            SizeClass::Narrow => self.page_back().is_none(),
+            SizeClass::Medium => self.squeeze(class).titled,
+            _ => true,
+        }
+    }
+
+    /// How a medium header on a page below the section makes room for the page's name once the section's menu and the
+    /// step between have given theirs (issue #1054, the designer's round 1 of #1063): first the top row leaves out
+    /// the app's title, then the page's actions show their icons alone. Every other header keeps both.
+    fn squeeze(&self, class: SizeClass) -> Squeeze {
+        let header = self.page_header(class);
+        let Some((name, _)) = header.sub_page.filter(|_| class == SizeClass::Medium) else {
+            return Squeeze::ROOMY;
+        };
+        let count = header.actions.len() as f32;
+        // The bar: the arrow, the path, the gap that pushes the actions right, the actions; a gap between each two.
+        let room = |titled: bool, actions: f32| {
+            let bar = shell::header_room(class, self.sidebar, self.zoom.factor(), self.size.width, titled, false);
+            bar - size::control_sm() - (2.0 + count) * space::s() - actions
+        };
+        let words = self.page_actions_width(class);
+        squeeze(
+            medium_page_width(&name),
+            room(true, words),
+            room(false, words),
+            room(false, count * size::control_sm()),
+        )
+    }
+
+    /// How wide the actions of the page below the section are in the header of `class`: only the file previews have
+    /// any (`every_action_of_a_page_below_a_section_is_measured` keeps it so).
+    fn page_actions_width(&self, class: SizeClass) -> f32 {
+        match self.section {
+            Section::Connections => connections::header_actions_width(&self.connections, &self.data, class),
+            _ => 0.0,
+        }
+    }
+
     fn top_row(&self, class: SizeClass) -> TopRow<Message> {
         let label = shell::sidebar_button_label(class, self.sidebar, self.drawer);
-        TopRow::new(self.zoom.factor(), Message::DragWindow)
-            .title(AppId::WORKPLACE)
-            .sidebar(label, Message::ToggleSidebar)
-            .sidebar_at_edge(true)
-            .cover(self.cover())
+        let top = TopRow::new(self.zoom.factor(), Message::DragWindow);
+        let top = match self.shows_app_title(class) {
+            true => top.title(AppId::WORKPLACE),
+            false => top,
+        };
+        top.sidebar(label, Message::ToggleSidebar).sidebar_at_edge(true).cover(self.cover())
     }
 
     /// What lies over the top of the window, which the top row repeats: the page's dialog, else
@@ -2529,28 +2625,62 @@ impl Ui {
     /// back button and its name; the page's actions right.
     fn header(&self, class: SizeClass, nav: &Anchor) -> Element<'_, Message> {
         let Header { sub_page, actions } = self.page_header(class);
+        let squeeze = self.squeeze(class);
+        // The narrow header's actions are icons: the page gives them so for that class.
+        let actions = if squeeze.icons { self.page_header(SizeClass::Narrow).actions } else { actions };
+        let parent = self.page_parent();
         let section = self.section;
         let menu = Message::ToggleMenu(Menu::Nav);
         let form = head_form(class, sub_page.is_some());
         let (leading, title): (Vec<Element<'_, Message>>, Element<'_, Message>) = match (form, sub_page) {
             (HeadForm::Path, Some((name, back))) => {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back.clone()));
-                (vec![arrow], crumb(section, name, back))
+                (vec![arrow], crumb(section, parent, name, back))
             }
+            // Only the section's name may be cut, never the page's (issue #1054): the menu takes what the steps
+            // after it leave.
             (HeadForm::MenuThenPage, Some((name, back))) => {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
-                let title = row![
-                    widgets::path_menu_button(nav, Some(section.icon()), section.label(), menu),
-                    path_chevron(),
-                    widgets::path_here(name),
-                ]
-                .spacing(space::xs())
-                .align_y(Alignment::Center);
-                (vec![arrow], title.into())
+                let nav = nav.clone();
+                let title = responsive(move |room| {
+                    // Once the top row gave its title the section's menu and the step stay away: they gave first.
+                    if squeeze != Squeeze::ROOMY {
+                        return page_name(name.clone(), room.width);
+                    }
+                    // The step between goes only when even the section's icon would not fit.
+                    let parent = parent.clone().filter(|(step, _)| medium_path_fits(step, &name, room.width));
+                    let label = section.label().to_string();
+                    // The menu takes what the steps after it leave, at most its whole name: set here, since the
+                    // header measures the steps anyway.
+                    let rest = medium_path_rest(parent.as_ref().map(|(step, _)| step.as_str()), &name);
+                    // Its whole name, or where that does not fit its icon and chevron alone ([`widgets::path_menu_fit`]).
+                    let free = (room.width - rest).max(0.0);
+                    let width = match free >= widgets::path_menu_width(true, &label) {
+                        true => widgets::path_menu_width(true, &label),
+                        false => widgets::path_menu_icon_width(),
+                    };
+                    let mut title = row![];
+                    // Where not even its icon fits, the menu goes too: the arrow leads back, the page keeps its name.
+                    if free >= width {
+                        let fit = widgets::path_menu_fit(&nav, Some(section.icon()), label, menu.clone());
+                        title = title.push(container(fit).width(width)).push(path_chevron());
+                    }
+                    if let Some((step, up)) = parent {
+                        title = title.push(widgets::path_step(step, Some(up))).push(path_chevron());
+                    }
+                    let left =
+                        (room.width - (rest - medium_page_width(&name)) - if free >= width { width } else { 0.0 })
+                            .max(0.0);
+                    title.push(page_name(name.clone(), left)).spacing(space::xs()).align_y(Alignment::Center).into()
+                })
+                .height(Length::Shrink);
+                // Nearly all of the header's free room, as a path's last step takes it ([`widgets::path_here`]).
+                (vec![arrow], container(title).width(Length::FillPortion(1000)).into())
             }
+            // Narrow: the page alone, without the section's icon, so its name keeps its room (issue #1054).
             (HeadForm::MenuOfPage, Some((name, back))) => {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
-                (vec![arrow], widgets::path_menu_here(nav, Some(section.icon()), name, menu))
+                (vec![arrow], widgets::path_menu_here(nav, None, name, menu))
             }
             // How many apps are installed and wait for an update stands at the catalog's title on Overview
             // (issue #803), not beside the page's title.
@@ -2637,6 +2767,7 @@ impl Ui {
         // padding, 6 around the symbol, 2 inside the icon), and never floats to the middle.
         let page = container(page.width(Fill)).width(Fill).padding(page_margin(class));
         let page = scrollable(page)
+            .id(page_scroll())
             .direction(scrollable::Direction::Vertical(style::scrollbar()))
             .style(style::scrollable)
             .height(Fill);
@@ -2704,12 +2835,82 @@ fn path_chevron<'a>() -> Element<'a, Message> {
 }
 
 /// "Accounts › cloud.example.org": the section in `text_3`, pressable, leading `back` up to its own
-/// page (issue #264); the page below it in `BODY_STRONG`.
-fn crumb<'a>(section: Section, name: String, back: Message) -> Element<'a, Message> {
-    row![widgets::path_step(section.label(), Some(back)), path_chevron(), widgets::path_here(name),]
-        .spacing(space::xs())
-        .align_y(Alignment::Center)
-        .into()
+/// page (issue #264); the page below it in `BODY_STRONG`. A `parent` step stands between them ("MCP servers ›
+/// Built-in › File previews", issue #1054), pressable as well.
+fn crumb<'a>(section: Section, parent: Option<(String, Message)>, name: String, back: Message) -> Element<'a, Message> {
+    let mut path = row![widgets::path_step(section.label(), Some(back)), path_chevron()];
+    if let Some((step, up)) = parent {
+        path = path.push(widgets::path_step(step, Some(up))).push(path_chevron());
+    }
+    path.push(widgets::path_here(name)).spacing(space::xs()).align_y(Alignment::Center).into()
+}
+
+/// Whether a medium path with the step `parent` between section and page leaves the section's menu room for its
+/// icon and chevron in `room` (issue #1054). Else the step goes, as the arrow and the page's name lead back as well.
+fn medium_path_fits(parent: &str, page: &str, room: f32) -> bool {
+    widgets::path_menu_icon_width() + medium_path_rest(Some(parent), page) <= room
+}
+
+/// The width of a medium path after the section's menu: its chevrons, the step `parent` when there is one, the
+/// page's name ([`page_name`]) and the gaps between them.
+fn medium_path_rest(parent: Option<&str>, page: &str) -> f32 {
+    let step = |words: &str, level| typo::text_width(words, level) + 2.0 * space::xs();
+    let page = medium_page_width(page);
+    match parent {
+        Some(parent) => 2.0 * icon::SIZE_SM + 4.0 * space::xs() + step(parent, typo::body()).ceil() + page,
+        None => icon::SIZE_SM + 2.0 * space::xs() + page,
+    }
+}
+
+/// The width of the page's name as the last step of a medium path ([`page_name`]): its words and the room of a path
+/// step at its sides.
+fn medium_page_width(page: &str) -> f32 {
+    (typo::text_width(page, typo::body_strong()) + 2.0 * space::xs()).ceil()
+}
+
+/// The page's name as the last step of a medium path: whole, in `BODY_STRONG`, with the room of a path step at
+/// its sides (issue #1054: the section's menu before it, the step between, the top row's title and the actions'
+/// words give way first). Where `room` cannot hold it even so it breaks on two lines, cut only at the end of the
+/// second with the whole as tooltip (the designer's round 1 of #1063).
+fn page_name<'a>(name: String, room: f32) -> Element<'a, Message> {
+    let lines = typo::two_lines(&name, typo::body_strong(), (room - 2.0 * space::xs()).max(0.0));
+    let cut = lines.concat().replace(' ', "") != name.replace(' ', "");
+    let words = container(widgets::head_lines(lines, typo::body_strong(), theme::text)).padding([0.0, space::xs()]);
+    match cut {
+        true => widgets::with_tooltip(words, name),
+        false => words.into(),
+    }
+}
+
+/// What a medium header gives up for the page's name beyond its path ([`Ui::squeeze`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Squeeze {
+    /// The top row names the app.
+    titled: bool,
+    /// The page's actions show their icons alone.
+    icons: bool,
+}
+
+impl Squeeze {
+    /// Nothing given up.
+    const ROOMY: Squeeze = Squeeze { titled: true, icons: false };
+}
+
+/// What a page's name `needed` wide makes the header give up, in order (issue #1054, the designer's round 1 of #1063):
+/// nothing while it fits `titled` (the room beside the top row's title and the actions' words), then the title while
+/// it fits `untitled`, then the actions' words too (`icons`, the room it has then); after that it breaks on two lines
+/// ([`page_name`]).
+fn squeeze(needed: f32, titled: f32, untitled: f32, icons: f32) -> Squeeze {
+    match () {
+        _ if needed <= titled => Squeeze::ROOMY,
+        _ if needed <= untitled || untitled >= icons => Squeeze { titled: false, icons: false },
+        _ => Squeeze { titled: false, icons: true },
+    }
+}
+
+/// The id of the page's scrollable, which [`Action::ScrollTo`] scrolls.
+fn page_scroll() -> iced::widget::Id {
+    iced::widget::Id::from("torroworkplace-page")
 }
 
 // ----- Building blocks of the pages -----------------------------------------------------------
@@ -3245,6 +3446,84 @@ mod tests {
             let _ = setup.update(Message::Resized(size));
             assert!(!setup.has_top_row(), "{size:?}: the setup keeps its band");
             let _ = setup.view();
+        }
+    }
+
+    /// Issue #1054: a page of the tab "Built-in" names that tab between the section and itself, and a narrow window
+    /// leaves the app's name out of the top row on such a page, so the page's name keeps its room.
+    #[test]
+    fn a_built_in_page_names_its_tab_and_a_narrow_one_drops_the_app_title() {
+        let mut ui = started(&["--demo", "--open", "file-previews"]);
+        assert_eq!(ui.page_parent().map(|(name, _)| name), Some(tr("Built-in").to_string()));
+        for (size, title) in [
+            (Size::new(1600.0, 1000.0), true),
+            (Size::new(800.0, 600.0), true),
+            (Size::new(480.0, 900.0), false),
+            (Size::new(390.0, 844.0), false),
+        ] {
+            let _ = ui.update(Message::Resized(size));
+            assert_eq!(ui.shows_app_title(layout::of(size)), title, "{size:?}");
+            let _ = ui.view();
+        }
+        // The drawer over a narrow page names the app again.
+        ui.drawer = true;
+        assert!(ui.shows_app_title(SizeClass::Narrow), "the drawer");
+        let list = started(&["--demo", "--open", "connections"]);
+        assert!(list.page_parent().is_none(), "the section's own page");
+        assert!(list.shows_app_title(SizeClass::Narrow));
+    }
+
+    /// A page's name gives way last (issue #1054, the designer's round 1 of #1063): after the section's menu and the
+    /// step between, the top row's title, then the actions' words; only then it breaks on two lines.
+    #[test]
+    fn squeeze_gives_up_the_title_then_the_actions_words() {
+        assert_eq!(squeeze(100.0, 120.0, 250.0, 300.0), Squeeze::ROOMY);
+        assert_eq!(squeeze(200.0, 120.0, 250.0, 300.0), Squeeze { titled: false, icons: false });
+        assert_eq!(squeeze(280.0, 120.0, 250.0, 300.0), Squeeze { titled: false, icons: true });
+        assert_eq!(squeeze(400.0, 120.0, 250.0, 300.0), Squeeze { titled: false, icons: true }, "then two lines");
+        // A page without actions has no words to give: the room stays the untitled one.
+        assert_eq!(squeeze(400.0, 120.0, 250.0, 250.0), Squeeze { titled: false, icons: false });
+    }
+
+    /// A long name of a page below the section at 800 and 390 (issue #1054, the designer's round 1 of #1063): never
+    /// under the header's buttons – the top row leaves the app's title out, the name breaks on two lines.
+    #[test]
+    fn a_long_page_name_takes_the_title_s_room_then_two_lines() {
+        let mut ui = started(&["--demo", "--open", "extension-long-name"]);
+        let name = launch::DEMO_LONG_NAME;
+        assert_eq!(ui.page_header(SizeClass::Medium).sub_page.map(|(page, _)| page).as_deref(), Some(name));
+        let _ = ui.update(Message::Resized(Size::new(800.0, 600.0)));
+        assert_eq!(ui.squeeze(SizeClass::Medium), Squeeze { titled: false, icons: false }, "no actions to give");
+        assert!(!ui.shows_app_title(SizeClass::Medium));
+        let untitled = shell::header_room(SizeClass::Medium, ui.sidebar, 1.0, 800.0, false, false)
+            - size::control_sm()
+            - 2.0 * space::s();
+        assert!(medium_page_width(name) > untitled, "so it breaks on two lines");
+        let lines = typo::two_lines(name, typo::body_strong(), untitled - 2.0 * space::xs());
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let _ = ui.view();
+        let _ = ui.update(Message::Resized(Size::new(390.0, 844.0)));
+        assert!(!ui.shows_app_title(SizeClass::Narrow));
+        assert_eq!(typo::two_lines(name, typo::body(), widgets::PATH_MENU_ROOM).len(), 2, "the menu's two lines");
+        let _ = ui.view();
+        // A short name keeps everything: the file previews at 800 and 1000.
+        let mut previews = started(&["--demo", "--open", "file-previews"]);
+        for width in [800.0, 1000.0] {
+            let _ = previews.update(Message::Resized(Size::new(width, 600.0)));
+            assert_eq!(previews.squeeze(SizeClass::Medium), Squeeze::ROOMY, "{width}");
+        }
+    }
+
+    /// The header makes room by the actions of a page below the section ([`Ui::squeeze`]): it measures every one.
+    #[test]
+    fn every_action_of_a_page_below_a_section_is_measured() {
+        let _switching = switching();
+        for (name, _) in launch::Open::ALL {
+            let ui = started(&["--demo", "--open", name]);
+            let header = ui.page_header(SizeClass::Medium);
+            if header.sub_page.is_some() && !header.actions.is_empty() {
+                assert!(ui.page_actions_width(SizeClass::Medium) > 0.0, "{name}");
+            }
         }
     }
 

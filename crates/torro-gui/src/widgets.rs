@@ -75,6 +75,7 @@ use iced::{border, keyboard, mouse};
 mod cascade;
 mod context_area;
 mod guard;
+mod overhang;
 pub use cascade::{
     CASCADE_DELAY, CASCADE_DEPTH, CASCADE_TICK, Cascade, CascadeChange, CascadeEvent, CascadeKey, aims_at, shape_of,
 };
@@ -3415,13 +3416,168 @@ pub fn path_menu_here<'a, M: Clone + 'a>(
         let icon_room = if icon.is_some() { icon::SIZE_SM + ICON_GAP } else { 0.0 };
         let pad = style::button_padding();
         let fixed = pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM;
-        let shown = typo::ellipsize(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
-        let cut = shown != label;
-        let b = menu_button(&anchor, icon, shown, on_press.clone());
+        // A name the room cannot hold breaks on two lines, cut only at the end of the second (issue #1054, the
+        // designer's round 1 of #1063): the narrow header's actions are icons already.
+        let lines = typo::two_lines(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
+        let cut = lines.concat().replace(' ', "") != label.replace(' ', "");
+        let words = head_lines(lines, typo::body(), theme::text);
+        let b = menu_button_with(&anchor, icon, Some(words), on_press.clone(), Tone::Text);
         if cut { with_tooltip(b, label.clone()) } else { b }
     })
     .height(Length::Shrink);
     container(fit).width(Length::FillPortion(PATH_PORTION)).into()
+}
+
+/// The [`path_menu_button`] of a medium header in front of a page ("‹ [☁ Accounts ▾] › Built-in › a page", issue
+/// #1054): where the header leaves too little room for `label`, the icon and the chevron alone with the whole as
+/// tooltip, so the steps after it keep their words – what gives way is the section's name, never the page's. Unlike [`path_menu_here`] it takes only what
+/// its label needs, at most [`PATH_MENU_ROOM`]; put the steps after it at their own width, so the header's room
+/// goes to them first.
+pub fn path_menu_fit<'a, M: Clone + 'a>(
+    anchor: &Anchor,
+    icon: Option<Icon>,
+    label: String,
+    on_press: M,
+) -> Element<'a, M> {
+    let anchor = anchor.clone();
+    let fixed = path_menu_frame(icon.is_some());
+    // As wide as the whole label wants, so the row gives the room to the steps after it first.
+    let natural = path_menu_width(icon.is_some(), &label);
+    let fit = responsive(move |room| {
+        let shown = typo::ellipsize(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
+        let cut = shown != label;
+        // A name cut in the middle reads like a fault: the icon and the chevron alone then, the name in the tooltip
+        // (the design review of #1054). Without an icon the cut name stays, as something must say what it opens.
+        let shown = match cut && icon.is_some() {
+            true => String::new(),
+            false => shown,
+        };
+        let b = menu_button_in(&anchor, icon, shown, on_press.clone(), Tone::Text2);
+        if cut { with_tooltip(b, label.clone()) } else { b }
+    })
+    .height(Length::Shrink);
+    container(fit).width(Length::FillPortion(PATH_PORTION)).max_width(natural).into()
+}
+
+/// What a [`path_menu_fit`] needs besides its label: padding, the icon (with `icon`) and the chevron with their gaps.
+pub fn path_menu_frame(icon: bool) -> f32 {
+    let icon_room = if icon { icon::SIZE_SM + ICON_GAP } else { 0.0 };
+    let pad = style::button_padding();
+    pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM
+}
+
+/// How wide a [`path_menu_fit`] with an icon is when its label does not fit: the icon and the chevron alone, with one
+/// gap between them.
+pub fn path_menu_icon_width() -> f32 {
+    (path_menu_frame(true) - ICON_GAP).ceil()
+}
+
+/// How wide a [`path_menu_fit`] is with its whole `label` (at most [`PATH_MENU_ROOM`] of it): a header that sets its
+/// width itself gives it at most this.
+pub fn path_menu_width(icon: bool, label: &str) -> f32 {
+    (path_menu_frame(icon) + typo::text_width(label, typo::body()).min(PATH_MENU_ROOM)).ceil()
+}
+
+/// The inner padding of a text button ([`text_button`]) at its right: how far its word stands from its edge, the
+/// overhang of [`flush_end`] for a borderless one.
+pub fn text_inset() -> f32 {
+    style::button_padding().right
+}
+
+/// How far the lines of the icon `which` of an [`icon_button`] stand from its edge: the overhang of [`flush_end`] for
+/// one. Its box stands half the button's room in; ✕ draws its lines further inside that box than most icons
+/// ([`icon::inner_air`]), so it reaches that much further, until its lines stand where a word's would (the designer's
+/// round 1 of #1063).
+pub fn icon_inset(which: Icon) -> f32 {
+    ((size::control_sm() - icon::SIZE) / 2.0).max(0.0) + icon::inner_air(which, icon::SIZE)
+}
+
+/// `control` at the end of a row or a group's head, reaching `by` past the edge it stands at (issue #1054): a
+/// borderless button ([`text_button`] in `ghost`, [`icon_button`]) then has its word or icon on that edge – as far
+/// from a group's frame as the mark at the row's start, flush with a group's frame in its head – while its hover
+/// surface keeps its padding. `by` is [`text_inset`] for a word, [`icon_inset`] for an icon; a framed button
+/// (`secondary`, `primary`) is shown whole and takes none.
+///
+/// ```ignore
+/// let remove = widgets::text_button(None, tr("Remove"), style::button::ghost, Some(m));
+/// setting_row(None, name, None, widgets::flush_end(remove, widgets::text_inset()))
+/// ```
+pub fn flush_end<'a, M: 'a>(control: impl Into<Element<'a, M>>, by: f32) -> Element<'a, M> {
+    overhang::Overhang { content: control.into(), by, tall: 0.0 }.into()
+}
+
+/// `content`, reaching `by` past the top and the bottom of the room it takes in its row (issue #1054, the designer's
+/// round 1 of #1063): a page's name on two lines ([`HEAD_LINE`]) in a header whose controls are held to 28 points
+/// stands in the air of the top row around them, its middle on theirs.
+pub fn overreach<'a, M: 'a>(content: impl Into<Element<'a, M>>, by: f32) -> Element<'a, M> {
+    overhang::Overhang { content: content.into(), by: 0.0, tall: by }.into()
+}
+
+/// The task that scrolls the scrollable `scrollable` until the widget `target` – a container with that id inside
+/// it – stands `gap` below its top edge (issue #1054: "Go to {type}" of the file previews). Nothing happens when
+/// either is not in the window. The scrollable keeps the offset within its content, so a target near the end
+/// stands as high as the content allows.
+pub fn scroll_to_widget<T: Send + 'static>(
+    scrollable: iced::widget::Id,
+    target: iced::widget::Id,
+    gap: f32,
+) -> iced::Task<T> {
+    iced::advanced::widget::operate(ScrollToWidget { scrollable, target, gap, top: None, at: None })
+}
+
+/// The operation of [`scroll_to_widget`]: notes where the scrollable's content starts and where the target lies,
+/// then scrolls in a second operation.
+struct ScrollToWidget {
+    scrollable: iced::widget::Id,
+    target: iced::widget::Id,
+    gap: f32,
+    /// The top of the scrollable's content, unscrolled.
+    top: Option<f32>,
+    /// The top of the target, in the same coordinates.
+    at: Option<f32>,
+}
+
+impl<T: 'static> iced::advanced::widget::Operation<T> for ScrollToWidget {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&self.target) && self.at.is_none() {
+            self.at = Some(bounds.y);
+        }
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::widget::Id>,
+        _bounds: iced::Rectangle,
+        content: iced::Rectangle,
+        _translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id == Some(&self.scrollable) {
+            self.top = Some(content.y);
+        }
+    }
+
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<T> {
+        use iced::advanced::widget::operation::{Outcome, scrollable};
+        match (self.top, self.at) {
+            (Some(top), Some(at)) => {
+                let y = scroll_offset(top, at, self.gap);
+                let offset = scrollable::AbsoluteOffset { x: None, y: Some(y) };
+                Outcome::Chain(Box::new(scrollable::scroll_to(self.scrollable.clone(), offset)))
+            }
+            _ => Outcome::None,
+        }
+    }
+}
+
+/// How far a scrollable whose content starts at `top` scrolls so a target at `at` stands `gap` below its edge:
+/// never above the content's start.
+fn scroll_offset(top: f32, at: f32, gap: f32) -> f32 {
+    (at - top - gap).max(0.0)
 }
 
 /// A [`menu_button`] with its icon and label in `tone`.
@@ -3432,25 +3588,69 @@ fn menu_button_in<'a, M: Clone + 'a>(
     on_press: M,
     tone: Tone,
 ) -> Element<'a, M> {
-    let colour = match tone {
+    // An empty label (a cut [`path_menu_fit`]) leaves the icon and the chevron one gap apart.
+    let label = label.into_fragment();
+    let words = (!label.is_empty())
+        .then(|| typo::text(typo::body(), label).style(tone_colour(tone)).wrapping(Wrapping::None).into());
+    menu_button_with(anchor, icon, words, on_press, tone)
+}
+
+/// The colour of a menu button's words in `tone`.
+fn tone_colour(tone: Tone) -> fn(&Theme) -> iced::widget::text::Style {
+    match tone {
         Tone::Text2 => theme::text_2,
         _ => theme::text,
-    };
+    }
+}
+
+/// A menu button of `icon`, the words `words` and the chevron ([`menu_button_in`]).
+fn menu_button_with<'a, M: Clone + 'a>(
+    anchor: &Anchor,
+    icon: Option<Icon>,
+    words: Option<Element<'a, M>>,
+    on_press: M,
+    tone: Tone,
+) -> Element<'a, M> {
     let mut content = row![].spacing(ICON_GAP).align_y(Alignment::Center);
     if let Some(which) = icon {
         content = content.push(toned(which, icon::SIZE_SM, tone));
     }
-    content = content.push(typo::text(typo::body(), label).style(colour).wrapping(Wrapping::None)).push(toned(
-        Icon::ChevronDown,
-        icon::SIZE_SM,
-        Tone::Text3,
-    ));
+    content = content.push(words);
+    content = content.push(toned(Icon::ChevronDown, icon::SIZE_SM, Tone::Text3));
     let b = button(container(content).center_y(Fill))
-        .height(size::control_sm())
+        .height(size::control_sm().max(2.0 * HEAD_LINE))
         .padding(style::button_padding())
         .style(style::button::ghost)
         .on_press(on_press);
     anchored(anchor, b)
+}
+
+/// The line height of a name a header breaks on two lines ([`typo::two_lines`], issue #1054, the designer's round 1 of
+/// #1063): two lines of it, 36, stand in the top row's 39 points with the same air above and below.
+pub const HEAD_LINE: f32 = 18.0;
+
+/// How far two lines of [`HEAD_LINE`] reach past the 28 points a header holds its controls to ([`overreach`]).
+fn head_lines_reach() -> f32 {
+    // The header's controls are as high as the top row's settings button: a control less the small gap.
+    (2.0 * HEAD_LINE - (size::control_sm() - space::s())).max(0.0) / 2.0
+}
+
+/// `lines` of a header's name ([`typo::two_lines`]) in `level` and `colour`: one line as it is; two at [`HEAD_LINE`],
+/// reaching above and below the header's controls into the top row's air ([`overreach`]), their middle on theirs.
+pub fn head_lines<'a, M: 'a>(
+    lines: Vec<String>,
+    level: typo::Level,
+    colour: fn(&Theme) -> iced::widget::text::Style,
+) -> Element<'a, M> {
+    if lines.len() < 2 {
+        let line = lines.into_iter().next().unwrap_or_default();
+        return typo::text(level, line).style(colour).wrapping(Wrapping::None).into();
+    }
+    let tight = iced::widget::text::LineHeight::Absolute(HEAD_LINE.into());
+    let column = lines.into_iter().fold(column![], |column, line| {
+        column.push(typo::text(level, line).line_height(tight).style(colour).wrapping(Wrapping::None))
+    });
+    overreach(column, head_lines_reach())
 }
 
 /// What the circle of a mail shows ([`sender_circle`], issue #458).
@@ -8532,6 +8732,14 @@ mod badge {
 
 #[cfg(test)]
 mod tests {
+
+    /// Issue #1054: "Go to {type}" scrolls until the group's head stands `gap` below the page's edge.
+    #[test]
+    fn a_jump_scrolls_the_target_to_the_gap_below_the_edge() {
+        assert_eq!(scroll_offset(100.0, 700.0, 16.0), 584.0);
+        assert_eq!(scroll_offset(100.0, 110.0, 16.0), 0.0, "never above the content's start");
+    }
+
     /// Issue #661: − and + are drawn as lines (`BarIcon`), and they match the SVGs of the icon set.
     #[test]
     fn minus_and_plus_are_bars_like_their_svgs() {

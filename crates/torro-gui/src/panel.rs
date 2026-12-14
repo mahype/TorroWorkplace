@@ -286,15 +286,21 @@ impl<'a, M: Clone + 'a> Panel<'a, M> {
     /// the `panel` surface; with the left line unless it fills the window (narrow).
     fn view(self, class: SizeClass) -> Element<'a, M> {
         let line = width_for(class) != Fill;
-        self.view_lined(line)
+        self.view_lined(line, class)
     }
 
     /// The panel as a column, with the line on its left when `line` (not where it fills the window,
     /// nor beside a divider, which brings its own).
-    fn view_lined(self, line: bool) -> Element<'a, M> {
+    fn view_lined(self, line: bool, class: SizeClass) -> Element<'a, M> {
         let Panel { path, actions, title, body, footer, bar, side, floating, resize: _, on_close } = self;
-        let close = widgets::icon_button(Icon::X, tr("Close"), Some(on_close));
-        // The head pads like the header bar (16 left, 12 right), so ✕ lines up with its buttons.
+        // ✕ stands with its lines on the head's edge, as a borderless button at a row's end does (issue #1054, the
+        // designer's round 1 of #1063).
+        let close = widgets::flush_end(
+            widgets::icon_button(Icon::X, tr("Close"), Some(on_close)),
+            widgets::icon_inset(Icon::X),
+        );
+        // The head pads like the header bar of `class` (16 at both sides, 8 in a narrow window; issue #1054).
+        let (left, right) = crate::shell::header_sides(class);
         let head = container(
             row![container(path).width(Fill).clip(true)]
                 .extend(actions)
@@ -304,7 +310,7 @@ impl<'a, M: Clone + 'a> Panel<'a, M> {
         )
         .width(Fill)
         .center_y(size::header())
-        .padding(Padding::new(0.0).left(space::l()).right(space::m()));
+        .padding(Padding::new(0.0).left(left).right(right));
         let content =
             column![container(title).width(Fill).padding(Padding::new(0.0).left(space::s()).right(space::s())), body]
                 .spacing(space::l())
@@ -441,7 +447,8 @@ pub fn place<'a, M: Clone + 'a>(
             let extra = panel.extra();
             // The rail's room comes on top of the chosen width: the content still keeps its least.
             let width = beside_limits(total - extra).clamp(width);
-            let side = container(panel.view_lined(false)).width(Fill).height(Fill).style(style::container::panel_flush);
+            let side =
+                container(panel.view_lined(false, class)).width(Fill).height(Fill).style(style::container::panel_flush);
             let body = split::split_end_with(content, side, width, extra, total, dragging, on);
             Placed { body, overlay: layer }
         }

@@ -1016,7 +1016,7 @@ impl Detail {
 
     /// The head of the detail: the row that stands in the window's header bar over the main
     /// column and – in [`Fit::Columns`] – the properties column next to it. The app puts it there
-    /// (`app.rs`, R.2), so the header bar gives it its 44 height, its padding (16 left, 12 right;
+    /// (`app.rs`, R.2), so the header bar gives it its 44 height, its padding (16 at both sides, issue #1054;
     /// 8 in narrow windows) and the line below, in line with the head of the list beside it.
     ///
     /// Left the path "○ Work › Parent task" (the list, or a GitHub item's repository, then the

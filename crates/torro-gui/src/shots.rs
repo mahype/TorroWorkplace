@@ -7,8 +7,8 @@
 //! the real window, its view is drawn by the same renderer (wgpu, or tiny-skia without a GPU) into
 //! a buffer. No window, no Dock icon, no focus change.
 //!
-//! What the picture does not hold: the window's frame (traffic lights, title bar), hover states,
-//! fonts switched while running (the emulator does not load fonts later) and the system's light or
+//! What the picture does not hold: the window's frame (traffic lights, title bar), hover states unless
+//! `--hover <x>,<y>` puts the pointer there (issue #1054), fonts switched while running (the emulator does not load fonts later) and the system's light or
 //! dark appearance (pass `--appearance`). Every app wires it in its `main` through [`Shots::from_args`]
 //! and [`run`]; `.claude/skills/torro-design/shots.sh` builds an app and calls it for several states.
 //!
@@ -40,22 +40,29 @@ use iced_test::futures::futures::channel::mpsc::{self, TryRecvError};
 use iced_test::instruction::{self, Instruction, Interaction};
 
 /// The size classes of the visual check, one example each, in logical pixels: the sizes
-/// `crate::layout` sorts into its classes (torro-design, section 6).
-pub const SIZES: [(&str, Size); 6] = [
+/// `crate::layout` sorts into its classes (torro-design, section 6), and two common screens within them
+/// (issue #1054, the designer's review of #791): a phone (390, narrow) and a laptop (1280, wide).
+pub const SIZES: [(&str, Size); 8] = [
     ("mini", Size::new(240.0, 160.0)),
     ("mini-tall", Size::new(320.0, 480.0)),
     ("strip", Size::new(1200.0, 200.0)),
+    ("phone", Size::new(390.0, 844.0)),
     ("narrow", Size::new(480.0, 900.0)),
     ("medium", Size::new(800.0, 600.0)),
+    ("laptop", Size::new(1280.0, 800.0)),
     ("wide", Size::new(1600.0, 1000.0)),
 ];
+
+/// How long the pointer of `--hover` rests before the picture: longer than a tooltip waits
+/// (`widgets::with_tooltip`, 500 ms), so it is open in the picture.
+const HOVER_REST: Duration = Duration::from_millis(650);
 
 /// The pictures are drawn at twice the logical size, like a Retina screen, so small text and hairlines
 /// can be judged.
 pub const SCALE: f32 = 2.0;
 
 /// The flags whose values name the view in a file, in this order.
-const NAMING_FLAGS: [&str; 25] = [
+const NAMING_FLAGS: [&str; 26] = [
     "--view",
     "--section",
     "--settings",
@@ -83,6 +90,8 @@ const NAMING_FLAGS: [&str; 25] = [
     "--mail-colors",
     "--density",
     "--now",
+    // Where the pointer rests: the picture of a tooltip must not replace the one without.
+    "--hover",
 ];
 
 /// Switches without a value that pick a view of their own; given, they add their name to the file's.
@@ -118,6 +127,8 @@ pub struct Shots {
     sizes: Vec<(Option<&'static str>, Size)>,
     /// `--shot-index <n>`: only the size at `n`, in a process that [`run`] started for it.
     index: Option<usize>,
+    /// `--hover <x>,<y>`: where the pointer rests in the picture, in logical pixels; `None` keeps it outside.
+    hover: Option<iced::Point>,
 }
 
 /// Why `--shots` was refused, or its pictures could not be written.
@@ -131,6 +142,8 @@ pub enum ShotError {
     BadSize(String),
     /// A `--shot-index` that names none of the sizes.
     BadIndex(String),
+    /// A `--hover` that is not `<x>,<y>` with two numbers from 0 to 4096.
+    BadHover(String),
     /// The process for one size could not be started.
     Spawn(io::Error),
     /// The process for the size at `index` failed, with its exit code if it has one.
@@ -155,6 +168,9 @@ impl fmt::Display for ShotError {
                 )
             }
             ShotError::BadIndex(value) => write!(f, "--shot-index names no size; got {value:?}"),
+            ShotError::BadHover(value) => {
+                write!(f, "--hover expects <x>,<y> with numbers from 0 to {MAX_EDGE}, e.g. 1500,20; got {value:?}")
+            }
             ShotError::Spawn(err) => write!(f, "cannot start the process for a picture: {err}"),
             ShotError::Size { index, code: Some(code) } => {
                 write!(f, "the picture of size {index} failed with exit code {code}")
@@ -233,6 +249,17 @@ fn parse_size(value: &str) -> Result<Size, ShotError> {
     }
 }
 
+/// `<x>,<y>` with numbers from 0 to [`MAX_EDGE`], in logical pixels.
+fn parse_point(value: &str) -> Result<iced::Point, ShotError> {
+    let coordinate =
+        |part: &str| part.trim().parse::<f32>().ok().filter(|n| n.is_finite() && (0.0..=MAX_EDGE as f32).contains(n));
+    let (x, y) = value.split_once(',').ok_or_else(|| ShotError::BadHover(value.to_owned()))?;
+    match (coordinate(x), coordinate(y)) {
+        (Some(x), Some(y)) => Ok(iced::Point::new(x, y)),
+        _ => Err(ShotError::BadHover(value.to_owned())),
+    }
+}
+
 /// `text` with every character outside `[a-z0-9-]` turned into `-`, safe in a file name.
 fn file_safe(text: &str) -> String {
     text.chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' { c } else { '-' }).collect()
@@ -247,7 +274,8 @@ impl Shots {
     /// `torrocalendar-week-dark`, and further flags that pick a window, an item or a look (`NAMING_FLAGS`),
     /// and the switches of `NAMING_SWITCHES` by their name.
     /// A flag given twice counts with its first value, as in most of the apps' parsers. `--shot-index <n>`
-    /// keeps only the size at `n` (what [`run`] starts a process with).
+    /// keeps only the size at `n` (what [`run`] starts a process with). `--hover <x>,<y>` rests the pointer
+    /// there before the picture, long enough for a tooltip to open (only through [`run`]).
     pub fn from_args(name: &str, args: &[String]) -> Result<Option<Shots>, ShotError> {
         let Some(dir) = values(args, "--shots")?.first().copied() else {
             return Ok(None);
@@ -272,6 +300,7 @@ impl Shots {
                 _ => return Err(ShotError::BadIndex((*value).to_owned())),
             },
         };
+        let hover = values(args, "--hover")?.first().map(|value| parse_point(value)).transpose()?;
         let mut prefix = name.to_owned();
         for flag in NAMING_FLAGS {
             if let Some(value) = values(args, flag)?.first() {
@@ -287,7 +316,7 @@ impl Shots {
                 prefix.push_str(switch.trim_start_matches('-'));
             }
         }
-        Ok(Some(Shots { dir: PathBuf::from(dir), prefix: file_safe(&prefix), sizes, index }))
+        Ok(Some(Shots { dir: PathBuf::from(dir), prefix: file_safe(&prefix), sizes, index, hover }))
     }
 
     /// The folder the pictures go to.
@@ -323,7 +352,7 @@ where
         None => Ok(application.run()?),
         Some(shots) if shots.index.is_none() && shots.sizes.len() > 1 => Ok(each_size(shots.sizes.len())?),
         Some(shots) => {
-            let marked = Marked::new(application);
+            let marked = Marked::new(application, shots.hover);
             let arrived = Arc::clone(&marked.arrived);
             shoot(&marked, shots, Some(&arrived)).map(|_| ()).map_err(RunError::from)
         }
@@ -414,6 +443,12 @@ where
         for _ in 0..=crate::widgets::CASCADE_DEPTH {
             pass();
         }
+        // With `--hover` the view sees the pointer resting there ([`Marker`]); a tooltip opens only after it
+        // waited, at the next pass after that.
+        if shots.hover.is_some() {
+            std::thread::sleep(HOVER_REST);
+            pass();
+        }
         // Each size has a renderer of its own, which has not met the marker yet.
         let pause = || std::thread::sleep(PICTURE_PAUSE);
         match arrived {
@@ -487,11 +522,14 @@ struct Marked<P> {
     program: P,
     marker: raster::Handle,
     arrived: Arc<AtomicBool>,
+    /// Where the pointer rests for the view (`--hover`), whatever the emulator says.
+    hover: Option<iced::Point>,
 }
 
 impl<P> Marked<P> {
-    fn new(program: P) -> Self {
-        Marked { program, marker: raster::Handle::from_bytes(marker_png()), arrived: Arc::new(AtomicBool::new(false)) }
+    fn new(program: P, hover: Option<iced::Point>) -> Self {
+        let marker = raster::Handle::from_bytes(marker_png());
+        Marked { program, marker, arrived: Arc::new(AtomicBool::new(false)), hover }
     }
 }
 
@@ -533,7 +571,8 @@ where
         window: iced::window::Id,
     ) -> iced::Element<'a, Self::Message, Self::Theme, Self::Renderer> {
         let content = self.program.view(state, window);
-        iced::Element::new(Marker { content, marker: self.marker.clone(), arrived: Arc::clone(&self.arrived) })
+        let (marker, arrived) = (self.marker.clone(), Arc::clone(&self.arrived));
+        iced::Element::new(Marker { content, marker, arrived, hover: self.hover })
     }
 
     fn title(&self, state: &Self::State, window: iced::window::Id) -> String {
@@ -575,11 +614,21 @@ fn marker_arrived<Renderer: 'static>(renderer: &Renderer, marker: &raster::Handl
 
 /// The view of [`Marked`]: `content` as it is – same size, layout, state and tree, every call passed
 /// on – and after its layout the question whether the renderer holds the `marker` picture yet. The
-/// first question asks the renderer to load it, after the pictures the content's layout asked for.
+/// first question asks the renderer to load it, after the pictures the content's layout asked for. With
+/// `hover` the content sees the pointer resting there in every update and draw (issue #1054): the emulator
+/// draws its picture without a pointer, so a tooltip or a hover surface would never show.
 struct Marker<'a, Message, Theme, Renderer> {
     content: iced::Element<'a, Message, Theme, Renderer>,
     marker: raster::Handle,
     arrived: Arc<AtomicBool>,
+    hover: Option<iced::Point>,
+}
+
+impl<Message, Theme, Renderer> Marker<'_, Message, Theme, Renderer> {
+    /// The pointer as the content sees it: resting at `hover` when one is given.
+    fn cursor(&self, cursor: mouse::Cursor) -> mouse::Cursor {
+        self.hover.map_or(cursor, mouse::Cursor::Available)
+    }
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Marker<'_, Message, Theme, Renderer>
@@ -612,6 +661,7 @@ where
         cursor: mouse::Cursor,
         viewport: &iced::Rectangle,
     ) {
+        let cursor = self.cursor(cursor);
         self.content.as_widget().draw(tree, renderer, theme, style, layout, cursor, viewport);
     }
 
@@ -646,6 +696,7 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &iced::Rectangle,
     ) {
+        let cursor = self.cursor(cursor);
         self.content.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
     }
 
@@ -657,6 +708,7 @@ where
         viewport: &iced::Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        let cursor = self.cursor(cursor);
         self.content.as_widget().mouse_interaction(tree, layout, cursor, viewport, renderer)
     }
 
@@ -743,13 +795,14 @@ mod tests {
     }
 
     #[test]
-    fn both_spellings_give_the_folder_and_the_six_classes() {
+    fn both_spellings_give_the_folder_and_the_eight_classes() {
         for line in [&["--demo", "--shots", "/tmp/x"][..], &["--shots=/tmp/x", "--demo"]] {
             let shots = shots(line).expect("valid").expect("asked for");
             assert_eq!(shots.dir(), Path::new("/tmp/x"));
             assert_eq!(shots.prefix, "torrocalendar");
             let classes: Vec<_> = shots.sizes.iter().map(|(class, _)| class.expect("a class")).collect();
-            assert_eq!(classes, ["mini", "mini-tall", "strip", "narrow", "medium", "wide"]);
+            assert_eq!(classes, ["mini", "mini-tall", "strip", "phone", "narrow", "medium", "laptop", "wide"]);
+            assert_eq!(shots.hover, None);
         }
     }
 
@@ -760,6 +813,18 @@ mod tests {
             .expect("asked for");
         assert_eq!(shots.sizes, [(None, Size::new(40.0, 30.0)), (None, Size::new(4096.0, 1.0))]);
         assert_eq!(shots.file(None, Size::new(40.0, 30.0)), Path::new("d/torrocalendar-40x30.png"));
+    }
+
+    /// Issue #1054: `--hover` rests the pointer for a tooltip's picture, and the file says where.
+    #[test]
+    fn hover_takes_a_point_and_names_the_file() {
+        let hovered = shots(&["--demo", "--shots", "d", "--hover", "1500,20.5"]).expect("valid").expect("asked for");
+        assert_eq!(hovered.hover, Some(iced::Point::new(1500.0, 20.5)));
+        assert_eq!(hovered.prefix, "torrocalendar-1500-20-5");
+        for bad in ["1500", "1500;20", "-1,2", "a,b", "5000,1", ",", "1,NaN"] {
+            let result = shots(&["--demo", "--shots", "d", "--hover", bad]);
+            assert!(matches!(&result, Err(ShotError::BadHover(value)) if value == bad), "{bad}: {result:?}");
+        }
     }
 
     #[test]
@@ -858,7 +923,7 @@ mod tests {
     fn an_index_keeps_one_size_and_an_empty_folder_is_refused() {
         let one = shots(&["--demo", "--shots", "d", "--shot-index=2"]).expect("valid").expect("asked for");
         assert_eq!(one.index, Some(2));
-        for bad in ["6", "-1", "x"] {
+        for bad in ["8", "-1", "x"] {
             let result = shots(&["--demo", "--shots", "d", "--shot-index", bad]);
             assert!(matches!(&result, Err(ShotError::BadIndex(value)) if value == bad), "{bad}: {result:?}");
         }

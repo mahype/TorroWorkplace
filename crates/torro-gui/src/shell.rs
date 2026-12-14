@@ -294,7 +294,7 @@ struct SideWidth<M> {
 ///   only appears as a drawer ([`Shell::drawer`]) and `props` is not shown. With a rail
 ///   ([`Shell::rail`]; wide and medium) the content stands beside the rail as beside the sidebar.
 ///
-/// The header bar adds the padding (16 left, 12 right; 8 and 8 in narrow), so `header` is just the
+/// The header bar adds the padding (16 at both sides; 8 and 8 in narrow), so `header` is just the
 /// row from [`header_bar`]. `body` gets the free space and scrolls itself. Build `props` from
 /// [`widgets::prop_section`]s stacked with `space::l()`.
 pub fn shell<'a, M: 'a>(
@@ -944,6 +944,21 @@ pub fn head_inset(class: SizeClass, choice: SidebarMode, zoom: f32) -> f32 {
     }
 }
 
+/// The room inside the header bar of a medium or narrow window `width` wide at `zoom` (issue #1054, the designer's
+/// round 1 of #1063): the window less the top row's compact lead – with the app's title in it while `titled`, else
+/// the lights and the panel button alone ([`compact_parts`]) –, the settings button while `settings`, and the bar's
+/// padding. For a header that makes room for a page's name step by step, the top row's title among them.
+pub fn header_room(class: SizeClass, choice: SidebarMode, zoom: f32, width: f32, titled: bool, settings: bool) -> f32 {
+    let rail = sidebar_mode(class, choice) == Some(SidebarMode::Rail);
+    let lead = match titled {
+        true => compact_lead_width(zoom, rail),
+        false => lights_room(zoom) + SIDEBAR_GAP + size::control_sm(),
+    };
+    let settings = if settings { settings_room(zoom) } else { 0.0 };
+    let (left, right) = header_sides(class);
+    (width - lead - settings - left - right).max(0.0)
+}
+
 /// What the panel button takes in the compact lead, with its gap: a window without it (the assistant's chat
 /// window) has this much more room after [`head_inset`].
 pub fn panel_button_room() -> f32 {
@@ -1179,12 +1194,14 @@ fn compact_lead<'a, M: Clone + 'a>(top: &TopRow<M>, rail_beside: bool) -> Elemen
 /// the panel button, then the title ([`TopRow::title`], issue #601) in its [`title_room`] and the gap
 /// before the header. Off macOS the app's mark stands where the lights would: over the rail, centred
 /// on its icons and with its line, where a rail stands beside (`rail_beside`, the first piece), else
-/// right after the panel button. Without a title the lead is the lights' room and the button.
+/// right after the panel button. Without a title the lead is the lights' room and the button; the header's own
+/// padding is then the gap after the button, so a page's name in a narrow header keeps that room (issue #1054).
 fn compact_parts<'a, M: Clone + 'a>(top: &TopRow<M>, rail_beside: bool) -> (Option<Element<'a, M>>, Element<'a, M>) {
     let button =
         top.sidebar.clone().map(|(label, on_press)| widgets::icon_button(Icon::PanelLeft, label, Some(on_press)));
     let Some(app) = top.title else {
-        let pieces = row![blank().width(lights_room(top.zoom))].extend(button).push(blank().width(space::s()));
+        let gap = button.is_none().then(|| blank().width(space::s()));
+        let pieces = row![blank().width(lights_room(top.zoom))].extend(button).push(gap);
         return (None, pieces.spacing(SIDEBAR_GAP).align_y(Alignment::Center).into());
     };
     if over_rail_mark() && rail_beside {
@@ -1217,13 +1234,22 @@ fn head_background<'a, M: 'a>(top: &TopRow<M>, part: Element<'a, M>) -> Element<
     if top.sidebar_surface { in_sidebar(area) } else { area.into() }
 }
 
-/// `header` with the padding of the header bar in `class`, centred in the row.
+/// `header` with the padding of the header bar in `class`, centred in the row. Its controls are at most
+/// [`settings_edge`] high, as the settings button beside them (issue #1054): the row is [`TOP_ROW`] high, and
+/// controls of [`size::control_sm()`] left only 1.5 points above and below them.
 fn header_padded<'a, M: 'a>(header: Element<'a, M>, class: SizeClass) -> Element<'a, M> {
-    let (left, right) = match class {
-        SizeClass::Wide | SizeClass::Medium => (space::l(), space::m()),
-        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => (space::s(), space::s()),
-    };
+    let (left, right) = header_sides(class);
+    let header = container(header).width(Fill).max_height(settings_edge()).center_y(Fill);
     container(header).width(Fill).height(Fill).center_y(Fill).padding(Padding::new(0.0).left(left).right(right)).into()
+}
+
+/// The padding of the header bar at its left and right in `class`: the same on both sides (issue #1054, the
+/// designer's review of #791), 16 where the window is wide or medium, 8 in a narrow one.
+pub(crate) fn header_sides(class: SizeClass) -> (f32, f32) {
+    match class {
+        SizeClass::Wide | SizeClass::Medium => (space::l(), space::l()),
+        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => (space::s(), space::s()),
+    }
 }
 
 /// `header`, then the settings button and the gap to the window's edge ([`settings_gap`]).
@@ -1325,10 +1351,7 @@ pub fn below_top_row(size: Size, zoom: f32) -> Size {
 
 /// The header bar: [`size::header()`] high (64 in the standard), the padding of the size class, a line below.
 fn header_box<'a, M: 'a>(class: SizeClass, header: Element<'a, M>) -> Element<'a, M> {
-    let (left, right) = match class {
-        SizeClass::Wide | SizeClass::Medium => (space::l(), space::m()),
-        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => (space::s(), space::s()),
-    };
+    let (left, right) = header_sides(class);
     let bar = container(header).width(Fill).center_y(size::header()).padding(Padding::new(0.0).left(left).right(right));
     column![bar, rule::horizontal(LINE).style(style::rule)].into()
 }
