@@ -75,6 +75,7 @@ use iced::{border, keyboard, mouse};
 mod cascade;
 mod context_area;
 mod guard;
+mod overhang;
 pub use cascade::{
     CASCADE_DELAY, CASCADE_DEPTH, CASCADE_TICK, Cascade, CascadeChange, CascadeEvent, CascadeKey, aims_at, shape_of,
 };
@@ -3422,6 +3423,124 @@ pub fn path_menu_here<'a, M: Clone + 'a>(
     })
     .height(Length::Shrink);
     container(fit).width(Length::FillPortion(PATH_PORTION)).into()
+}
+
+/// The [`path_menu_button`] of a medium header in front of a page ("‹ [☁ Accounts ▾] › Built-in › a page", issue
+/// #1054): `label` cut with "…" to the room the header leaves it, the whole as tooltip, so the steps after it keep
+/// their words – what is cut is the section's name, never the page's. Unlike [`path_menu_here`] it takes only what
+/// its label needs, at most [`PATH_MENU_ROOM`].
+pub fn path_menu_fit<'a, M: Clone + 'a>(
+    anchor: &Anchor,
+    icon: Option<Icon>,
+    label: String,
+    on_press: M,
+) -> Element<'a, M> {
+    let anchor = anchor.clone();
+    let icon_room = if icon.is_some() { icon::SIZE_SM + ICON_GAP } else { 0.0 };
+    let pad = style::button_padding();
+    let fixed = pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM;
+    // As wide as the whole label wants, so the row gives the room to the steps after it first.
+    let natural = fixed + typo::text_width(&label, typo::body()).min(PATH_MENU_ROOM);
+    let fit = responsive(move |room| {
+        let shown = typo::ellipsize(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
+        let cut = shown != label;
+        let b = menu_button_in(&anchor, icon, shown, on_press.clone(), Tone::Text2);
+        if cut { with_tooltip(b, label.clone()) } else { b }
+    })
+    .height(Length::Shrink);
+    container(fit).width(Length::Fixed(natural.ceil())).into()
+}
+
+/// The inner padding of a text button ([`text_button`]) at its right: how far its word stands from its edge, the
+/// overhang of [`flush_end`] for a borderless one.
+pub fn text_inset() -> f32 {
+    style::button_padding().right
+}
+
+/// How far the icon of an [`icon_button`] stands from its edge: the overhang of [`flush_end`] for one.
+pub fn icon_inset() -> f32 {
+    ((size::control_sm() - icon::SIZE) / 2.0).max(0.0)
+}
+
+/// `control` at the end of a row or a group's head, reaching `by` past the edge it stands at (issue #1054): a
+/// borderless button ([`text_button`] in `ghost`, [`icon_button`]) then has its word or icon on that edge – as far
+/// from a group's frame as the mark at the row's start, flush with a group's frame in its head – while its hover
+/// surface keeps its padding. `by` is [`text_inset`] for a word, [`icon_inset`] for an icon; a framed button
+/// (`secondary`, `primary`) is shown whole and takes none.
+///
+/// ```ignore
+/// let remove = widgets::text_button(None, tr("Remove"), style::button::ghost, Some(m));
+/// setting_row(None, name, None, widgets::flush_end(remove, widgets::text_inset()))
+/// ```
+pub fn flush_end<'a, M: 'a>(control: impl Into<Element<'a, M>>, by: f32) -> Element<'a, M> {
+    overhang::Overhang { content: control.into(), by }.into()
+}
+
+/// The task that scrolls the scrollable `scrollable` until the widget `target` – a container with that id inside
+/// it – stands `gap` below its top edge (issue #1054: "Go to {type}" of the file previews). Nothing happens when
+/// either is not in the window. The scrollable keeps the offset within its content, so a target near the end
+/// stands as high as the content allows.
+pub fn scroll_to_widget<T: Send + 'static>(
+    scrollable: iced::widget::Id,
+    target: iced::widget::Id,
+    gap: f32,
+) -> iced::Task<T> {
+    iced::advanced::widget::operate(ScrollToWidget { scrollable, target, gap, top: None, at: None })
+}
+
+/// The operation of [`scroll_to_widget`]: notes where the scrollable's content starts and where the target lies,
+/// then scrolls in a second operation.
+struct ScrollToWidget {
+    scrollable: iced::widget::Id,
+    target: iced::widget::Id,
+    gap: f32,
+    /// The top of the scrollable's content, unscrolled.
+    top: Option<f32>,
+    /// The top of the target, in the same coordinates.
+    at: Option<f32>,
+}
+
+impl<T: 'static> iced::advanced::widget::Operation<T> for ScrollToWidget {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&self.target) && self.at.is_none() {
+            self.at = Some(bounds.y);
+        }
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::widget::Id>,
+        _bounds: iced::Rectangle,
+        content: iced::Rectangle,
+        _translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id == Some(&self.scrollable) {
+            self.top = Some(content.y);
+        }
+    }
+
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<T> {
+        use iced::advanced::widget::operation::{Outcome, scrollable};
+        match (self.top, self.at) {
+            (Some(top), Some(at)) => {
+                let y = scroll_offset(top, at, self.gap);
+                let offset = scrollable::AbsoluteOffset { x: None, y: Some(y) };
+                Outcome::Chain(Box::new(scrollable::scroll_to(self.scrollable.clone(), offset)))
+            }
+            _ => Outcome::None,
+        }
+    }
+}
+
+/// How far a scrollable whose content starts at `top` scrolls so a target at `at` stands `gap` below its edge:
+/// never above the content's start.
+fn scroll_offset(top: f32, at: f32, gap: f32) -> f32 {
+    (at - top - gap).max(0.0)
 }
 
 /// A [`menu_button`] with its icon and label in `tone`.
@@ -8532,6 +8651,14 @@ mod badge {
 
 #[cfg(test)]
 mod tests {
+
+    /// Issue #1054: "Go to {type}" scrolls until the group's head stands `gap` below the page's edge.
+    #[test]
+    fn a_jump_scrolls_the_target_to_the_gap_below_the_edge() {
+        assert_eq!(scroll_offset(100.0, 700.0, 16.0), 584.0);
+        assert_eq!(scroll_offset(100.0, 110.0, 16.0), 0.0, "never above the content's start");
+    }
+
     /// Issue #661: − and + are drawn as lines (`BarIcon`), and they match the SVGs of the icon set.
     #[test]
     fn minus_and_plus_are_bars_like_their_svgs() {

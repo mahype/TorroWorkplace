@@ -235,6 +235,8 @@ pub enum Icon {
     Image,
     /// A file type without a preview provider (issue #791): a picture crossed out.
     ImageOff,
+    /// "Go to {type}" in the dialog "Add file type" (issue #1054): down to a place further on the page.
+    ArrowDownToLine,
     /// A preview provider that is switched off (issue #791): switched off, not broken, so it carries no warning
     /// colour.
     PowerOff,
@@ -429,6 +431,7 @@ impl Icon {
         Icon::FileType,
         Icon::Image,
         Icon::ImageOff,
+        Icon::ArrowDownToLine,
         Icon::PowerOff,
         Icon::FolderX,
         Icon::MessageSquareReply,
@@ -599,6 +602,7 @@ impl Icon {
             Icon::FileType => include_bytes!("../assets/icons/file-type.svg"),
             Icon::Image => include_bytes!("../assets/icons/image.svg"),
             Icon::ImageOff => include_bytes!("../assets/icons/image-off.svg"),
+            Icon::ArrowDownToLine => include_bytes!("../assets/icons/arrow-down-to-line.svg"),
             Icon::PowerOff => include_bytes!("../assets/icons/power-off.svg"),
             Icon::FolderX => include_bytes!("../assets/icons/folder-x.svg"),
             Icon::MessageSquareReply => include_bytes!("../assets/icons/message-square-reply.svg"),
