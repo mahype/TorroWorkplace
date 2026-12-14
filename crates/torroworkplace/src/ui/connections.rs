@@ -1613,6 +1613,15 @@ pub fn escape(state: &State) -> Option<Message> {
     }
 }
 
+/// How wide the actions of [`header`] are in `class` on a page below the list (issue #1054): the header makes room
+/// for the page's name by them. Only the file previews have one.
+pub fn header_actions_width(state: &State, _data: &Data, class: SizeClass) -> f32 {
+    match &state.page {
+        Page::FilePreviews => previews::header_action_width(class),
+        _ => 0.0,
+    }
+}
+
 /// The header bar: on a page below the list its name (the templates', a server's) with a back
 /// button; on the list "Add server…" (task MA.9), as an icon in a narrow window.
 pub fn header<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Header<'a, Message> {
@@ -3031,7 +3040,7 @@ fn dialog_head<'a>(
     let close = widgets::icon_button(Icon::X, tr("Close"), Some(close));
     let buttons = row![].push(website.map(website_button)).push(close).spacing(space::xs());
     // The close icon's glyph stands at the dialog's edge, as the title's text does at the other (issue #1054).
-    let buttons = widgets::flush_end(buttons, widgets::icon_inset());
+    let buttons = widgets::flush_end(buttons, widgets::icon_inset(Icon::X));
     // The title and the buttons share one centre line; the facts stand below both (the design review of #1054).
     let title = typo::text(typo::title(), title).wrapping(Wrapping::WordOrGlyph).width(Fill);
     let head = row![title, buttons].spacing(space::m()).align_y(Alignment::Center);

@@ -3416,9 +3416,12 @@ pub fn path_menu_here<'a, M: Clone + 'a>(
         let icon_room = if icon.is_some() { icon::SIZE_SM + ICON_GAP } else { 0.0 };
         let pad = style::button_padding();
         let fixed = pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM;
-        let shown = typo::ellipsize(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
-        let cut = shown != label;
-        let b = menu_button(&anchor, icon, shown, on_press.clone());
+        // A name the room cannot hold breaks on two lines, cut only at the end of the second (issue #1054, the
+        // designer's round 1 of #1063): the narrow header's actions are icons already.
+        let lines = typo::two_lines(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
+        let cut = lines.concat().replace(' ', "") != label.replace(' ', "");
+        let words = head_lines(lines, typo::body(), theme::text);
+        let b = menu_button_with(&anchor, icon, Some(words), on_press.clone(), Tone::Text);
         if cut { with_tooltip(b, label.clone()) } else { b }
     })
     .height(Length::Shrink);
@@ -3481,9 +3484,12 @@ pub fn text_inset() -> f32 {
     style::button_padding().right
 }
 
-/// How far the icon of an [`icon_button`] stands from its edge: the overhang of [`flush_end`] for one.
-pub fn icon_inset() -> f32 {
-    ((size::control_sm() - icon::SIZE) / 2.0).max(0.0)
+/// How far the lines of the icon `which` of an [`icon_button`] stand from its edge: the overhang of [`flush_end`] for
+/// one. Its box stands half the button's room in; ✕ draws its lines further inside that box than most icons
+/// ([`icon::inner_air`]), so it reaches that much further, until its lines stand where a word's would (the designer's
+/// round 1 of #1063).
+pub fn icon_inset(which: Icon) -> f32 {
+    ((size::control_sm() - icon::SIZE) / 2.0).max(0.0) + icon::inner_air(which, icon::SIZE)
 }
 
 /// `control` at the end of a row or a group's head, reaching `by` past the edge it stands at (issue #1054): a
@@ -3497,7 +3503,14 @@ pub fn icon_inset() -> f32 {
 /// setting_row(None, name, None, widgets::flush_end(remove, widgets::text_inset()))
 /// ```
 pub fn flush_end<'a, M: 'a>(control: impl Into<Element<'a, M>>, by: f32) -> Element<'a, M> {
-    overhang::Overhang { content: control.into(), by }.into()
+    overhang::Overhang { content: control.into(), by, tall: 0.0 }.into()
+}
+
+/// `content`, reaching `by` past the top and the bottom of the room it takes in its row (issue #1054, the designer's
+/// round 1 of #1063): a page's name on two lines ([`HEAD_LINE`]) in a header whose controls are held to 28 points
+/// stands in the air of the top row around them, its middle on theirs.
+pub fn overreach<'a, M: 'a>(content: impl Into<Element<'a, M>>, by: f32) -> Element<'a, M> {
+    overhang::Overhang { content: content.into(), by: 0.0, tall: by }.into()
 }
 
 /// The task that scrolls the scrollable `scrollable` until the widget `target` – a container with that id inside
@@ -3575,26 +3588,69 @@ fn menu_button_in<'a, M: Clone + 'a>(
     on_press: M,
     tone: Tone,
 ) -> Element<'a, M> {
-    let colour = match tone {
+    // An empty label (a cut [`path_menu_fit`]) leaves the icon and the chevron one gap apart.
+    let label = label.into_fragment();
+    let words = (!label.is_empty())
+        .then(|| typo::text(typo::body(), label).style(tone_colour(tone)).wrapping(Wrapping::None).into());
+    menu_button_with(anchor, icon, words, on_press, tone)
+}
+
+/// The colour of a menu button's words in `tone`.
+fn tone_colour(tone: Tone) -> fn(&Theme) -> iced::widget::text::Style {
+    match tone {
         Tone::Text2 => theme::text_2,
         _ => theme::text,
-    };
+    }
+}
+
+/// A menu button of `icon`, the words `words` and the chevron ([`menu_button_in`]).
+fn menu_button_with<'a, M: Clone + 'a>(
+    anchor: &Anchor,
+    icon: Option<Icon>,
+    words: Option<Element<'a, M>>,
+    on_press: M,
+    tone: Tone,
+) -> Element<'a, M> {
     let mut content = row![].spacing(ICON_GAP).align_y(Alignment::Center);
     if let Some(which) = icon {
         content = content.push(toned(which, icon::SIZE_SM, tone));
     }
-    // An empty label (a cut [`path_menu_fit`]) leaves the icon and the chevron one gap apart.
-    let label = label.into_fragment();
-    if !label.is_empty() {
-        content = content.push(typo::text(typo::body(), label).style(colour).wrapping(Wrapping::None));
-    }
+    content = content.push(words);
     content = content.push(toned(Icon::ChevronDown, icon::SIZE_SM, Tone::Text3));
     let b = button(container(content).center_y(Fill))
-        .height(size::control_sm())
+        .height(size::control_sm().max(2.0 * HEAD_LINE))
         .padding(style::button_padding())
         .style(style::button::ghost)
         .on_press(on_press);
     anchored(anchor, b)
+}
+
+/// The line height of a name a header breaks on two lines ([`typo::two_lines`], issue #1054, the designer's round 1 of
+/// #1063): two lines of it, 36, stand in the top row's 39 points with the same air above and below.
+pub const HEAD_LINE: f32 = 18.0;
+
+/// How far two lines of [`HEAD_LINE`] reach past the 28 points a header holds its controls to ([`overreach`]).
+fn head_lines_reach() -> f32 {
+    // The header's controls are as high as the top row's settings button: a control less the small gap.
+    (2.0 * HEAD_LINE - (size::control_sm() - space::s())).max(0.0) / 2.0
+}
+
+/// `lines` of a header's name ([`typo::two_lines`]) in `level` and `colour`: one line as it is; two at [`HEAD_LINE`],
+/// reaching above and below the header's controls into the top row's air ([`overreach`]), their middle on theirs.
+pub fn head_lines<'a, M: 'a>(
+    lines: Vec<String>,
+    level: typo::Level,
+    colour: fn(&Theme) -> iced::widget::text::Style,
+) -> Element<'a, M> {
+    if lines.len() < 2 {
+        let line = lines.into_iter().next().unwrap_or_default();
+        return typo::text(level, line).style(colour).wrapping(Wrapping::None).into();
+    }
+    let tight = iced::widget::text::LineHeight::Absolute(HEAD_LINE.into());
+    let column = lines.into_iter().fold(column![], |column, line| {
+        column.push(typo::text(level, line).line_height(tight).style(colour).wrapping(Wrapping::None))
+    });
+    overreach(column, head_lines_reach())
 }
 
 /// What the circle of a mail shows ([`sender_circle`], issue #458).

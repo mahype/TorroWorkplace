@@ -667,6 +667,14 @@ pub fn summary(previews: &Previews) -> String {
     }
 }
 
+/// How wide [`header_action`] is in `class`: "Add file type…" with its icon, an icon button in a narrow window.
+pub fn header_action_width(class: SizeClass) -> f32 {
+    match class {
+        SizeClass::Wide | SizeClass::Medium => widgets::text_button_width(true, tr("Add file type…")),
+        _ => size::control_sm(),
+    }
+}
+
 /// "Add file type…" in the header: a secondary button with its word, an icon in a narrow window. Off until the list
 /// is read, since the dialog checks against it.
 pub fn header_action<'a>(data: &Data, class: SizeClass) -> Element<'a, super::Message> {
@@ -850,9 +858,10 @@ fn kind_group<'a>(
                 widgets::text_button(None, tr("Remove file type"), style::button::ghost, press),
                 widgets::text_inset(),
             ),
-            false => {
-                widgets::flush_end(widgets::icon_button(Icon::X, tr("Remove file type"), press), widgets::icon_inset())
-            }
+            false => widgets::flush_end(
+                widgets::icon_button(Icon::X, tr("Remove file type"), press),
+                widgets::icon_inset(Icon::X),
+            ),
         }
     });
     let head = kind_head(&entry.kind, remove.into_iter().collect());
@@ -910,7 +919,7 @@ fn provider_row<'a>(
     let remove = press(true, Message::Remove(kind.clone(), id.clone()));
     let (remove, inset) = match words {
         true => (widgets::text_button(None, tr("Remove"), style::button::ghost, remove), widgets::text_inset()),
-        false => (widgets::icon_button(Icon::X, tr("Remove"), remove), widgets::icon_inset()),
+        false => (widgets::icon_button(Icon::X, tr("Remove"), remove), widgets::icon_inset(Icon::X)),
     };
     let buttons = row![
         widgets::icon_button(Icon::ChevronUp, tr("Move up"), press(up, Message::Up(kind.clone(), id.clone()))),

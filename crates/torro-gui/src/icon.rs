@@ -636,6 +636,17 @@ impl Icon {
     }
 }
 
+/// How much further from the edge of its box than most icons' the lines of `which` stay, at `size` (issue #1054, the
+/// designer's round 1 of #1063). Lucide draws most icons from 2 to 22 of its 24 units; ✕ only from 6 to 18, so in a
+/// button flush with an edge ([`crate::widgets::icon_inset`]) it would stand that much further in than the text at the
+/// other edge.
+pub fn inner_air(which: Icon, size: f32) -> f32 {
+    match which {
+        Icon::X => (6.0 - 2.0) / 24.0 * size,
+        _ => 0.0,
+    }
+}
+
 /// `which` as a square of `size` logical pixels, in the text colour of the current mode.
 ///
 /// Iced's SVG colour filter keeps the icon's alpha and replaces its colour, so the stroke
@@ -651,6 +662,15 @@ pub fn icon(which: Icon, size: f32) -> Svg<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ✕ draws its lines from 6 to 18 of 24, most icons from 2 to 22: at 16 that is 2⅔ further in (the designer's
+    /// round 1 of #1063 measured ~2 px).
+    #[test]
+    fn x_stays_further_inside_its_box_than_other_icons() {
+        assert!((inner_air(Icon::X, SIZE) - 8.0 / 3.0).abs() < 0.001);
+        assert_eq!(inner_air(Icon::Plus, SIZE), 0.0);
+        assert_eq!(inner_air(Icon::ChevronDown, SIZE), 0.0);
+    }
 
     #[test]
     fn every_icon_is_a_lucide_svg_with_the_design_stroke() {

@@ -944,6 +944,21 @@ pub fn head_inset(class: SizeClass, choice: SidebarMode, zoom: f32) -> f32 {
     }
 }
 
+/// The room inside the header bar of a medium or narrow window `width` wide at `zoom` (issue #1054, the designer's
+/// round 1 of #1063): the window less the top row's compact lead – with the app's title in it while `titled`, else
+/// the lights and the panel button alone ([`compact_parts`]) –, the settings button while `settings`, and the bar's
+/// padding. For a header that makes room for a page's name step by step, the top row's title among them.
+pub fn header_room(class: SizeClass, choice: SidebarMode, zoom: f32, width: f32, titled: bool, settings: bool) -> f32 {
+    let rail = sidebar_mode(class, choice) == Some(SidebarMode::Rail);
+    let lead = match titled {
+        true => compact_lead_width(zoom, rail),
+        false => lights_room(zoom) + SIDEBAR_GAP + size::control_sm(),
+    };
+    let settings = if settings { settings_room(zoom) } else { 0.0 };
+    let (left, right) = header_sides(class);
+    (width - lead - settings - left - right).max(0.0)
+}
+
 /// What the panel button takes in the compact lead, with its gap: a window without it (the assistant's chat
 /// window) has this much more room after [`head_inset`].
 pub fn panel_button_room() -> f32 {
@@ -1230,7 +1245,7 @@ fn header_padded<'a, M: 'a>(header: Element<'a, M>, class: SizeClass) -> Element
 
 /// The padding of the header bar at its left and right in `class`: the same on both sides (issue #1054, the
 /// designer's review of #791), 16 where the window is wide or medium, 8 in a narrow one.
-fn header_sides(class: SizeClass) -> (f32, f32) {
+pub(crate) fn header_sides(class: SizeClass) -> (f32, f32) {
     match class {
         SizeClass::Wide | SizeClass::Medium => (space::l(), space::l()),
         SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => (space::s(), space::s()),

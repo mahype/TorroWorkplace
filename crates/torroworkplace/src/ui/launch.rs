@@ -213,6 +213,9 @@ pub enum Open {
     ExtensionReview,
     /// The page of "GitHub", stopped after errors, with its stored token and its output.
     ExtensionCrashed,
+    /// The page of "Time" under a long name ([`demo_long_name`]): how the header makes room for it (issue #1054, the
+    /// designer's round 1 of #1063).
+    ExtensionLongName,
     /// The page of "WordCraft" (issue #303): the group "Folder" with the allowed folder chosen for it, its blocked
     /// tools.
     ExtensionFolder,
@@ -290,7 +293,7 @@ impl Open {
 }
 
 impl Open {
-    pub const ALL: [(&'static str, Open); 166] = [
+    pub const ALL: [(&'static str, Open); 167] = [
         ("setup-ai-form", Open::AiSetup("form")),
         ("setup-ai-download", Open::AiSetup("download")),
         ("setup-ai-warning", Open::AiSetup("warning")),
@@ -418,6 +421,7 @@ impl Open {
         ("extension-detail", Open::ExtensionDetail),
         ("extension-review", Open::ExtensionReview),
         ("extension-crashed", Open::ExtensionCrashed),
+        ("extension-long-name", Open::ExtensionLongName),
         ("extension-folder", Open::ExtensionFolder),
         ("extension-unbounded", Open::ExtensionUnbounded),
         ("extension-unusable", Open::ExtensionUnusable),
@@ -1160,6 +1164,18 @@ pub fn demo_connections_empty(data: &mut Data) {
 pub fn demo_uninstalled(data: &mut Data) {
     if let super::connections::Listing::Entries(servers) = &mut data.extensions {
         servers.retain(|server| server.id != "github");
+    }
+}
+
+/// The long name the demo gives "Time" for [`Open::ExtensionLongName`]: longer than a medium header holds beside its
+/// path, the top row's title and the actions' words.
+pub const DEMO_LONG_NAME: &str =
+    "Time zones, calendar arithmetic and the working hours of the whole team for meetings across every office";
+
+/// "Time" under [`DEMO_LONG_NAME`].
+pub fn demo_long_name(data: &mut Data) {
+    if let super::connections::Listing::Entries(servers) = &mut data.extensions {
+        servers.iter_mut().filter(|server| server.id == "time").for_each(|server| server.name = DEMO_LONG_NAME.into());
     }
 }
 

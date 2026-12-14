@@ -1240,6 +1240,7 @@ impl Ui {
             Open::ExtensionDetail
             | Open::ExtensionReview
             | Open::ExtensionCrashed
+            | Open::ExtensionLongName
             | Open::ExtensionFolder
             | Open::ExtensionUnbounded
             | Open::ExtensionUnusable => {
@@ -1252,6 +1253,9 @@ impl Ui {
                 }
                 if open == Open::ExtensionUnusable {
                     launch::demo_unusable(&mut self.data);
+                }
+                if open == Open::ExtensionLongName {
+                    launch::demo_long_name(&mut self.data);
                 }
                 let id = match open {
                     Open::ExtensionCrashed => "github",
@@ -2339,9 +2343,47 @@ impl Ui {
     /// No settings button (issue #803): this window is the settings of the suite, and "General" stands
     /// at the sidebar's foot.
     /// Whether the top row names the app. A narrow window gives a page below the section that room (issue #1054, the
-    /// designer's review of #791): the page's name is never cut, and the drawer still names the app.
+    /// designer's review of #791), a medium one where the page's name needs it ([`Ui::squeeze`]); the drawer still
+    /// names the app.
     fn shows_app_title(&self, class: SizeClass) -> bool {
-        class != SizeClass::Narrow || self.page_back().is_none() || self.drawer
+        match class {
+            _ if self.drawer => true,
+            SizeClass::Narrow => self.page_back().is_none(),
+            SizeClass::Medium => self.squeeze(class).titled,
+            _ => true,
+        }
+    }
+
+    /// How a medium header on a page below the section makes room for the page's name once the section's menu and the
+    /// step between have given theirs (issue #1054, the designer's round 1 of #1063): first the top row leaves out
+    /// the app's title, then the page's actions show their icons alone. Every other header keeps both.
+    fn squeeze(&self, class: SizeClass) -> Squeeze {
+        let header = self.page_header(class);
+        let Some((name, _)) = header.sub_page.filter(|_| class == SizeClass::Medium) else {
+            return Squeeze::ROOMY;
+        };
+        let count = header.actions.len() as f32;
+        // The bar: the arrow, the path, the gap that pushes the actions right, the actions; a gap between each two.
+        let room = |titled: bool, actions: f32| {
+            let bar = shell::header_room(class, self.sidebar, self.zoom.factor(), self.size.width, titled, false);
+            bar - size::control_sm() - (2.0 + count) * space::s() - actions
+        };
+        let words = self.page_actions_width(class);
+        squeeze(
+            medium_page_width(&name),
+            room(true, words),
+            room(false, words),
+            room(false, count * size::control_sm()),
+        )
+    }
+
+    /// How wide the actions of the page below the section are in the header of `class`: only the file previews have
+    /// any (`every_action_of_a_page_below_a_section_is_measured` keeps it so).
+    fn page_actions_width(&self, class: SizeClass) -> f32 {
+        match self.section {
+            Section::Connections => connections::header_actions_width(&self.connections, &self.data, class),
+            _ => 0.0,
+        }
     }
 
     fn top_row(&self, class: SizeClass) -> TopRow<Message> {
@@ -2583,6 +2625,9 @@ impl Ui {
     /// back button and its name; the page's actions right.
     fn header(&self, class: SizeClass, nav: &Anchor) -> Element<'_, Message> {
         let Header { sub_page, actions } = self.page_header(class);
+        let squeeze = self.squeeze(class);
+        // The narrow header's actions are icons: the page gives them so for that class.
+        let actions = if squeeze.icons { self.page_header(SizeClass::Narrow).actions } else { actions };
         let parent = self.page_parent();
         let section = self.section;
         let menu = Message::ToggleMenu(Menu::Nav);
@@ -2598,6 +2643,10 @@ impl Ui {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
                 let nav = nav.clone();
                 let title = responsive(move |room| {
+                    // Once the top row gave its title the section's menu and the step stay away: they gave first.
+                    if squeeze != Squeeze::ROOMY {
+                        return page_name(name.clone(), room.width);
+                    }
                     // The step between goes only when even the section's icon would not fit.
                     let parent = parent.clone().filter(|(step, _)| medium_path_fits(step, &name, room.width));
                     let label = section.label().to_string();
@@ -2619,7 +2668,10 @@ impl Ui {
                     if let Some((step, up)) = parent {
                         title = title.push(widgets::path_step(step, Some(up))).push(path_chevron());
                     }
-                    title.push(page_name(name.clone())).spacing(space::xs()).align_y(Alignment::Center).into()
+                    let left =
+                        (room.width - (rest - medium_page_width(&name)) - if free >= width { width } else { 0.0 })
+                            .max(0.0);
+                    title.push(page_name(name.clone(), left)).spacing(space::xs()).align_y(Alignment::Center).into()
                 })
                 .height(Length::Shrink);
                 // Nearly all of the header's free room, as a path's last step takes it ([`widgets::path_here`]).
@@ -2803,17 +2855,57 @@ fn medium_path_fits(parent: &str, page: &str, room: f32) -> bool {
 /// page's name ([`page_name`]) and the gaps between them.
 fn medium_path_rest(parent: Option<&str>, page: &str) -> f32 {
     let step = |words: &str, level| typo::text_width(words, level) + 2.0 * space::xs();
-    let page = step(page, typo::body_strong()).ceil();
+    let page = medium_page_width(page);
     match parent {
         Some(parent) => 2.0 * icon::SIZE_SM + 4.0 * space::xs() + step(parent, typo::body()).ceil() + page,
         None => icon::SIZE_SM + 2.0 * space::xs() + page,
     }
 }
 
+/// The width of the page's name as the last step of a medium path ([`page_name`]): its words and the room of a path
+/// step at its sides.
+fn medium_page_width(page: &str) -> f32 {
+    (typo::text_width(page, typo::body_strong()) + 2.0 * space::xs()).ceil()
+}
+
 /// The page's name as the last step of a medium path: whole, in `BODY_STRONG`, with the room of a path step at
-/// its sides (issue #1054: the section's menu before it is cut instead).
-fn page_name<'a>(name: String) -> Element<'a, Message> {
-    container(typo::text(typo::body_strong(), name).wrapping(Wrapping::None)).padding([0.0, space::xs()]).into()
+/// its sides (issue #1054: the section's menu before it, the step between, the top row's title and the actions'
+/// words give way first). Where `room` cannot hold it even so it breaks on two lines, cut only at the end of the
+/// second with the whole as tooltip (the designer's round 1 of #1063).
+fn page_name<'a>(name: String, room: f32) -> Element<'a, Message> {
+    let lines = typo::two_lines(&name, typo::body_strong(), (room - 2.0 * space::xs()).max(0.0));
+    let cut = lines.concat().replace(' ', "") != name.replace(' ', "");
+    let words = container(widgets::head_lines(lines, typo::body_strong(), theme::text)).padding([0.0, space::xs()]);
+    match cut {
+        true => widgets::with_tooltip(words, name),
+        false => words.into(),
+    }
+}
+
+/// What a medium header gives up for the page's name beyond its path ([`Ui::squeeze`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Squeeze {
+    /// The top row names the app.
+    titled: bool,
+    /// The page's actions show their icons alone.
+    icons: bool,
+}
+
+impl Squeeze {
+    /// Nothing given up.
+    const ROOMY: Squeeze = Squeeze { titled: true, icons: false };
+}
+
+/// What a page's name `needed` wide makes the header give up, in order (issue #1054, the designer's round 1 of #1063):
+/// nothing while it fits `titled` (the room beside the top row's title and the actions' words), then the title while
+/// it fits `untitled`, then the actions' words too (`icons`, the room it has then); after that it breaks on two lines
+/// ([`page_name`]).
+fn squeeze(needed: f32, titled: f32, untitled: f32, icons: f32) -> Squeeze {
+    match () {
+        _ if needed <= titled => Squeeze::ROOMY,
+        _ if needed <= untitled || untitled >= icons => Squeeze { titled: false, icons: false },
+        _ => Squeeze { titled: false, icons: true },
+    }
 }
 
 /// The id of the page's scrollable, which [`Action::ScrollTo`] scrolls.
@@ -3379,6 +3471,60 @@ mod tests {
         let list = started(&["--demo", "--open", "connections"]);
         assert!(list.page_parent().is_none(), "the section's own page");
         assert!(list.shows_app_title(SizeClass::Narrow));
+    }
+
+    /// A page's name gives way last (issue #1054, the designer's round 1 of #1063): after the section's menu and the
+    /// step between, the top row's title, then the actions' words; only then it breaks on two lines.
+    #[test]
+    fn squeeze_gives_up_the_title_then_the_actions_words() {
+        assert_eq!(squeeze(100.0, 120.0, 250.0, 300.0), Squeeze::ROOMY);
+        assert_eq!(squeeze(200.0, 120.0, 250.0, 300.0), Squeeze { titled: false, icons: false });
+        assert_eq!(squeeze(280.0, 120.0, 250.0, 300.0), Squeeze { titled: false, icons: true });
+        assert_eq!(squeeze(400.0, 120.0, 250.0, 300.0), Squeeze { titled: false, icons: true }, "then two lines");
+        // A page without actions has no words to give: the room stays the untitled one.
+        assert_eq!(squeeze(400.0, 120.0, 250.0, 250.0), Squeeze { titled: false, icons: false });
+    }
+
+    /// A long name of a page below the section at 800 and 390 (issue #1054, the designer's round 1 of #1063): never
+    /// under the header's buttons – the top row leaves the app's title out, the name breaks on two lines.
+    #[test]
+    fn a_long_page_name_takes_the_title_s_room_then_two_lines() {
+        let mut ui = started(&["--demo", "--open", "extension-long-name"]);
+        let name = launch::DEMO_LONG_NAME;
+        assert_eq!(ui.page_header(SizeClass::Medium).sub_page.map(|(page, _)| page).as_deref(), Some(name));
+        let _ = ui.update(Message::Resized(Size::new(800.0, 600.0)));
+        assert_eq!(ui.squeeze(SizeClass::Medium), Squeeze { titled: false, icons: false }, "no actions to give");
+        assert!(!ui.shows_app_title(SizeClass::Medium));
+        let untitled = shell::header_room(SizeClass::Medium, ui.sidebar, 1.0, 800.0, false, false)
+            - size::control_sm()
+            - 2.0 * space::s();
+        assert!(medium_page_width(name) > untitled, "so it breaks on two lines");
+        let lines = typo::two_lines(name, typo::body_strong(), untitled - 2.0 * space::xs());
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let _ = ui.view();
+        let _ = ui.update(Message::Resized(Size::new(390.0, 844.0)));
+        assert!(!ui.shows_app_title(SizeClass::Narrow));
+        assert_eq!(typo::two_lines(name, typo::body(), widgets::PATH_MENU_ROOM).len(), 2, "the menu's two lines");
+        let _ = ui.view();
+        // A short name keeps everything: the file previews at 800 and 1000.
+        let mut previews = started(&["--demo", "--open", "file-previews"]);
+        for width in [800.0, 1000.0] {
+            let _ = previews.update(Message::Resized(Size::new(width, 600.0)));
+            assert_eq!(previews.squeeze(SizeClass::Medium), Squeeze::ROOMY, "{width}");
+        }
+    }
+
+    /// The header makes room by the actions of a page below the section ([`Ui::squeeze`]): it measures every one.
+    #[test]
+    fn every_action_of_a_page_below_a_section_is_measured() {
+        let _switching = switching();
+        for (name, _) in launch::Open::ALL {
+            let ui = started(&["--demo", "--open", name]);
+            let header = ui.page_header(SizeClass::Medium);
+            if header.sub_page.is_some() && !header.actions.is_empty() {
+                assert!(ui.page_actions_width(SizeClass::Medium) > 0.0, "{name}");
+            }
+        }
     }
 
     /// The top row (issue #459), like the band before it, repeats what lies over the window.
