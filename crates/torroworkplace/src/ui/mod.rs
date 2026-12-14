@@ -2598,13 +2598,18 @@ impl Ui {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
                 let nav = nav.clone();
                 let title = responsive(move |room| {
-                    // The step between goes first when the section's menu would keep no letter of its name.
-                    let parent = parent.clone().filter(|(step, _)| medium_path_fits(section, step, &name, room.width));
+                    // The step between goes only when even the section's icon would not fit.
+                    let parent = parent.clone().filter(|(step, _)| medium_path_fits(step, &name, room.width));
                     let label = section.label().to_string();
                     // The menu takes what the steps after it leave, at most its whole name: set here, since the
                     // header measures the steps anyway.
                     let rest = medium_path_rest(parent.as_ref().map(|(step, _)| step.as_str()), &name);
-                    let width = (room.width - rest).clamp(0.0, widgets::path_menu_width(true, &label));
+                    // Its whole name, or where that does not fit its icon and chevron alone ([`widgets::path_menu_fit`]).
+                    let free = (room.width - rest).max(0.0);
+                    let width = match free >= widgets::path_menu_width(true, &label) {
+                        true => widgets::path_menu_width(true, &label),
+                        false => free.min(widgets::path_menu_frame(true).ceil()),
+                    };
                     let fit = widgets::path_menu_fit(&nav, Some(section.icon()), label, menu.clone());
                     let mut title = row![container(fit).width(width), path_chevron()];
                     if let Some((step, up)) = parent {
@@ -2784,13 +2789,10 @@ fn crumb<'a>(section: Section, parent: Option<(String, Message)>, name: String, 
     path.push(widgets::path_here(name)).spacing(space::xs()).align_y(Alignment::Center).into()
 }
 
-/// Whether a medium path with the step `parent` between section and page leaves the section's menu room for the
-/// start of its name in `room` (issue #1054): the menu's icon, chevron and padding, and about three letters with "…".
-/// Else the step goes, as the arrow and the page's name lead back as well.
-fn medium_path_fits(section: Section, parent: &str, page: &str, room: f32) -> bool {
-    let start: String = section.label().chars().take(3).collect();
-    let menu = widgets::path_menu_frame(true) + typo::text_width(&format!("{start}…"), typo::body());
-    menu + medium_path_rest(Some(parent), page) <= room
+/// Whether a medium path with the step `parent` between section and page leaves the section's menu room for its
+/// icon and chevron in `room` (issue #1054). Else the step goes, as the arrow and the page's name lead back as well.
+fn medium_path_fits(parent: &str, page: &str, room: f32) -> bool {
+    widgets::path_menu_frame(true) + medium_path_rest(Some(parent), page) <= room
 }
 
 /// The width of a medium path after the section's menu: its chevrons, the step `parent` when there is one, the

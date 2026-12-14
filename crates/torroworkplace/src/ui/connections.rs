@@ -273,9 +273,9 @@ pub struct State {
     /// The tab of the list the person chose; `None` until then, when [`list_tab`] picks it. Kept
     /// while a page below the list is open, so "‹" comes back to it.
     tab: Option<ListTab>,
-    /// The tab [`list_tab`] had picked when a server's page opened: "‹" comes back to it, though a
-    /// reload meanwhile (tools allowed, a server stopping) would pick another. Dropped when the
-    /// section is left ([`leave`]), so the next visit picks again.
+    /// The tab [`list_tab`] had picked when a server's page opened, or Built-in when one of its pages did:
+    /// "‹" comes back to it, though a reload meanwhile (tools allowed, a server stopping) would pick
+    /// another. Dropped when the section is left ([`leave`]), so the next visit picks again.
     held: Option<ListTab>,
     draft: Option<Draft>,
     /// Shown above the page until the next chooser opens.
@@ -962,20 +962,26 @@ pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
             }
         }
         Message::RemoveFolder(path) => Action::Send(allowed_folder_request(&path, None)),
+        // The pages of the tab "Built-in": the header names it as the step back ([`parent`]), so "‹" and that
+        // step come back to it, whatever a reload meanwhile would pick (issue #1054).
         Message::Templates => {
+            state.held = Some(ListTab::BuiltIn);
             state.page = Page::PdfTemplates;
             Action::None
         }
         Message::SearchProviders => {
+            state.held = Some(ListTab::BuiltIn);
             state.page = Page::SearchProviders;
             Action::None
         }
         Message::Terminal => {
+            state.held = Some(ListTab::BuiltIn);
             state.page = Page::Terminal;
             state.removed.clear();
             Action::None
         }
         Message::FilePreviews => {
+            state.held = Some(ListTab::BuiltIn);
             state.page = Page::FilePreviews;
             previews::leave(&mut state.previews);
             Action::None
@@ -3022,12 +3028,14 @@ fn dialog_head<'a>(
     website: Option<&str>,
     close: Message,
 ) -> Element<'a, Message> {
-    let words = column![typo::text(typo::title(), title)].push(facts).spacing(space::xs()).width(Fill);
     let close = widgets::icon_button(Icon::X, tr("Close"), Some(close));
     let buttons = row![].push(website.map(website_button)).push(close).spacing(space::xs());
     // The close icon's glyph stands at the dialog's edge, as the title's text does at the other (issue #1054).
     let buttons = widgets::flush_end(buttons, widgets::icon_inset());
-    row![words, buttons].spacing(space::m()).align_y(Alignment::Start).into()
+    // The title and the buttons share one centre line; the facts stand below both (the design review of #1054).
+    let title = typo::text(typo::title(), title).wrapping(Wrapping::WordOrGlyph).width(Fill);
+    let head = row![title, buttons].spacing(space::m()).align_y(Alignment::Center);
+    column![head].push(facts).spacing(space::xs()).width(Fill).into()
 }
 
 /// Who makes a catalog entry in which version, and "Experimental": the facts line of its dialogs.
@@ -4784,6 +4792,22 @@ mod tests {
         let _ = update(&mut state, Message::Tab(0), &data);
         leave(&mut state);
         assert_eq!(list_tab(&state, &data), ListTab::BuiltIn, "a tab chosen stays");
+    }
+
+    /// Issue #1054: a page of the tab "Built-in" names it as the step back, so "‹" and that step come back to
+    /// it, though a server stopped after errors would make the list pick the catalog.
+    #[test]
+    fn a_built_in_page_comes_back_to_its_tab() {
+        let data = data();
+        for open in [Message::Templates, Message::SearchProviders, Message::Terminal, Message::FilePreviews] {
+            let mut state = State::default();
+            assert_eq!(list_tab(&state, &data), ListTab::Catalog, "GitHub stopped after errors");
+            let _ = update(&mut state, open, &data);
+            assert_eq!(parent(&state), Some((tr("Built-in").to_string(), Message::Back)));
+            let _ = update(&mut state, Message::Back, &data);
+            assert_eq!(list_tab(&state, &data), ListTab::BuiltIn);
+            assert!(parent(&state).is_none(), "the list is the section's own page");
+        }
     }
 
     /// Issue #548: a tab chosen stays while a server's page is open and after "‹"; a place beyond the

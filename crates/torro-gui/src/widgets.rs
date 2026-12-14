@@ -3426,8 +3426,8 @@ pub fn path_menu_here<'a, M: Clone + 'a>(
 }
 
 /// The [`path_menu_button`] of a medium header in front of a page ("‹ [☁ Accounts ▾] › Built-in › a page", issue
-/// #1054): `label` cut with "…" to the room the header leaves it, the whole as tooltip, so the steps after it keep
-/// their words – what is cut is the section's name, never the page's. Unlike [`path_menu_here`] it takes only what
+/// #1054): where the header leaves too little room for `label`, the icon and the chevron alone with the whole as
+/// tooltip, so the steps after it keep their words – what gives way is the section's name, never the page's. Unlike [`path_menu_here`] it takes only what
 /// its label needs, at most [`PATH_MENU_ROOM`]; put the steps after it at their own width, so the header's room
 /// goes to them first.
 pub fn path_menu_fit<'a, M: Clone + 'a>(
@@ -3443,6 +3443,12 @@ pub fn path_menu_fit<'a, M: Clone + 'a>(
     let fit = responsive(move |room| {
         let shown = typo::ellipsize(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
         let cut = shown != label;
+        // A name cut in the middle reads like a fault: the icon and the chevron alone then, the name in the tooltip
+        // (the design review of #1054). Without an icon the cut name stays, as something must say what it opens.
+        let shown = match cut && icon.is_some() {
+            true => String::new(),
+            false => shown,
+        };
         let b = menu_button_in(&anchor, icon, shown, on_press.clone(), Tone::Text2);
         if cut { with_tooltip(b, label.clone()) } else { b }
     })
@@ -3571,11 +3577,12 @@ fn menu_button_in<'a, M: Clone + 'a>(
     if let Some(which) = icon {
         content = content.push(toned(which, icon::SIZE_SM, tone));
     }
-    content = content.push(typo::text(typo::body(), label).style(colour).wrapping(Wrapping::None)).push(toned(
-        Icon::ChevronDown,
-        icon::SIZE_SM,
-        Tone::Text3,
-    ));
+    // An empty label (a cut [`path_menu_fit`]) leaves the icon and the chevron one gap apart.
+    let label = label.into_fragment();
+    if !label.is_empty() {
+        content = content.push(typo::text(typo::body(), label).style(colour).wrapping(Wrapping::None));
+    }
+    content = content.push(toned(Icon::ChevronDown, icon::SIZE_SM, Tone::Text3));
     let b = button(container(content).center_y(Fill))
         .height(size::control_sm())
         .padding(style::button_padding())

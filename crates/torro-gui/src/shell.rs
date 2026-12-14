@@ -1179,12 +1179,14 @@ fn compact_lead<'a, M: Clone + 'a>(top: &TopRow<M>, rail_beside: bool) -> Elemen
 /// the panel button, then the title ([`TopRow::title`], issue #601) in its [`title_room`] and the gap
 /// before the header. Off macOS the app's mark stands where the lights would: over the rail, centred
 /// on its icons and with its line, where a rail stands beside (`rail_beside`, the first piece), else
-/// right after the panel button. Without a title the lead is the lights' room and the button.
+/// right after the panel button. Without a title the lead is the lights' room and the button; the header's own
+/// padding is then the gap after the button, so a page's name in a narrow header keeps that room (issue #1054).
 fn compact_parts<'a, M: Clone + 'a>(top: &TopRow<M>, rail_beside: bool) -> (Option<Element<'a, M>>, Element<'a, M>) {
     let button =
         top.sidebar.clone().map(|(label, on_press)| widgets::icon_button(Icon::PanelLeft, label, Some(on_press)));
     let Some(app) = top.title else {
-        let pieces = row![blank().width(lights_room(top.zoom))].extend(button).push(blank().width(space::s()));
+        let gap = button.is_none().then(|| blank().width(space::s()));
+        let pieces = row![blank().width(lights_room(top.zoom))].extend(button).push(gap);
         return (None, pieces.spacing(SIDEBAR_GAP).align_y(Alignment::Center).into());
     };
     if over_rail_mark() && rail_beside {

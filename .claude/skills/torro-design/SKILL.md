@@ -123,9 +123,11 @@ aus einem Guss wirkt:
   (die Kinder unter dem Abschnitt, alle Geschwister wie alle Konten, #475), Mittel und Schmal als Menüknopf des
   Abschnitts vor dem Namen („‹ [☁ Accounts ▾] › ein Konto“, schmal „‹ [☁ ein Konto ▾]“), nie nur der Pfeil.
   Liegt die Seite in einem Reiter des Abschnitts, steht er als zweite Stufe dazwischen („MCP-Server › Eingebaut ›
-  Dateivorschauen“, #1054); beide Stufen führen zurück. Mittel kürzt nur den Menüknopf des Abschnitts
-  (`widgets::path_menu_fit`), nie den Seitennamen. Schmal zeigt nur die Seite, ohne Symbol des Abschnitts, und die
-  obere Zeile lässt dort den App-Namen weg. Die Knöpfe der oberen Zeile sind 28 hoch wie der Einstellungsknopf, der
+  Dateivorschauen“, #1054); beide Stufen führen zurück. Mittel gibt zuerst der Menüknopf des Abschnitts nach
+  (`widgets::path_menu_fit`): passt sein Name nicht ganz, zeigt er nur Symbol und ▾, der Name steht im Tooltip – nie
+  ein Wortstumpf wie „MCP-Ser…“; erst wenn auch das nicht passt, entfällt die mittlere Stufe. Der Seitenname wird nie
+  gekürzt. Schmal zeigt nur die Seite, ohne Symbol des Abschnitts, und die obere Zeile lässt dort den App-Namen und
+  die Lücke dahinter weg. Die Knöpfe der oberen Zeile sind 28 hoch wie der Einstellungsknopf, der
   Rand rechts 16 wie links (schmal 8 und 8).
 - **Randlose Knöpfe am Zeilenende** (#1054): Ein `ghost`- oder Icon-Knopf am Ende einer Zeile oder eines
   Gruppenkopfs steht mit `widgets::flush_end` bündig: sein Wort (`widgets::text_inset()`) bzw. sein Symbol

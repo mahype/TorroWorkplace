@@ -22,7 +22,7 @@
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::Wrapping;
-use iced::widget::{Space, column, container, row, stack, svg};
+use iced::widget::{Space, column, container, responsive, row, stack, svg};
 use iced::{Alignment, Element, Fill, Theme};
 
 use torro_core::i18n::{tr, trf};
@@ -341,12 +341,14 @@ pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
 /// choice goes back to empty and remembers whom it dropped. A kind that is not written right yet drops nothing.
 fn drop_unfit(adding: &mut Adding, offered: &[PreviewProvider]) {
     let Some(kind) = normalized(&as_kind(&adding.kind)).filter(|kind| kind != ANY) else { return };
-    let unfit = adding
-        .provider
-        .as_ref()
-        .and_then(|id| offered.iter().find(|provider| provider.id == *id))
-        .is_some_and(|provider| !shows(provider, &kind));
-    if unfit {
+    let find = |id: &String| offered.iter().find(|provider| provider.id == *id);
+    // A half typed kind ("image/web" on the way to "image/jpeg") may drop the choice for a moment: once the kind
+    // fits the provider again, the choice comes back (review of #1054).
+    if adding.provider.is_none() && adding.dropped.as_ref().and_then(find).is_some_and(|p| shows(p, &kind)) {
+        adding.provider = adding.dropped.take();
+        return;
+    }
+    if adding.provider.as_ref().and_then(find).is_some_and(|provider| !shows(provider, &kind)) {
         adding.dropped = adding.provider.take();
     }
 }
@@ -967,19 +969,20 @@ fn add_row<'a>(state: &'a State, data: &'a Data, entry: &'a PreviewKind) -> Elem
     }
 }
 
-/// `row`, the last of its group, with the 2-px focus ring laid over its edge, so the row keeps its size: where
-/// "Go to {type}" sent the focus (issue #1054).
+/// `row` with the 2-px focus ring laid over it, so the row keeps its size: where "Go to {type}" sent the focus
+/// (issue #1054).
 fn focus_ring<'a>(row: Element<'a, super::Message>) -> Element<'a, super::Message> {
+    // 1 px inside the row with a small radius, so it reads as the row's focus, not as a frame of the group (the
+    // design review of #1054).
     let ring = container(Space::new()).width(Fill).height(Fill).style(|t: &Theme| container::Style {
-        // The row is the group's last: its lower corners follow the group's.
         border: iced::Border {
             color: palette(t).focus_ring,
             width: style::FOCUS_RING_WIDTH,
-            radius: iced::border::Radius::default().bottom(torro_gui::theme::radius::md()),
+            radius: torro_gui::theme::radius::sm().into(),
         },
         ..container::Style::default()
     });
-    stack![row, ring].into()
+    stack![row, container(ring).padding(torro_gui::theme::size::HAIRLINE)].into()
 }
 
 /// The name a person reads: the core's, or for a server no longer installed the catalog's name of its id when the
@@ -1105,7 +1108,7 @@ fn dropdown<'a>(state: &'a State, data: &'a Data, key: &'a Menu) -> Element<'a, 
 /// wrong only after the first "Add"; what the core refused shows in the foot.
 fn add_dialog<'a>(state: &'a State, adding: &'a Adding, data: &'a Data) -> Element<'a, super::Message> {
     let previews = &data.previews;
-    let problem = adding.tried.then(|| kind_problem(&adding.kind, previews)).flatten();
+    let problem = problem_now(adding, previews);
     let input = field("image/heic", &adding.kind)
         .id(KIND_FIELD)
         .on_input(|text| msg(Message::KindText(text)))
@@ -1134,20 +1137,23 @@ fn add_dialog<'a>(state: &'a State, adding: &'a Adding, data: &'a Data) -> Eleme
     let choose =
         choose_button(state, picked.clone().unwrap_or_else(|| tr("Choose a provider").to_string()), picked.is_none());
     let dropped = picked.is_none().then(|| dropped_line(adding, data)).flatten();
-    let missing = (adding.tried && picked.is_none() && dropped.is_none())
+    // While the kind is wrong (or listed already), that is the one thing to fix: the provider waits (the design
+    // review of #1054).
+    let missing = (adding.tried && picked.is_none() && dropped.is_none() && problem_now(adding, previews).is_none())
         .then(|| tr("Choose a provider to add it with.").to_string());
     let choose = column![choose].push(dropped.map(quiet)).push(missing.map(error_text)).spacing(space::xs());
     let provider = dialog_field(tr("Provider"), None, choose.into());
     // The dialog is a frame already: the two fields stand in it without a second one around them.
     let body: Element<'a, super::Message> = column![kind, provider].spacing(space::m()).into();
-    let primary = match adding.busy {
-        true => widgets::busy_button(tr("Adding…"), style::button::primary),
-        false => widgets::text_button(None, tr("Add"), style::button::primary, Some(msg(Message::SubmitAdd))),
-    };
     let wrong = adding.problem.clone().map(said);
-    let foot = add_foot(wrong, status(adding, data), primary);
+    let foot = add_foot(wrong, status(adding, data), adding.busy);
     let head = dialog_head(tr("Add file type").to_string(), None, None, msg(Message::CloseAdd));
     dialog(torro_gui::dialog::frame(head, body, foot, space::xl()), size::form_max(), msg(Message::CloseAdd))
+}
+
+/// What is wrong with the kind typed, once "Add" was pressed.
+fn problem_now(adding: &Adding, previews: &Previews) -> Option<String> {
+    adding.tried.then(|| kind_problem(&adding.kind, previews)).flatten()
 }
 
 /// "Will be added as **{type}**": the sentence in `meta`/`text_2`, the kind in the text colour at weight 500 (the
@@ -1211,8 +1217,11 @@ fn dropped_line(adding: &Adding, data: &Data) -> Option<String> {
 }
 
 /// K2: where the dialog stands, as a sentence at the left of its foot. `None` while the field has something wrong,
-/// which the field says itself.
+/// which the field says itself, and while the line under the choice says why it is empty (K3).
 fn status(adding: &Adding, data: &Data) -> Option<String> {
+    if dropped_line(adding, data).is_some() {
+        return None;
+    }
     if adding.kind.trim().is_empty() {
         return Some(tr("Enter a file type first.").to_string());
     }
@@ -1227,19 +1236,35 @@ fn status(adding: &Adding, data: &Data) -> Option<String> {
 }
 
 /// The dialog's foot: why the core refused, then the sentence of where it stands on the left and "Cancel" and "Add"
-/// on the right (K2 of the designer's texts for issue #1054).
+/// on the right (K2 of the designer's texts for issue #1054). In a dialog too narrow for the sentence on one line
+/// beside the buttons it stands above them, so it never breaks into a column of short lines (the design review).
 fn add_foot<'a>(
     wrong: Option<Element<'a, super::Message>>,
     status: Option<String>,
-    primary: Element<'a, super::Message>,
+    busy: bool,
 ) -> Element<'a, super::Message> {
-    let status: Element<'a, super::Message> = match status {
-        Some(said) => quiet(said),
-        None => Space::new().width(Fill).into(),
-    };
-    let cancel = widgets::text_button(None, tr("Cancel"), style::button::secondary, Some(msg(Message::CloseAdd)));
-    let buttons = row![status, cancel, primary].spacing(space::s()).align_y(Alignment::Center);
-    column![].push(wrong).push(buttons).spacing(space::s()).into()
+    let buttons_width = widgets::text_button_width(false, tr("Cancel"))
+        + widgets::text_button_width(false, tr("Add")).max(widgets::text_button_width(false, tr("Adding…")))
+        + 2.0 * space::s();
+    let line = responsive(move |room| {
+        let cancel = widgets::text_button(None, tr("Cancel"), style::button::secondary, Some(msg(Message::CloseAdd)));
+        let primary = match busy {
+            true => widgets::busy_button(tr("Adding…"), style::button::primary),
+            false => widgets::text_button(None, tr("Add"), style::button::primary, Some(msg(Message::SubmitAdd))),
+        };
+        let buttons = row![cancel, primary].spacing(space::s()).align_y(Alignment::Center);
+        let Some(said) = status.clone() else {
+            return row![Space::new().width(Fill), buttons].align_y(Alignment::Center).into();
+        };
+        let beside = typo::text_width(&said, typo::meta()) + space::s() + buttons_width <= room.width;
+        let sentence = typo::text(typo::meta(), said).style(theme::text_2).wrapping(Wrapping::WordOrGlyph);
+        match beside {
+            true => row![sentence.width(Fill), buttons].spacing(space::s()).align_y(Alignment::Center).into(),
+            false => column![sentence.width(Fill), row![Space::new().width(Fill), buttons]].spacing(space::s()).into(),
+        }
+    })
+    .height(iced::Length::Shrink);
+    column![].push(wrong).push(line).spacing(space::s()).into()
 }
 
 /// A field of the dialog: its name, what it takes, and the control. Like `super::form_field`, but without its own
@@ -1726,6 +1751,14 @@ mod tests {
         let _ = update(&mut state, Message::Provider("nextcloud".into()), &data);
         let _ = update(&mut state, Message::KindText("image/tif".into()), &data);
         assert_eq!(state.dialog.as_ref().and_then(|adding| adding.provider.as_deref()), Some("nextcloud"), "shows all");
+        // On the way from one kind Torro shows to another, a kind it cannot show drops it only for a moment.
+        let _ = update(&mut state, Message::Provider("core".into()), &data);
+        let _ = update(&mut state, Message::KindText("image/webp".into()), &data);
+        let _ = update(&mut state, Message::KindText("image/web".into()), &data);
+        assert_eq!(state.dialog.as_ref().and_then(|adding| adding.provider.as_deref()), None);
+        let _ = update(&mut state, Message::KindText("image/jpeg".into()), &data);
+        let adding = state.dialog.as_ref().expect("open");
+        assert_eq!((adding.provider.as_deref(), adding.dropped.as_deref()), (Some("core"), None), "it comes back");
     }
 
     /// K2 of #1054: the foot says where the dialog stands.
