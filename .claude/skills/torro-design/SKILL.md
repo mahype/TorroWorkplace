@@ -126,7 +126,8 @@ aus einem Guss wirkt:
   Liegt die Seite in einem Reiter des Abschnitts, steht er als zweite Stufe dazwischen („MCP-Server › Eingebaut ›
   Dateivorschauen“, #1054); beide Stufen führen zurück. **Der Seitenname gibt zuletzt nach und bricht nie im Wort um.**
   Das regelt `page_head::PageHead`, das die Shell für ihre Zeile (Zoom, App-Name, Einstellungsknopf) auslegt; Kopfzeilen
-  der Steuerzentrale und der App-Einstellungen in Mittel und Schmal nutzen es, nie eine eigene Rechnung. Reihenfolge
+  der Steuerzentrale und der App-Einstellungen in Mittel und Schmal und die schmale Mitteilungszentrale (ohne Pfeil,
+  `back: None`) nutzen es, nie eine eigene Rechnung. Reihenfolge
   in Mittel: Der Menüknopf des Abschnitts zeigt nur Symbol und ▾ (Name im Tooltip, nie ein Wortstumpf wie
   „MCP-Ser…“), die mittlere Stufe entfällt, der Menüknopf entfällt, die obere Zeile lässt den App-Namen weg, die
   Kopfknöpfe rutschen in eine zweite Zeile unter den Titel – rechtsbündig, links und rechts 16 Rand, in ihrer Form.
