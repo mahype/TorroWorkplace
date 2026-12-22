@@ -216,6 +216,7 @@ use torro_gui::connect;
 use torro_gui::design::{self, Follow};
 use torro_gui::icon::{self, Icon};
 use torro_gui::layout::{self, SizeClass};
+use torro_gui::page_head::{Head, PageHead};
 use torro_gui::panel;
 use torro_gui::selectable::Selectable;
 use torro_gui::shell::{self, Cover, SidebarMode, Surface, Switcher, TitleButtons, TopRow};
@@ -15806,7 +15807,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
         // "Focus & reply" (task E19.5) has its own header: the way back, where it is, ↑ ↓.
         let header = match self.focusing() {
-            Some(focus) => self.focus_header(class, focus),
+            Some(focus) => self.focus_header(class, focus).into(),
             None => self.header(class, &nav),
         };
         // Two sets (issue #122): the buttons of the panel or the reader (`anchors`), and the row or
@@ -16160,13 +16161,13 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     /// The header: the view's title (wide with the full sidebar) or the navigation menu (with the
     /// rail, medium, narrow), its count, and the view controls. A mail selection replaces those
     /// controls with its count, Delete and Clear selection without adding a row above the list.
-    fn header<'a>(&'a self, class: SizeClass, nav: &Anchor) -> Element<'a, Message> {
+    fn header<'a>(&'a self, class: SizeClass, nav: &Anchor) -> Head<'a, Message> {
         if self.is_insights() {
             return self.insights_header(class, nav);
         }
         // The mail window's own header over its list (issue #459).
         if self.launch.kind == Kind::Mail && !self.mail_only && !self.mail_overview_replaces_list(class) {
-            return self.mail_head(class, nav);
+            return self.mail_head(class, nav).into();
         }
         let kind = self.launch.kind;
         let icon = if self.is_hub() && self.sorting { Icon::Inbox } else { kind.view_icon(&self.view) };
@@ -16275,7 +16276,9 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         // as in the medium layout, and every view stays one click away.
         let rail = shell::sidebar_mode(class, self.sidebar) == Some(SidebarMode::Rail);
         match class {
-            SizeClass::Wide if !rail => shell::header_bar([], shell::header_title(Some(icon), name, note), trailing),
+            SizeClass::Wide if !rail => {
+                shell::header_bar([], shell::header_title(Some(icon), name, note), trailing).into()
+            }
             SizeClass::Wide | SizeClass::Medium => {
                 // The count right at the button, as at the title in the wide header: the button's
                 // own padding is the gap.
@@ -16287,7 +16290,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                     title = title.push(typo::text(typo::body(), note).style(theme::text_3).wrapping(Wrapping::None));
                 }
                 // The top row has the panel button, the window's mark and its name (issues #459, #601).
-                shell::header_bar([], title, trailing)
+                shell::header_bar([], title, trailing).into()
             }
             // The overview in place of the list (issue #409): "‹ {view} › Overview", the way back.
             SizeClass::Narrow if self.mail_overview_shown() => {
@@ -16301,7 +16304,10 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                     .spacing(space::s())
                     .align_y(Alignment::Center);
                 let refresh = widgets::icon_button(Icon::RefreshCw, tr("Refresh"), Some(Message::Refresh));
-                shell::header_bar([], title, [refresh])
+                shell::header_bar([], title, [refresh]).into()
+            }
+            SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip if self.is_hub() => {
+                self.hub_head(nav, icon, name, trailing).into()
             }
             SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => {
                 let mut title =
@@ -16311,8 +16317,31 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                 if let Some(note) = note.filter(|_| narrow_count(self.launch.kind)) {
                     title = title.push(typo::text(typo::body(), note).style(theme::text_3).wrapping(Wrapping::None));
                 }
-                shell::header_bar([], title, trailing)
+                shell::header_bar([], title, trailing).into()
             }
+        }
+    }
+
+    /// The hub's header in a narrow window (issue #1054, a designer's decision in #1063): the open view in the
+    /// navigation menu, by the rule every narrow header of a page follows ([`PageHead`]) – the name whole, the buttons
+    /// under it where both have no room. `buttons` are icons, at most [`size::control_sm()`] wide each.
+    fn hub_head<'a>(
+        &self,
+        nav: &Anchor,
+        icon: Icon,
+        name: String,
+        buttons: Vec<Element<'a, Message>>,
+    ) -> PageHead<'a, Message> {
+        PageHead {
+            back: None,
+            anchor: nav.clone(),
+            menu: Message::ToggleNav,
+            section: (icon, name.clone()),
+            parent: None,
+            name,
+            actions_width: buttons.len() as f32 * size::control_sm(),
+            actions: buttons,
+            content: self.size.width,
         }
     }
 
@@ -16466,7 +16495,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
     /// The header of Insights (task E8.8b): its title with the span counted ("7 Oct – 13 Oct"), then
     /// "Week | Month | Quarter" and "Table view" where there is room (wide, medium; narrow has them
     /// at the top of the page) and "Refresh". No density switch: Insights has no rows.
-    fn insights_header<'a>(&'a self, class: SizeClass, nav: &Anchor) -> Element<'a, Message> {
+    fn insights_header<'a>(&'a self, class: SizeClass, nav: &Anchor) -> Head<'a, Message> {
         let name = self.view_label();
         let note = match &self.insights.stats {
             Some(Ok(stats)) => Some(insights::span_text(stats)),
@@ -16478,20 +16507,20 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         }
         trailing.push(widgets::icon_button(Icon::RefreshCw, tr("Refresh"), Some(Message::Refresh)));
         let rail = shell::sidebar_mode(class, self.sidebar) == Some(SidebarMode::Rail);
-        let icon = Some(Icon::ChartColumn);
+        let icon = Icon::ChartColumn;
         match class {
-            SizeClass::Wide if !rail => shell::header_bar([], shell::header_title(icon, name, note), trailing),
+            SizeClass::Wide if !rail => {
+                shell::header_bar([], shell::header_title(Some(icon), name, note), trailing).into()
+            }
             SizeClass::Wide | SizeClass::Medium => {
                 let mut title =
-                    row![widgets::menu_button(nav, icon, name, Message::ToggleNav)].align_y(Alignment::Center);
+                    row![widgets::menu_button(nav, Some(icon), name, Message::ToggleNav)].align_y(Alignment::Center);
                 if let Some(note) = note {
                     title = title.push(typo::text(typo::body(), note).style(theme::text_3).wrapping(Wrapping::None));
                 }
-                shell::header_bar([], title, trailing)
+                shell::header_bar([], title, trailing).into()
             }
-            SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => {
-                shell::header_bar([], widgets::menu_button(nav, icon, name, Message::ToggleNav), trailing)
-            }
+            SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => self.hub_head(nav, icon, name, trailing).into(),
         }
     }
 
@@ -20297,6 +20326,54 @@ mod tests {
             let _ = app.update(Message::ToggleSidebar);
             assert!(!app.drawer, "{size:?}: and closes it again");
             assert_eq!(app.sidebar, SidebarMode::Expanded, "{size:?}: the wide choice stays");
+        }
+    }
+
+    /// The narrow hub's header (a designer's decision in #1063: "Jetzt handeln" ran under the settings button at 390):
+    /// in every view the name is whole in the top row and clear of every button in it; the settings button ends 16
+    /// before the edge, beside the name or in the row under it.
+    #[test]
+    fn the_narrow_hub_s_name_is_whole_and_clear_of_the_settings_button() {
+        use iced_test::selector::Candidate;
+        for width in [480.0, 390.0] {
+            let size = Size::new(width, 844.0);
+            for view in 0..5 {
+                let mut app = overview_at(&["--view", "hub"]);
+                app.size = size;
+                match view {
+                    0 => (),
+                    1 => app.view = View::Snoozed,
+                    2 => app.view = View::Done,
+                    3 => app.sorting = true,
+                    _ => app.insights.shown = true,
+                }
+                assert_eq!(app.class(), SizeClass::Narrow);
+                let name = app.view_label();
+                let _one = crate::one_renderer();
+                let mut ui = iced_test::Simulator::with_size(torro_gui::settings(), size, app.view());
+                let title = ui.find(name.as_str()).unwrap_or_else(|_| panic!("{name} at {width}: not whole")).bounds();
+                let row = shell::top_row_height(1.0);
+                assert!(title.y >= 0.0 && title.y + title.height <= row, "{name} at {width}: {title:?}");
+                // Every button of the two rows, by the box that centres its icon.
+                let mut boxes = Vec::new();
+                let _ = ui.find(|candidate: Candidate<'_>| -> Option<()> {
+                    if let Candidate::Container { bounds, .. } = candidate
+                        && bounds.y < 2.0 * row
+                        && bounds.width == bounds.height
+                        && bounds.width <= size::control_sm()
+                        && bounds.width >= size::control_sm() - space::s()
+                    {
+                        boxes.push(bounds);
+                    }
+                    None
+                });
+                let ends = |edge: &iced::Rectangle| edge.x + edge.width;
+                let settings = boxes.iter().find(|edge| ends(edge) == width - space::l());
+                assert!(settings.is_some(), "{name} at {width}: the settings 16 before the edge, {boxes:?}");
+                for button in boxes.iter().filter(|button| button.y < row && button.x > title.x) {
+                    assert!(title.x + title.width <= button.x, "{name} at {width}: {title:?} under {button:?}");
+                }
+            }
         }
     }
 

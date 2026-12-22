@@ -1531,7 +1531,7 @@ impl Host {
         };
         let menu = wrap(Message::Menu);
         let page = |name: String, back, actions| PageHead {
-            back,
+            back: Some(back),
             anchor: anchor.clone(),
             menu: menu.clone(),
             section: (section.icon, section.name().to_string()),

@@ -2604,7 +2604,7 @@ impl Ui {
             // Only what stands around the page's name gives way, the name last (issue #1054): the shell lays it out.
             (false, Some((name, back))) => {
                 return PageHead {
-                    back: (tr("Back"), back),
+                    back: Some((tr("Back"), back)),
                     anchor: nav.clone(),
                     menu,
                     section: (section.icon(), section.label().to_string()),

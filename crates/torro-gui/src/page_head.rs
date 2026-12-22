@@ -96,8 +96,8 @@ impl<'a, M> From<PageHead<'a, M>> for Head<'a, M> {
 
 /// The header of a page in a medium ("‹ [☁ Accounts ▾] › Built-in › a page") or narrow window ("‹ [a page ▾]").
 pub struct PageHead<'a, M> {
-    /// The arrow before the path: its tooltip and where it leads.
-    pub back: (&'static str, M),
+    /// The arrow before the path: its tooltip and where it leads; `None` on a main page, which leads nowhere back.
+    pub back: Option<(&'static str, M)>,
     /// Where the section's menu hangs.
     pub anchor: Anchor,
     /// What opens the section's menu.
@@ -141,6 +141,8 @@ enum MenuForm {
 
 /// The words of a path a [`plan`] measures.
 struct Words<'w> {
+    /// The arrow stands before them.
+    arrow: bool,
     section: &'w str,
     parent: Option<&'w str>,
     name: &'w str,
@@ -167,9 +169,10 @@ fn plan(
 ) -> Plan {
     let (count, width) = buttons;
     // The bar: the arrow, the path and, before buttons beside it, what pushes them right; a gap between each two.
+    let arrow = if words.arrow { size::control_sm() + space::s() } else { 0.0 };
     let free = |titled: bool, below: bool, settings: bool| {
         let beside = if below || count == 0 { 0.0 } else { (count + 1) as f32 * space::s() + width };
-        (room(titled, settings) - size::control_sm() - space::s() - beside).max(0.0)
+        (room(titled, settings) - arrow - beside).max(0.0)
     };
     // The name where nothing else is left to give: beside the settings button, or without it where only that makes the
     // name whole. `frame` is what stands around it.
@@ -227,6 +230,7 @@ fn plan(
 impl<'a, M: Clone + 'a> PageHead<'a, M> {
     fn plan(&self, place: &HeadPlace) -> Plan {
         let words = Words {
+            arrow: self.back.is_some(),
             section: &self.section.1,
             parent: self.parent.as_ref().map(|(name, _)| name.as_str()),
             name: &self.name,
@@ -237,7 +241,7 @@ impl<'a, M: Clone + 'a> PageHead<'a, M> {
 
     fn lay(self, place: &HeadPlace) -> Laid<'a, M> {
         let plan = self.plan(place);
-        let PageHead { back: (label, back), anchor, menu, section: (icon, section), parent, name, actions, .. } = self;
+        let PageHead { back, anchor, menu, section: (icon, section), parent, name, actions, .. } = self;
         let cut = !whole(&plan.lines, &name);
         let title: Element<'a, M> = if place.class == SizeClass::Medium {
             let mut path = row![].spacing(space::xs()).align_y(Alignment::Center);
@@ -264,12 +268,12 @@ impl<'a, M: Clone + 'a> PageHead<'a, M> {
             let button = widgets::menu_button_with(&anchor, None, Some(words), menu, Tone::Text);
             if cut { widgets::with_tooltip(button, name) } else { button }
         };
-        let arrow = widgets::icon_button(Icon::ChevronLeft, label, Some(back));
+        let arrow = back.map(|(label, back)| widgets::icon_button(Icon::ChevronLeft, label, Some(back)));
         let (beside, below) = if plan.below { (Vec::new(), actions) } else { (actions, Vec::new()) };
         let row: Element<'a, M> = match beside.is_empty() {
             // Nothing to push right, so no gap for it.
-            true => row![arrow, title].spacing(space::s()).align_y(Alignment::Center).into(),
-            false => shell::header_bar([arrow], title, beside),
+            true => row(arrow).push(title).spacing(space::s()).align_y(Alignment::Center).into(),
+            false => shell::header_bar(arrow, title, beside),
         };
         Laid { row, below, titled: plan.titled, settings_below: plan.settings_below }
     }
@@ -301,7 +305,7 @@ mod tests {
 
     fn page<'a>(name: &str, content: f32) -> PageHead<'a, Msg> {
         PageHead {
-            back: ("Back", Msg::Back),
+            back: Some(("Back", Msg::Back)),
             anchor: Anchor::new(),
             menu: Msg::Menu,
             section: (Icon::Cloud, "MCP connections".to_string()),
@@ -334,7 +338,12 @@ mod tests {
     /// up, and the name is whole at each of them – on two lines only where the buttons moved down before.
     #[test]
     fn a_medium_header_gives_way_in_one_order_and_the_name_last() {
-        let words = Words { section: "MCP connections", parent: Some("Built-in"), name: "Previews of large files" };
+        let words = Words {
+            arrow: true,
+            section: "MCP connections",
+            parent: Some("Built-in"),
+            name: "Previews of large files",
+        };
         let (mut last, mut seen) = (0, Vec::new());
         for room in (150..900).rev() {
             let room = |titled: bool, _: bool| room as f32 - if titled { 120.0 } else { 0.0 };
@@ -353,7 +362,7 @@ mod tests {
     #[test]
     fn a_narrow_header_moves_the_buttons_down_before_the_name_breaks() {
         let plan_at = |name, room: f32, buttons| {
-            let words = Words { section: "MCP connections", parent: None, name };
+            let words = Words { arrow: true, section: "MCP connections", parent: None, name };
             plan(SizeClass::Narrow, |_, settings| if settings { room - 40.0 } else { room }, &words, buttons, true)
         };
         let roomy = plan_at("File previews", 440.0, (1, 110.0));
@@ -366,6 +375,10 @@ mod tests {
         let lone = plan_at("Notifications", 200.0, (0, 0.0));
         assert_eq!((lone.below, lone.settings_below, whole(&lone.lines, "Notifications")), (false, true, true));
         let hopeless = plan_at("Notifications", 120.0, (0, 0.0));
+        // Without the arrow (a main page) its room is the name's.
+        let words = Words { arrow: false, section: "", parent: None, name: "Notifications" };
+        let main = plan(SizeClass::Narrow, |_, settings| if settings { 160.0 } else { 200.0 }, &words, (0, 0.0), true);
+        assert!(!main.settings_below && whole(&main.lines, "Notifications"), "{main:?}");
         assert!(!hopeless.settings_below && !whole(&hopeless.lines, "Notifications"), "moving would not help");
     }
 
