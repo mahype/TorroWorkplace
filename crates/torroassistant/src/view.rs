@@ -318,7 +318,7 @@ impl App {
                 let frame = self.settings_frame(pane, class);
                 (frame.header, frame.body, self.layer(&anchors).or(frame.overlay))
             }
-            None => (self.header(class, &anchors), self.body(class, &anchors), self.layer(&anchors)),
+            None => (self.header(class, &anchors).into(), self.body(class, &anchors), self.layer(&anchors)),
         };
         let window: Element<'_, Message> = if self.chat_only {
             // A chat window has no sidebar: the flush frame of the narrow layout in every size.

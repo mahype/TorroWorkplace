@@ -461,7 +461,14 @@ pub fn page<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Page<'a, 
                     widgets::compact_button(Icon::Plus, label, style::button::primary, on_press)
                 }
             };
-            Page::new(memory_page(state, data)).sub_page(tr("Memory"), Message::Back).actions(vec![button])
+            let width = match class {
+                SizeClass::Wide | SizeClass::Medium => widgets::text_button_width(true, label),
+                SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => size::control_sm(),
+            };
+            Page::new(memory_page(state, data))
+                .sub_page(tr("Memory"), Message::Back)
+                .actions(vec![button])
+                .actions_width(width)
         }
         _ => Page::new(profile_rows(data)),
     }

@@ -131,6 +131,7 @@ use torro_pim::{PimAccount, account::account_of};
 
 use crate::icon::{self, Icon};
 use crate::layout::{self, SizeClass};
+use crate::page_head::{Head, Laid};
 use crate::scheme;
 use crate::split::{self, SplitEvent};
 use crate::style;
@@ -256,7 +257,7 @@ pub fn has_props(class: SizeClass) -> bool {
 pub struct Shell<'a, M> {
     class: SizeClass,
     sidebar: Element<'a, M>,
-    header: Element<'a, M>,
+    header: Head<'a, M>,
     body: Element<'a, M>,
     props: Option<Element<'a, M>>,
     rail: Option<Element<'a, M>>,
@@ -295,12 +296,13 @@ struct SideWidth<M> {
 ///   ([`Shell::rail`]; wide and medium) the content stands beside the rail as beside the sidebar.
 ///
 /// The header bar adds the padding (16 at both sides; 8 and 8 in narrow), so `header` is just the
-/// row from [`header_bar`]. `body` gets the free space and scrolls itself. Build `props` from
+/// row from [`header_bar`], or a [`crate::page_head::PageHead`], which makes room for a page's name and may move the
+/// page's buttons to a second row under the title. `body` gets the free space and scrolls itself. Build `props` from
 /// [`widgets::prop_section`]s stacked with `space::l()`.
 pub fn shell<'a, M: 'a>(
     class: SizeClass,
     sidebar: impl Into<Element<'a, M>>,
-    header: impl Into<Element<'a, M>>,
+    header: impl Into<Head<'a, M>>,
     body: impl Into<Element<'a, M>>,
     props: Option<Element<'a, M>>,
 ) -> Shell<'a, M> {
@@ -409,9 +411,32 @@ impl<'a, M: Clone + 'a> From<Shell<'a, M>> for Element<'a, M> {
         } = shell;
         let props = Props { column: props, side: props_side };
         // With the top row the header lies in it, and the content starts with the body.
+        let place = HeadPlace {
+            class,
+            zoom: top.as_ref().map_or(1.0, |top| top.zoom),
+            rail: rail.is_some(),
+            settings: top.as_ref().is_some_and(|top| top.settings.is_some()),
+        };
+        let Laid { row: header, mut below, titled, settings_below } = header.lay(&place);
         let (header, top) = match top {
-            Some(top) => (None, Some((top, header))),
-            None => (Some(header_box(class, header)), None),
+            Some(mut top) => {
+                // Under the drawer the row's lead is the drawer's own head, which names the app.
+                if !titled && top.cover != Cover::Drawer {
+                    top.title = None;
+                }
+                if let Some(on_press) = top.settings.take_if(|_| settings_below) {
+                    below.push(settings_button(on_press, top.settings_open));
+                }
+                top.continued = !below.is_empty();
+                // The page's buttons under the title: the first thing of the content, so a drawer and a dialog lie
+                // over them as over the page.
+                let second = top.continued.then(|| head_surface(&top, container(second_row(below)).width(Fill)));
+                (second, Some((top, header)))
+            }
+            None => {
+                let second = (!below.is_empty()).then(|| second_row(below));
+                (Some(column![header_box(class, header)].push(second).into()), None)
+            }
         };
         // The drawer's scrim covers the interaction rail at the window's edge too (review of #899):
         // a click there closes the drawer, as a click anywhere beside it does.
@@ -823,6 +848,8 @@ pub struct TopRow<M> {
     zoom: f32,
     cover: Cover,
     panel: Option<f32>,
+    /// The header goes on in a second row under this one ([`second_row`]), which has the line below it.
+    continued: bool,
     on_drag: M,
 }
 
@@ -842,6 +869,7 @@ impl<M> TopRow<M> {
             zoom,
             cover: Cover::Nothing,
             panel: None,
+            continued: false,
             on_drag,
         }
     }
@@ -944,19 +972,53 @@ pub fn head_inset(class: SizeClass, choice: SidebarMode, zoom: f32) -> f32 {
     }
 }
 
-/// The room inside the header bar of a medium or narrow window `width` wide at `zoom` (issue #1054, the designer's
-/// round 1 of #1063): the window less the top row's compact lead – with the app's title in it while `titled`, else
-/// the lights and the panel button alone ([`compact_parts`]) –, the settings button while `settings`, and the bar's
-/// padding. For a header that makes room for a page's name step by step, the top row's title among them.
-pub fn header_room(class: SizeClass, choice: SidebarMode, zoom: f32, width: f32, titled: bool, settings: bool) -> f32 {
-    let rail = sidebar_mode(class, choice) == Some(SidebarMode::Rail);
-    let lead = match titled {
-        true => compact_lead_width(zoom, rail),
-        false => lights_room(zoom) + SIDEBAR_GAP + size::control_sm(),
-    };
-    let settings = if settings { settings_room(zoom) } else { 0.0 };
-    let (left, right) = header_sides(class);
-    (width - lead - settings - left - right).max(0.0)
+/// The row a header lies in, for a header that makes room for a page's name ([`crate::page_head`], issue #1054).
+pub(crate) struct HeadPlace {
+    pub(crate) class: SizeClass,
+    /// The window's zoom.
+    pub(crate) zoom: f32,
+    /// A rail stands beside the content.
+    pub(crate) rail: bool,
+    /// The row ends with the settings button.
+    pub(crate) settings: bool,
+}
+
+impl HeadPlace {
+    /// The room inside the header bar over content `content` wide: less what the top row's compact lead takes beyond
+    /// the rail – with the app's title in it while `titled`, else the lights and the panel button alone
+    /// ([`compact_parts`]) –, the bar's padding and, while `settings`, the settings button if the row has one.
+    pub(crate) fn room(&self, content: f32, titled: bool, settings: bool) -> f32 {
+        let lead = match titled {
+            true => compact_lead_width(self.zoom, self.rail),
+            false => lights_room(self.zoom) + SIDEBAR_GAP + size::control_sm(),
+        };
+        let lead = if self.rail { (lead - rail() - LINE).max(0.0) } else { lead };
+        let settings = if self.settings && settings { settings_room(self.zoom) } else { 0.0 };
+        let (left, right) = header_sides(self.class);
+        (content - lead - settings - left - right).max(0.0)
+    }
+}
+
+/// The header's buttons in a row of their own under the title, at its right end, where the row beside the title is too
+/// tight for both (the designer's round 2 of #1063): as high as in the top row, 16 from both edges in every window, a
+/// small gap to the line below.
+fn second_row<'a, M: 'a>(buttons: Vec<Element<'a, M>>) -> Element<'a, M> {
+    let buttons = row![blank::horizontal()].extend(buttons).spacing(space::s()).align_y(Alignment::Center);
+    let buttons = container(buttons).width(Fill).max_height(settings_edge());
+    let padding = Padding::new(0.0).left(space::l()).right(space::l()).bottom(space::s());
+    column![container(buttons).width(Fill).padding(padding), rule::horizontal(LINE).style(style::rule)].into()
+}
+
+/// The line under the top row; where the header goes on in a [`second_row`] the content has it there, and here it
+/// stands only over a `rail`.
+fn row_line<'a, M: Clone + 'a>(top: &TopRow<M>, over_rail: bool) -> Element<'a, M> {
+    match (top.continued, over_rail) {
+        (false, _) => rule::horizontal(LINE).style(style::rule).into(),
+        (true, false) => blank().height(LINE).into(),
+        (true, true) => {
+            row![container(rule::horizontal(LINE).style(style::rule)).width(rail()), blank().height(LINE)].into()
+        }
+    }
 }
 
 /// What the panel button takes in the compact lead, with its gap: a window without it (the assistant's chat
@@ -1135,7 +1197,7 @@ fn plain_row<'a, M: Clone + 'a>(
             let (side, lead) = compact_parts(top, rail_beside(class));
             // The compact lead lies on the panel, as the header does, and the line runs under both.
             let row = row![container(lead).height(Fill).center_y(Fill), head_row(top, header_padded(header, class))];
-            let part = column![row.height(Fill), rule::horizontal(LINE).style(style::rule)];
+            let part = column![row.height(Fill), row_line(top, rail_beside(class) && side.is_none())];
             let head = head_background(top, part.into());
             // Off macOS the mark stands over the rail, on the rail's surface and without the line below.
             match side {
@@ -1224,13 +1286,18 @@ fn compact_parts<'a, M: Clone + 'a>(top: &TopRow<M>, rail_beside: bool) -> (Opti
 /// The header part of the row: the header padded as in the header bar, the settings, the line below.
 fn head_part<'a, M: Clone + 'a>(top: &TopRow<M>, header: Element<'a, M>, class: SizeClass) -> Element<'a, M> {
     let row = head_row(top, header_padded(header, class));
-    let part = column![row.height(Fill), rule::horizontal(LINE).style(style::rule)];
+    let part = column![row.height(Fill), row_line(top, false)];
     head_background(top, part.into())
 }
 
 /// Replace the inner panel too: merely colouring an outer row leaves a strip beside the search.
 fn head_background<'a, M: 'a>(top: &TopRow<M>, part: Element<'a, M>) -> Element<'a, M> {
-    let area = container(part).width(Fill).height(Fill).style(surface_style(top.head_surface()));
+    head_surface(top, container(part).width(Fill).height(Fill))
+}
+
+/// `area` on the surface of the head, in the sidebar's palette where the head has it.
+fn head_surface<'a, M: 'a>(top: &TopRow<M>, area: iced::widget::Container<'a, M>) -> Element<'a, M> {
+    let area = area.style(surface_style(top.head_surface()));
     if top.sidebar_surface { in_sidebar(area) } else { area.into() }
 }
 

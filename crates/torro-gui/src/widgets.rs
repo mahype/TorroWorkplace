@@ -3400,93 +3400,20 @@ pub fn path_menu_label(label: &str) -> String {
     typo::ellipsize(label, typo::body(), PATH_MENU_ROOM)
 }
 
-/// The [`menu_button`] of a narrow header that names what is open ("‹ [an account ▾]", issue #686): `label` in the
-/// room the header leaves it, at most [`PATH_MENU_ROOM`], broken on two lines where one is too short and cut with "…"
-/// only at the end of the second (issue #1054), the whole then as tooltip. A fixed
-/// cut alone ([`path_menu_label`]) ran under the settings button at 480 wide. Like [`path_here`] it takes
-/// the header's free room, the button itself stays as wide as its content.
-pub fn path_menu_here<'a, M: Clone + 'a>(
-    anchor: &Anchor,
-    icon: Option<Icon>,
-    label: String,
-    on_press: M,
-) -> Element<'a, M> {
-    path_menu_here_at(anchor, icon, label, on_press, 1.0)
-}
-
-/// [`path_menu_here`] in a window at `zoom`: where the zoomed top row is too low for two lines the name stays on one
-/// ([`head_name`]).
-pub fn path_menu_here_at<'a, M: Clone + 'a>(
-    anchor: &Anchor,
-    icon: Option<Icon>,
-    label: String,
-    on_press: M,
-    zoom: f32,
-) -> Element<'a, M> {
-    let anchor = anchor.clone();
-    let fit = responsive(move |room| {
-        // What the button needs besides its label: padding, the icon and the chevron with their gaps.
-        let icon_room = if icon.is_some() { icon::SIZE_SM + ICON_GAP } else { 0.0 };
-        let pad = style::button_padding();
-        let fixed = pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM;
-        // A name the room cannot hold breaks on two lines, cut only at the end of the second (issue #1054, the
-        // designer's round 1 of #1063): the narrow header's actions are icons already.
-        let lines = head_name(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM), zoom);
-        let cut = lines.concat().replace(' ', "") != label.replace(' ', "");
-        let words = head_lines(lines, typo::body(), theme::text);
-        let b = menu_button_with(&anchor, icon, Some(words), on_press.clone(), Tone::Text);
-        if cut { with_tooltip(b, label.clone()) } else { b }
-    })
-    .height(Length::Shrink);
-    container(fit).width(Length::FillPortion(PATH_PORTION)).into()
-}
-
-/// The [`path_menu_button`] of a medium header in front of a page ("‹ [☁ Accounts ▾] › Built-in › a page", issue
-/// #1054): where the header leaves too little room for `label`, the icon and the chevron alone with the whole as
-/// tooltip, so the steps after it keep their words – what gives way is the section's name, never the page's. Unlike
-/// [`path_menu_here`] it takes only what its label needs, at most [`PATH_MENU_ROOM`]; put the steps after it at their
-/// own width, so the header's room goes to them first.
-pub fn path_menu_fit<'a, M: Clone + 'a>(
-    anchor: &Anchor,
-    icon: Option<Icon>,
-    label: String,
-    on_press: M,
-) -> Element<'a, M> {
-    let anchor = anchor.clone();
-    let fixed = path_menu_frame(icon.is_some());
-    // As wide as the whole label wants, so the row gives the room to the steps after it first.
-    let natural = path_menu_width(icon.is_some(), &label);
-    let fit = responsive(move |room| {
-        let shown = typo::ellipsize(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
-        let cut = shown != label;
-        // A name cut in the middle reads like a fault: the icon and the chevron alone then, the name in the tooltip
-        // (the design review of #1054). Without an icon the cut name stays, as something must say what it opens.
-        let shown = match cut && icon.is_some() {
-            true => String::new(),
-            false => shown,
-        };
-        let b = menu_button_in(&anchor, icon, shown, on_press.clone(), Tone::Text2);
-        if cut { with_tooltip(b, label.clone()) } else { b }
-    })
-    .height(Length::Shrink);
-    container(fit).width(Length::FillPortion(PATH_PORTION)).max_width(natural).into()
-}
-
-/// What a [`path_menu_fit`] needs besides its label: padding, the icon (with `icon`) and the chevron with their gaps.
+/// What a [`path_menu_button`] needs besides its label: padding, the icon (with `icon`) and the chevron with their gaps.
 pub fn path_menu_frame(icon: bool) -> f32 {
     let icon_room = if icon { icon::SIZE_SM + ICON_GAP } else { 0.0 };
     let pad = style::button_padding();
     pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM
 }
 
-/// How wide a [`path_menu_fit`] with an icon is when its label does not fit: the icon and the chevron alone, with one
+/// How wide a [`path_menu_button`] with an icon and no label is: the icon and the chevron alone, with one
 /// gap between them.
 pub fn path_menu_icon_width() -> f32 {
     (path_menu_frame(true) - ICON_GAP).ceil()
 }
 
-/// How wide a [`path_menu_fit`] is with its whole `label` (at most [`PATH_MENU_ROOM`] of it): a header that sets its
-/// width itself gives it at most this.
+/// How wide a [`path_menu_button`] is with its whole `label` (at most [`PATH_MENU_ROOM`] of it).
 pub fn path_menu_width(icon: bool, label: &str) -> f32 {
     (path_menu_frame(icon) + typo::text_width(label, typo::body()).min(PATH_MENU_ROOM)).ceil()
 }
@@ -3601,7 +3528,7 @@ fn menu_button_in<'a, M: Clone + 'a>(
     on_press: M,
     tone: Tone,
 ) -> Element<'a, M> {
-    // An empty label (a cut [`path_menu_fit`]) leaves the icon and the chevron one gap apart.
+    // An empty label (a path without room for it, [`crate::page_head`]) leaves the icon and the chevron one gap apart.
     let label = label.into_fragment();
     let words = (!label.is_empty())
         .then(|| typo::text(typo::body(), label).style(tone_colour(tone)).wrapping(Wrapping::None).into());
@@ -3617,7 +3544,7 @@ fn tone_colour(tone: Tone) -> fn(&Theme) -> iced::widget::text::Style {
 }
 
 /// A menu button of `icon`, the words `words` and the chevron ([`menu_button_in`]).
-fn menu_button_with<'a, M: Clone + 'a>(
+pub(crate) fn menu_button_with<'a, M: Clone + 'a>(
     anchor: &Anchor,
     icon: Option<Icon>,
     words: Option<Element<'a, M>>,
@@ -3642,11 +3569,16 @@ fn menu_button_with<'a, M: Clone + 'a>(
 /// #1063): two lines of it, 36, stand in the top row's 39 points with the same air above and below.
 pub const HEAD_LINE: f32 = 18.0;
 
-/// The lines of a header's name `label` in `room` at `zoom`, for [`head_lines`]: two where one is too short
-/// ([`typo::two_lines`]), but one cut with "…" where the top row is too low for two. The row keeps its points at every
-/// zoom while the text grows, so from 110 % on a second line would run into the page (the review of #1063).
-pub fn head_name(label: &str, level: typo::Level, room: f32, zoom: f32) -> Vec<String> {
-    match crate::shell::top_row_height(zoom) - LINE >= 2.0 * HEAD_LINE {
+/// Whether the top row holds two lines of a name at `zoom`. The row keeps its points at every zoom while the text
+/// grows, so from 110 % on a second line would run into the page (the review of #1063).
+pub fn two_lines_fit(zoom: f32) -> bool {
+    crate::shell::top_row_height(zoom) - LINE >= 2.0 * HEAD_LINE
+}
+
+/// The lines of a header's name `label` in `room`, for [`head_lines`]: two where one is too short and the row holds
+/// them (`two`, [`two_lines_fit`]), broken between words ([`typo::two_lines`]); else one, cut with "…".
+pub fn head_name(label: &str, level: typo::Level, room: f32, two: bool) -> Vec<String> {
+    match two {
         true => typo::two_lines(label, level, room),
         false => vec![typo::ellipsize(label, level, room)],
     }
@@ -8805,13 +8737,14 @@ mod tests {
     #[test]
     fn a_header_s_name_takes_two_lines_only_where_the_row_holds_them() {
         let name = "Model Context Protocol server of the whole team";
-        assert_eq!(super::head_name(name, typo::body(), 180.0, 1.0).len(), 2);
+        assert!(super::two_lines_fit(1.0));
+        assert_eq!(super::head_name(name, typo::body(), 180.0, true).len(), 2);
         for zoom in [1.1, 1.25, 1.5, 2.0] {
-            assert!(crate::shell::top_row_height(zoom) - super::LINE < 2.0 * super::HEAD_LINE, "{zoom}");
-            let lines = super::head_name(name, typo::body(), 180.0, zoom);
-            assert!(lines.len() == 1 && lines[0].ends_with('…'), "{zoom}: {lines:?}");
-            assert_eq!(super::head_name("Mail", typo::body(), 180.0, zoom), vec!["Mail"], "a short name stays whole");
+            assert!(!super::two_lines_fit(zoom), "{zoom}");
         }
+        let lines = super::head_name(name, typo::body(), 180.0, false);
+        assert!(lines.len() == 1 && lines[0].ends_with('…'), "{lines:?}");
+        assert_eq!(super::head_name("Mail", typo::body(), 180.0, false), vec!["Mail"], "a short name stays whole");
     }
 
     /// Reads how far the one scrollable below it is scrolled.

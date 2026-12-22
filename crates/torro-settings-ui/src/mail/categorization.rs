@@ -724,7 +724,9 @@ pub fn page<'a>(state: &'a State, data: &'a Data) -> Page<'a, Message> {
     );
     // Every tab spans the whole width (issue #464), so head and tabs never move; the categories stand
     // in one column (issue #481), the rows of the other tabs keep their text at the reading width.
-    Page::new(view(state, data)).actions(vec![sort])
+    Page::new(view(state, data))
+        .actions(vec![sort])
+        .actions_width(widgets::text_button_width(false, tr("Sort existing mail…")))
 }
 
 pub fn view<'a>(state: &'a State, data: &'a Data) -> Element<'a, Message> {

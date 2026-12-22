@@ -1753,7 +1753,7 @@ impl App {
                 // Beside the view the panel takes the place of the properties column ("Up next").
                 let props = if self.panel_beside(class) { None } else { self.props(class) };
                 let placed = panel::place(class, self.body(&night_view), detail, layer);
-                (self.header(class, &views, &night_button), placed.body, placed.overlay, props)
+                (self.header(class, &views, &night_button).into(), placed.body, placed.overlay, props)
             }
         };
         let rail = (shell::sidebar_mode(class, self.sidebar) == Some(SidebarMode::Rail))

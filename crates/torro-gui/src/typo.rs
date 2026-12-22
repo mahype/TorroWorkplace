@@ -161,10 +161,10 @@ pub fn ellipsize(text: &str, level: Level, max_width: f32) -> String {
     if kept.is_empty() { String::new() } else { format!("{kept}{ELLIPSIS}") }
 }
 
-/// `text` on at most two lines of `max_width` in `level` (issue #1054, the designer's round 1 of #1063: a page's name
-/// a header cannot give one line): whole on one where it fits; else broken after the last word that fits on the
-/// first – inside a word that alone is too long –, the rest on the second, cut with "…" ([`ellipsize`]) where that
-/// is still too long. Where not even one character fits, one empty line.
+/// `text` on at most two lines of `max_width` in `level` (issue #1054, the designer's rounds 1 and 2 of #1063: a page's
+/// name a header cannot give one line): whole on one where it fits; else broken after the last word that fits on the
+/// first, never inside a word, the rest on the second, cut with "…" ([`ellipsize`]) where that is still too long. A
+/// first word that alone is too long stands cut on one line.
 pub fn two_lines(text: &str, level: Level, max_width: f32) -> Vec<String> {
     if text_width(text, level) <= max_width {
         return vec![text.to_string()];
@@ -174,26 +174,10 @@ pub fn two_lines(text: &str, level: Level, max_width: f32) -> Vec<String> {
     while taken < words.len() && text_width(&words[..=taken].join(" "), level) <= max_width {
         taken += 1;
     }
-    let (first, rest) = match taken {
-        0 => {
-            // A word longer than the line breaks inside itself.
-            let mut first = String::new();
-            for c in text.chars() {
-                let longer = format!("{first}{c}");
-                if text_width(&longer, level) > max_width {
-                    break;
-                }
-                first = longer;
-            }
-            let rest = text[first.len()..].trim_start().to_string();
-            (first, rest)
-        }
-        _ => (words[..taken].join(" "), words[taken..].join(" ")),
-    };
-    if first.is_empty() {
+    if taken == 0 {
         return vec![ellipsize(text, level, max_width)];
     }
-    vec![first, ellipsize(&rest, level, max_width)]
+    vec![words[..taken].join(" "), ellipsize(&words[taken..].join(" "), level, max_width)]
 }
 
 /// The estimated width of `text` in `level` (see [`ellipsize`]).
@@ -321,7 +305,7 @@ mod tests {
         assert!(!short[1].ends_with(ELLIPSIS), "a rest that fits stays whole: {short:?}");
         let word = "Modelcontextprotocolserverofthewholeteam";
         let lines = two_lines(word, level, room);
-        assert!(lines.len() == 2 && word.starts_with(&lines[0]), "a long word breaks inside: {lines:?}");
+        assert!(lines.len() == 1 && lines[0].ends_with(ELLIPSIS), "never broken inside a word: {lines:?}");
         assert_eq!(two_lines(name, level, 2.0), vec![String::new()], "no room: nothing but no panic");
     }
 
