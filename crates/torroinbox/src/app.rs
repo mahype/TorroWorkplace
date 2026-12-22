@@ -19418,12 +19418,11 @@ fn invitation_calendar_tip(label: String, width: f32) -> Element<'static, Messag
 fn invitation_calendar_option(item: MenuItem<'_, Message>, width: f32, text_room: f32) -> Element<'_, Message> {
     let label = item.label.to_string();
     let item = MenuItem { label: typo::ellipsize(&label, typo::body(), text_room).into(), ..item };
-    iced::widget::tooltip(
+    widgets::card_tooltip(
         widgets::menu_item(item),
         invitation_calendar_tip(label, width),
         iced::widget::tooltip::Position::Bottom,
     )
-    .gap(space::xs())
     .delay(Duration::from_millis(500))
     .into()
 }

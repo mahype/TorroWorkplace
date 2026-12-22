@@ -349,7 +349,7 @@ fn key_tip<'a>(content: Element<'a, Message>, label: &'a str, key: &'a str) -> E
         .padding([style::KBD_PADDING.top + style::KBD_PADDING.bottom, space::s()])
         .style(style::container::menu);
     // The suite's tooltips wait half a second, so passing over a button shows nothing.
-    tooltip(content, card, tooltip::Position::Bottom).gap(space::xs()).delay(Duration::from_millis(500)).into()
+    widgets::card_tooltip(content, card, tooltip::Position::Bottom).delay(Duration::from_millis(500)).into()
 }
 
 #[cfg(test)]

@@ -567,7 +567,26 @@ fn tip<'a, M: 'a>(
     let card = container(text)
         .padding([style::KBD_PADDING.top + style::KBD_PADDING.bottom, space::s()])
         .style(style::container::menu);
-    tooltip(content, card, position).gap(space::xs()).delay(Duration::from_millis(500)).into()
+    card_tooltip(content, card, position).delay(Duration::from_millis(500)).into()
+}
+
+/// The least room between a tooltip and the window's edge in every design (the designer's K1 of #1063).
+const TIP_EDGE: f32 = 8.0;
+
+/// What iced puts around a tooltip's card besides the gap; it stays part of the distance to the control.
+const TIP_PADDING: f32 = 5.0;
+
+/// Any `card` as tooltip at `position` of `content`, at least [`TIP_EDGE`] from every edge of the window: every tooltip
+/// of the suite is built with it, never with `iced::widget::tooltip`. The room is the transparent padding iced keeps
+/// around the card and holds inside the window; the gap gives it back, so away from the edges the card stands where it
+/// did. The caller sets the delay.
+pub fn card_tooltip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    card: impl Into<Element<'a, M>>,
+    position: tooltip::Position,
+) -> tooltip::Tooltip<'a, M> {
+    let edge = space::s().max(TIP_EDGE);
+    tooltip(content, card, position).padding(edge).gap(space::xs() + TIP_PADDING - edge)
 }
 
 /// An icon-only button in `style`, 28 high; `square` makes it 28 × 28, otherwise it keeps the
@@ -8253,7 +8272,7 @@ fn bars<'a, M: 'a>(series: &[ChartSeries], columns: &[ChartColumn], top: u32, ga
         let stack = bar_stack(series, column, top);
         let cell = container(stack).center_x(Fill).align_bottom(chart_height());
         let tip = chart_tip(series, column);
-        tooltip(cell, tip, tooltip::Position::Top).gap(space::xs()).into()
+        card_tooltip(cell, tip, tooltip::Position::Top).into()
     });
     row(cells).spacing(gap).width(Fill).height(chart_height()).into()
 }
@@ -10383,5 +10402,66 @@ mod tests {
         }
         assert_eq!(chart_head(title, "", 400.0), (title.to_owned(), None, false), "no note");
         let _: Element<'_, Msg> = chart_card(title, note, blank());
+    }
+
+    /// The designer's K1 of #1063: a tooltip ends at least 8 before every edge of the window, whatever its control
+    /// stands on; away from the edges it stands where iced's own padding put it.
+    #[test]
+    fn a_tooltip_keeps_its_distance_to_the_window_s_edges() {
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::Tree;
+        use iced::advanced::{Layout, Shell, clipboard, layout::Limits};
+        use iced::{Point, Rectangle, Size, Vector};
+        use tooltip::Position::{Bottom, Left, Right, Top};
+        let _one = crate::shell::tests::one_simulator();
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            iced::Font::DEFAULT,
+            14.0.into(),
+            None,
+        ));
+        let renderer = renderer.expect("a renderer");
+        let window = Size::new(390.0, 300.0);
+        let (control, card) = (Size::new(34.0, 34.0), Size::new(100.0, 20.0));
+        // The control's top left corner, and the card as it is laid out there.
+        let shown = |at: Point, position: tooltip::Position| -> Rectangle {
+            let content = blank().width(control.width).height(control.height);
+            let tip = card_tooltip::<()>(content, blank().width(card.width).height(card.height), position);
+            let mut view: Element<'_, ()> = tip.into();
+            let mut tree = Tree::new(&view);
+            let node = view.as_widget_mut().layout(&mut tree, &renderer, &Limits::new(Size::ZERO, window));
+            let node = node.move_to(at);
+            let bounds = Rectangle::with_size(window);
+            let cursor = mouse::Cursor::Available(at + Vector::new(5.0, 5.0));
+            let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: at + Vector::new(5.0, 5.0) });
+            let mut messages = Vec::new();
+            let mut events = Shell::new(&mut messages);
+            let (layout, clipboard) = (Layout::new(&node), &mut clipboard::Null);
+            let widget = view.as_widget_mut();
+            widget.update(&mut tree, &moved, layout, cursor, &renderer, clipboard, &mut events, &bounds);
+            let mut overlay = widget.overlay(&mut tree, layout, &renderer, &bounds, Vector::ZERO).expect("open");
+            let group = overlay.as_overlay_mut().layout(&renderer, window);
+            let outer = &group.children()[0];
+            outer.children()[0].bounds() + Vector::new(outer.bounds().x, outer.bounds().y)
+        };
+        let inside = |card: Rectangle| {
+            card.x >= TIP_EDGE
+                && card.y >= TIP_EDGE
+                && card.x + card.width <= window.width - TIP_EDGE
+                && card.y + card.height <= window.height - TIP_EDGE
+        };
+        // ✕ of a narrow panel's head ends 16 before the edge; its wider tooltip 8 before it.
+        let close = shown(Point::new(window.width - 16.0 - control.width, 20.0), Bottom);
+        assert_eq!(close.x + close.width, window.width - space::s().max(TIP_EDGE), "{close:?}");
+        for position in [Top, Bottom, Left, Right] {
+            for x in [0.0, window.width - control.width] {
+                for y in [0.0, window.height - control.height] {
+                    let card = shown(Point::new(x, y), position);
+                    assert!(inside(card), "{position:?} at {x}, {y}: {card:?}");
+                }
+            }
+        }
+        let free = shown(Point::new(150.0, 100.0), Bottom);
+        assert_eq!(free.x + free.width / 2.0, 150.0 + control.width / 2.0, "centred under its control");
+        assert_eq!(free.y, 100.0 + control.height + space::xs() + TIP_PADDING, "as far below it as before");
     }
 }
