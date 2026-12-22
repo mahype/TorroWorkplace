@@ -124,18 +124,21 @@ aus einem Guss wirkt:
   Abschnitts vor dem Namen („‹ [☁ Accounts ▾] › ein Konto“), Schmal als Menüknopf mit dem Namen der Seite („‹ [ein
   Konto ▾]“). Nur der Pfeil bleibt allein in Mittel, wenn der Seitenname den Platz des Menüknopfs braucht (unten).
   Liegt die Seite in einem Reiter des Abschnitts, steht er als zweite Stufe dazwischen („MCP-Server › Eingebaut ›
-  Dateivorschauen“, #1054); beide Stufen führen zurück. Mittel gibt zuerst der Menüknopf des Abschnitts nach
-  (`widgets::path_menu_fit`): passt sein Name nicht ganz, zeigt er nur Symbol und ▾, der Name steht im Tooltip – nie
-  ein Wortstumpf wie „MCP-Ser…“. Reicht der Platz für den Seitennamen dann immer noch nicht, wird er in dieser
-  Reihenfolge frei: die mittlere Stufe entfällt, der Menüknopf entfällt, die obere Zeile lässt den App-Namen weg, die
-  Kopfknöpfe zeigen nur ihr Symbol (mit Tooltip). Erst danach bricht der Seitenname auf höchstens zwei Zeilen um
-  (`typo::two_lines`, Zeilenhöhe `widgets::HEAD_LINE` 18: zwei Zeilen stehen mittig in der 40 hohen oberen Zeile,
-  ohne dass sie wächst), „…“ nur am Ende der zweiten Zeile, der ganze Name im Tooltip. Schmal zeigt nur die Seite,
-  ohne Symbol des Abschnitts, die obere Zeile lässt dort den App-Namen und die Lücke dahinter weg, die Kopfknöpfe sind
-  Symbole; ein zu langer Name bricht ebenso auf zwei Zeilen um. Die Knöpfe der oberen Zeile sind 28 hoch wie der
-  Einstellungsknopf, der Rand rechts 16 wie links (schmal 8 und 8); der **Paneelkopf** hält denselben Rand (16 und 16,
-  schmal 8 und 8), sein ✕ steht bündig wie ein randloser Knopf am Zeilenende. Ab 110 % Zoom ist die obere Zeile für
-  zwei Zeilen zu niedrig: Der Name steht dann auf einer, mit „…“ und Tooltip (`widgets::head_name`). Eine senkrechte
+  Dateivorschauen“, #1054); beide Stufen führen zurück. **Der Seitenname gibt zuletzt nach und bricht nie im Wort um.**
+  Das regelt `page_head::PageHead`, das die Shell für ihre Zeile (Zoom, App-Name, Einstellungsknopf) auslegt; Kopfzeilen
+  der Steuerzentrale und der App-Einstellungen in Mittel und Schmal nutzen es, nie eine eigene Rechnung. Reihenfolge
+  in Mittel: Der Menüknopf des Abschnitts zeigt nur Symbol und ▾ (Name im Tooltip, nie ein Wortstumpf wie
+  „MCP-Ser…“), die mittlere Stufe entfällt, der Menüknopf entfällt, die obere Zeile lässt den App-Namen weg, die
+  Kopfknöpfe rutschen in eine zweite Zeile unter den Titel – rechtsbündig, links und rechts 16 Rand, in ihrer Form.
+  Erst danach bricht der Name zwischen zwei Wörtern auf höchstens zwei Zeilen um (`typo::two_lines`, Zeilenhöhe
+  `widgets::HEAD_LINE` 18: zwei Zeilen stehen mittig in der 40 hohen oberen Zeile, ohne dass sie wächst). Ist er auch
+  so nicht ganz zu sehen, rutscht der Einstellungsknopf ebenfalls nach unten. „…“ bleibt nur, wo selbst das nicht
+  reicht, mit dem ganzen Namen im Tooltip. Schmal zeigt nur die Seite, ohne Symbol des Abschnitts und ohne App-Namen;
+  die Kopfknöpfe rutschen, sobald der Name neben ihnen keine ganze Zeile hat. Ab 110 % Zoom ist die obere Zeile für
+  zwei Zeilen zu niedrig, der Name steht dann auf einer. Eine Seite der App-Einstellungen nennt die Breite ihrer
+  Kopfknöpfe mit `Page::actions_width`. Die Knöpfe der oberen Zeile sind 28 hoch wie der Einstellungsknopf, der Rand
+  rechts 16 wie links (schmal 8 und 8). Der **Paneelkopf** hält links denselben Rand; sein ✕ steht bündig wie ein
+  randloser Knopf am Zeilenende, nur schmal endet seine ganze Hover-Fläche 16 vor dem Fensterrand. Eine senkrechte
   Linie zwischen zwei Teilen der Kopfzeile ist `shell::header_rule`, nie `rule::vertical`: Die Kopfzeile begrenzt ihren
   Inhalt auf 28, eine schlichte Linie risse oben und unten ab.
 - **Randlose Knöpfe am Zeilenende** (#1054): Ein `ghost`- oder Icon-Knopf am Ende einer Zeile oder eines
