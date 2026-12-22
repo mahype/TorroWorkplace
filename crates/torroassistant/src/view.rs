@@ -693,7 +693,7 @@ impl App {
             - if self.chat_only { shell::panel_button_room() } else { 0.0 };
         let fixed = lead
             + 2.0 * space::s()
-            + shell::settings_room(self.zoom.factor())
+            + shell::settings_room(class, self.zoom.factor())
             + header_avatar()
             + space::s()
             + space::s();

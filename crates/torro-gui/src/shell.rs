@@ -993,7 +993,7 @@ impl HeadPlace {
             false => lights_room(self.zoom) + SIDEBAR_GAP + size::control_sm(),
         };
         let lead = if self.rail { (lead - rail() - LINE).max(0.0) } else { lead };
-        let settings = if self.settings && settings { settings_room(self.zoom) } else { 0.0 };
+        let settings = if self.settings && settings { settings_room(self.class, self.zoom) } else { 0.0 };
         let (left, right) = header_sides(self.class);
         (content - lead - settings - left - right).max(0.0)
     }
@@ -1027,10 +1027,10 @@ pub fn panel_button_room() -> f32 {
     size::control_sm() + SIDEBAR_GAP
 }
 
-/// What the settings button takes at the top row's right end, with the gap to the window's edge, at the zoom
-/// factor `zoom`: for a header that measures its own room, as a narrow title does.
-pub fn settings_room(zoom: f32) -> f32 {
-    settings_edge() + settings_gap(zoom)
+/// What the settings button takes at the top row's right end, with the gap to the window's edge, in a window of
+/// `class` at the zoom factor `zoom`: for a header that measures its own room, as a narrow title does.
+pub fn settings_room(class: SizeClass, zoom: f32) -> f32 {
+    settings_edge() + settings_end(class, zoom)
 }
 
 /// The room the lights take at the left of the top row, in layout units: [`LIGHTS_ROOM`] points on
@@ -1147,7 +1147,7 @@ fn kept_buttons<'a, M: Clone + 'a>(top: &TopRow<M>, class: SizeClass) -> Element
     let lead = container(compact_lead(top, rail_beside(class))).height(Fill).center_y(Fill);
     let lead = if top.sidebar_surface && top.cover == Cover::Panel { in_sidebar(lead) } else { lead.into() };
     let mut pieces = row![lead, blank::horizontal()];
-    pieces = pieces.extend(end_buttons(top));
+    pieces = pieces.extend(end_buttons(top, class));
     // Over the line the uncovered row draws below its buttons, so they stay at the same height.
     column![pieces.height(Fill).align_y(Alignment::Center), blank().height(LINE)].into()
 }
@@ -1196,7 +1196,8 @@ fn plain_row<'a, M: Clone + 'a>(
         None => {
             let (side, lead) = compact_parts(top, rail_beside(class));
             // The compact lead lies on the panel, as the header does, and the line runs under both.
-            let row = row![container(lead).height(Fill).center_y(Fill), head_row(top, header_padded(header, class))];
+            let row =
+                row![container(lead).height(Fill).center_y(Fill), head_row(top, header_padded(header, class), class)];
             let part = column![row.height(Fill), row_line(top, rail_beside(class) && side.is_none())];
             let head = head_background(top, part.into());
             // Off macOS the mark stands over the rail, on the rail's surface and without the line below.
@@ -1285,7 +1286,7 @@ fn compact_parts<'a, M: Clone + 'a>(top: &TopRow<M>, rail_beside: bool) -> (Opti
 
 /// The header part of the row: the header padded as in the header bar, the settings, the line below.
 fn head_part<'a, M: Clone + 'a>(top: &TopRow<M>, header: Element<'a, M>, class: SizeClass) -> Element<'a, M> {
-    let row = head_row(top, header_padded(header, class));
+    let row = head_row(top, header_padded(header, class), class);
     let part = column![row.height(Fill), row_line(top, false)];
     head_background(top, part.into())
 }
@@ -1327,15 +1328,15 @@ pub(crate) fn header_sides(class: SizeClass) -> (f32, f32) {
     }
 }
 
-/// `header`, then the settings button and the gap to the window's edge ([`settings_gap`]).
-fn head_row<'a, M: Clone + 'a>(top: &TopRow<M>, header: Element<'a, M>) -> iced::widget::Row<'a, M> {
-    row![header].extend(end_buttons(top)).align_y(Alignment::Center)
+/// `header`, then the settings button and the gap to the window's edge ([`settings_end`]).
+fn head_row<'a, M: Clone + 'a>(top: &TopRow<M>, header: Element<'a, M>, class: SizeClass) -> iced::widget::Row<'a, M> {
+    row![header].extend(end_buttons(top, class)).align_y(Alignment::Center)
 }
 
 /// The buttons at the row's right end: the switch of the right column ([`TopRow::right_column`],
-/// issue #601), the settings and the gap to the window's edge ([`settings_gap`]). Both buttons have the
+/// issue #601), the settings and the gap to the window's edge ([`settings_end`]). Both buttons have the
 /// settings' edge, so they stand on one line; the gap between them is the row's own.
-fn end_buttons<'a, M: Clone + 'a>(top: &TopRow<M>) -> Vec<Element<'a, M>> {
+fn end_buttons<'a, M: Clone + 'a>(top: &TopRow<M>, class: SizeClass) -> Vec<Element<'a, M>> {
     let mut buttons = Vec::new();
     if let Some((shown, on_press)) = top.right_column.clone() {
         let label = if shown { tr("Hide right column") } else { tr("Show right column") };
@@ -1346,7 +1347,7 @@ fn end_buttons<'a, M: Clone + 'a>(top: &TopRow<M>) -> Vec<Element<'a, M>> {
         buttons.push(settings_button(on_press, top.settings_open));
     }
     if !buttons.is_empty() {
-        buttons.push(blank().width(settings_gap(top.zoom)).into());
+        buttons.push(blank().width(settings_end(class, top.zoom)).into());
     }
     buttons
 }
@@ -1366,6 +1367,16 @@ fn settings_edge() -> f32 {
 /// at zoom 1). The gap shrinks to nothing rather than below.
 fn settings_gap(zoom: f32) -> f32 {
     ((TOP_ROW / zoom - LINE - settings_edge()) / 2.0).max(0.0)
+}
+
+/// The gap right of the settings button in a window of `class`: [`settings_gap`], but in a narrow window the margin of
+/// the page below (16), so the button ends on one edge with the page's cards and the buttons of a second row (the
+/// designer's P1 of #1063). There at every page, not only in the settings: the button must not jump when it opens them.
+fn settings_end(class: SizeClass, zoom: f32) -> f32 {
+    match class {
+        SizeClass::Wide | SizeClass::Medium => settings_gap(zoom),
+        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => space::l(),
+    }
 }
 
 /// The settings button of the top row: [`SETTINGS_ICON`], "Settings", marked while `open` like a
@@ -2012,7 +2023,7 @@ pub(crate) mod tests {
                         ui.into_messages().collect::<Vec<_>>()
                     };
                     let sidebar = lights_room(zoom) + SIDEBAR_GAP + size::control_sm() / 2.0;
-                    let settings = width - settings_gap(zoom) - settings_edge() / 2.0;
+                    let settings = width - settings_end(class, zoom) - settings_edge() / 2.0;
                     let open = matches!(cover, Cover::Nothing | Cover::Drawer);
                     let reach = |messages: Vec<Press>, wanted: Press| messages.contains(&wanted);
                     assert_eq!(reach(press(sidebar), Press::Sidebar), open || kept, "{cover:?}, {keep}, {class:?}");
@@ -2106,6 +2117,38 @@ pub(crate) mod tests {
         assert!(gap >= 5.0, "room to the rounded corner: {gap}");
         // A zoom that leaves no room above and below leaves none to the right either.
         assert_eq!(settings_gap(10.0), 0.0);
+    }
+
+    /// The designer's P1 of #1063: laid out in a narrow window the settings button ends 16 before the edge, open or
+    /// not and at every zoom; in a medium one it keeps its gap.
+    #[test]
+    fn the_settings_button_of_a_narrow_window_ends_on_the_page_s_margin() {
+        #[derive(Debug, Clone, PartialEq)]
+        enum Press {
+            Drag,
+            Settings,
+        }
+        let _one = one_simulator();
+        for (class, width, zoom) in [
+            (SizeClass::Narrow, 480.0, 1.0),
+            (SizeClass::Narrow, 390.0, 1.0),
+            (SizeClass::Narrow, 480.0, 1.25),
+            (SizeClass::Medium, 800.0, 1.0),
+        ] {
+            for open in [false, true] {
+                let presses = |x: f32| {
+                    let top = TopRow::new(zoom, Press::Drag).settings(Press::Settings).settings_open(open);
+                    let band = top_row_band(top, blank().into(), class, None);
+                    let size = Size::new(width, TOP_ROW / zoom);
+                    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, band);
+                    ui.point_at(iced::Point::new(x, size.height / 2.0));
+                    ui.simulate(iced_test::simulator::click());
+                    ui.into_messages().any(|message| message == Press::Settings)
+                };
+                let right = width - if class == SizeClass::Narrow { space::l() } else { settings_gap(zoom) };
+                assert!(presses(right - 0.25) && !presses(right + 0.25), "{class:?} {width} at {zoom}, open: {open}");
+            }
+        }
     }
 
     #[test]
