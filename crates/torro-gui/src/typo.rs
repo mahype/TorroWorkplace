@@ -164,7 +164,7 @@ pub fn ellipsize(text: &str, level: Level, max_width: f32) -> String {
 /// `text` on at most two lines of `max_width` in `level` (issue #1054, the designer's round 1 of #1063: a page's name
 /// a header cannot give one line): whole on one where it fits; else broken after the last word that fits on the
 /// first – inside a word that alone is too long –, the rest on the second, cut with "…" ([`ellipsize`]) where that
-/// is still too long. Where not even one character fits, one line cut to nothing but the ellipsis.
+/// is still too long. Where not even one character fits, one empty line.
 pub fn two_lines(text: &str, level: Level, max_width: f32) -> Vec<String> {
     if text_width(text, level) <= max_width {
         return vec![text.to_string()];

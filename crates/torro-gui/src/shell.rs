@@ -1816,22 +1816,30 @@ pub(crate) mod tests {
     /// to the settings button's edge (the review of #1063).
     #[test]
     fn a_header_rule_runs_over_the_whole_top_row() {
+        use iced::advanced::layout::{Layout, Limits};
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::Tree;
+        /// The bounds of the line itself: the only piece one point wide.
+        fn line(layout: Layout<'_>) -> Option<iced::Rectangle> {
+            match layout.bounds() {
+                bounds if bounds.width == LINE && layout.children().next().is_none() => Some(bounds),
+                _ => layout.children().find_map(line),
+            }
+        }
         let _one = one_simulator();
+        let block_on = iced_test::futures::futures::executor::block_on;
+        let renderer = block_on(<iced::Renderer as Headless>::new(iced::Font::DEFAULT, 14.0.into(), None));
+        let renderer = renderer.expect("a renderer without a window");
         for zoom in [1.0, 1.25, 1.5] {
-            let mark = iced::widget::Id::new("rule");
-            let ruled = container(header_rule::<Msg>(zoom)).id(mark.clone());
-            let header = row![ruled, widgets::icon_button(Icon::X, tr("Close"), Some(Msg::Close))];
             let height = top_row_height(zoom) - LINE;
-            let mut ui = iced_test::Simulator::with_size(
-                iced::Settings::default(),
-                Size::new(400.0, height),
-                header_padded(header.align_y(Alignment::Center).into(), SizeClass::Wide),
-            );
-            let held = ui.find(iced_test::selector::id(mark)).expect("the rule's room").bounds();
-            assert!((held.height - height.min(settings_edge())).abs() < 0.01, "{zoom}: it takes the controls' height");
-            assert!((held.y - settings_gap(zoom)).abs() < 0.01, "{zoom}: in the middle, {held:?}");
-            // It reaches `settings_gap` past that room at both ends: the whole row.
-            assert!((held.height + 2.0 * settings_gap(zoom) - height).abs() < 0.01, "{zoom}");
+            let header = row![header_rule(zoom), widgets::icon_button(Icon::X, tr("Close"), Some(Msg::Close))];
+            let mut view = header_padded(header.align_y(Alignment::Center).into(), SizeClass::Wide);
+            let mut tree = Tree::new(&view);
+            let limits = Limits::new(Size::ZERO, Size::new(400.0, height));
+            let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            let line = line(Layout::new(&node)).expect("the line");
+            assert!(line.y.abs() < 0.01, "{zoom}: from the row's top, {line:?}");
+            assert!((line.height - height).abs() < 0.01, "{zoom}: to the line below, {line:?}");
         }
     }
 

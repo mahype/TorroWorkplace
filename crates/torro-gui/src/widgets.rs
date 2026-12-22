@@ -3411,6 +3411,18 @@ pub fn path_menu_here<'a, M: Clone + 'a>(
     label: String,
     on_press: M,
 ) -> Element<'a, M> {
+    path_menu_here_at(anchor, icon, label, on_press, 1.0)
+}
+
+/// [`path_menu_here`] in a window at `zoom`: where the zoomed top row is too low for two lines the name stays on one
+/// ([`head_name`]).
+pub fn path_menu_here_at<'a, M: Clone + 'a>(
+    anchor: &Anchor,
+    icon: Option<Icon>,
+    label: String,
+    on_press: M,
+    zoom: f32,
+) -> Element<'a, M> {
     let anchor = anchor.clone();
     let fit = responsive(move |room| {
         // What the button needs besides its label: padding, the icon and the chevron with their gaps.
@@ -3419,7 +3431,7 @@ pub fn path_menu_here<'a, M: Clone + 'a>(
         let fixed = pad.left + pad.right + icon_room + ICON_GAP + icon::SIZE_SM;
         // A name the room cannot hold breaks on two lines, cut only at the end of the second (issue #1054, the
         // designer's round 1 of #1063): the narrow header's actions are icons already.
-        let lines = typo::two_lines(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM));
+        let lines = head_name(&label, typo::body(), (room.width - fixed).clamp(0.0, PATH_MENU_ROOM), zoom);
         let cut = lines.concat().replace(' ', "") != label.replace(' ', "");
         let words = head_lines(lines, typo::body(), theme::text);
         let b = menu_button_with(&anchor, icon, Some(words), on_press.clone(), Tone::Text);
@@ -3629,6 +3641,16 @@ fn menu_button_with<'a, M: Clone + 'a>(
 /// The line height of a name a header breaks on two lines ([`typo::two_lines`], issue #1054, the designer's round 1 of
 /// #1063): two lines of it, 36, stand in the top row's 39 points with the same air above and below.
 pub const HEAD_LINE: f32 = 18.0;
+
+/// The lines of a header's name `label` in `room` at `zoom`, for [`head_lines`]: two where one is too short
+/// ([`typo::two_lines`]), but one cut with "…" where the top row is too low for two. The row keeps its points at every
+/// zoom while the text grows, so from 110 % on a second line would run into the page (the review of #1063).
+pub fn head_name(label: &str, level: typo::Level, room: f32, zoom: f32) -> Vec<String> {
+    match crate::shell::top_row_height(zoom) - LINE >= 2.0 * HEAD_LINE {
+        true => typo::two_lines(label, level, room),
+        false => vec![typo::ellipsize(label, level, room)],
+    }
+}
 
 /// How far two lines of [`HEAD_LINE`] reach past the 28 points a header holds its controls to ([`overreach`]).
 fn head_lines_reach() -> f32 {
@@ -8776,6 +8798,20 @@ mod tests {
         assert_eq!(scrolled(Id::new("nothing")), 0.0, "an unknown id moves nothing");
         assert_eq!(scrolled(group.clone()), 484.0);
         assert_eq!(scrolled(group), 484.0, "from a scrolled page it lands at the same place");
+        assert_eq!(scrolled(Id::new("nothing")), 484.0, "an unknown id leaves a scrolled page where it is");
+    }
+
+    /// Two lines only where the top row holds them: the zoom makes the text grow, not the row (the review of #1063).
+    #[test]
+    fn a_header_s_name_takes_two_lines_only_where_the_row_holds_them() {
+        let name = "Model Context Protocol server of the whole team";
+        assert_eq!(super::head_name(name, typo::body(), 180.0, 1.0).len(), 2);
+        for zoom in [1.1, 1.25, 1.5, 2.0] {
+            assert!(crate::shell::top_row_height(zoom) - super::LINE < 2.0 * super::HEAD_LINE, "{zoom}");
+            let lines = super::head_name(name, typo::body(), 180.0, zoom);
+            assert!(lines.len() == 1 && lines[0].ends_with('…'), "{zoom}: {lines:?}");
+            assert_eq!(super::head_name("Mail", typo::body(), 180.0, zoom), vec!["Mail"], "a short name stays whole");
+        }
     }
 
     /// Reads how far the one scrollable below it is scrolled.
