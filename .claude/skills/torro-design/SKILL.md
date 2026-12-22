@@ -120,8 +120,9 @@ aus einem Guss wirkt:
   irgendwohin führt, ist ein `widgets::path_step` (Text `TEXT_3`, Hover wie `ghost`, #264), der letzte
   (`widgets::path_here`) fett, ohne Klick, mit demselben Rand und bei Platzmangel mit „…“; ein Menüknopf im Pfad
   ist `widgets::path_menu_button` (`TEXT_2`). Auf einer **Unterseite** bleibt die Navigation des Bereichs in jeder Größe (#473): Breit in der Liste
-  (die Kinder unter dem Abschnitt, alle Geschwister wie alle Konten, #475), Mittel und Schmal als Menüknopf des
-  Abschnitts vor dem Namen („‹ [☁ Accounts ▾] › ein Konto“, schmal „‹ [☁ ein Konto ▾]“), nie nur der Pfeil.
+  (die Kinder unter dem Abschnitt, alle Geschwister wie alle Konten, #475), Mittel als Menüknopf des
+  Abschnitts vor dem Namen („‹ [☁ Accounts ▾] › ein Konto“), Schmal als Menüknopf mit dem Namen der Seite („‹ [ein
+  Konto ▾]“). Nur der Pfeil bleibt allein in Mittel, wenn der Seitenname den Platz des Menüknopfs braucht (unten).
   Liegt die Seite in einem Reiter des Abschnitts, steht er als zweite Stufe dazwischen („MCP-Server › Eingebaut ›
   Dateivorschauen“, #1054); beide Stufen führen zurück. Mittel gibt zuerst der Menüknopf des Abschnitts nach
   (`widgets::path_menu_fit`): passt sein Name nicht ganz, zeigt er nur Symbol und ▾, der Name steht im Tooltip – nie
