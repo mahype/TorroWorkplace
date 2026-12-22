@@ -137,7 +137,8 @@ aus einem Guss wirkt:
   die Kopfknöpfe rutschen, sobald der Name neben ihnen keine ganze Zeile hat. Ab 110 % Zoom ist die obere Zeile für
   zwei Zeilen zu niedrig, der Name steht dann auf einer. Eine Seite der App-Einstellungen nennt die Breite ihrer
   Kopfknöpfe mit `Page::actions_width`. Die Knöpfe der oberen Zeile sind 28 hoch wie der Einstellungsknopf, der Rand
-  rechts 16 wie links (schmal 8 und 8). Der **Paneelkopf** hält links denselben Rand; sein ✕ steht bündig wie ein
+  rechts 16 wie links (schmal 8 und 8). Der Einstellungsknopf endet in schmalen Fenstern 16 vor dem Rand, auf einer
+  Kante mit den Karten der Seite (`shell::settings_end`), sonst so weit vom Rand wie von der Linie. Der **Paneelkopf** hält links denselben Rand; sein ✕ steht bündig wie ein
   randloser Knopf am Zeilenende, nur schmal endet seine ganze Hover-Fläche 16 vor dem Fensterrand. Eine senkrechte
   Linie zwischen zwei Teilen der Kopfzeile ist `shell::header_rule`, nie `rule::vertical`: Die Kopfzeile begrenzt ihren
   Inhalt auf 28, eine schlichte Linie risse oben und unten ab.
@@ -147,6 +148,9 @@ aus einem Guss wirkt:
   an der Textkante, an der die Zeile links beginnt – höchstens 1 px Abweichung; die Hover-Fläche ragt in den
   Rand. Gerahmte Knöpfe (`secondary`, `primary`) bleiben, wo sie sind. Erst umgesetzt auf der Seite
   Dateivorschauen und im Dialogkopf der MCP-Server; die übrigen Seiten folgen in einem eigenen Issue.
+- **Tooltips** halten zu jedem Fensterrand mindestens 8 Abstand, auch wenn sie breiter als ihr Knopf sind (#1054).
+  Das regelt `widgets::card_tooltip`, auf dem `with_tooltip` und alle anderen Tooltips aufbauen; nie
+  `iced::widget::tooltip` direkt.
 - **Mail-Ausnahme der oberen Zeile** (#564, angenommenes Zielbild): Die gesamte normale Kopffläche
   verwendet die aktive Seitenleistenfarbe samt Kontrastfarben (`TopRow::sidebar_surface`), auch in
   Mail-Einstellungen und Fokusansicht; keine fest dunkle Farbe. Die Suchfeld-Innenfläche bleibt als
