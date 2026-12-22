@@ -32,7 +32,7 @@ Vorgehen:
    und `--appearance light`. Mini, Mini hoch und Leiste nur, wo die Ansicht dort tatsächlich
    erscheint; `--design comfort`/`dense` nur, wo neue Gruppen oder Höhen hinzukommen, dann ein
    Zustand in einer Größe. Bei einer Nachprüfung nur die korrigierten Zustände neu. Einen **vollen
-   Lauf** (alle Zustände, sechs Größen, beide Erscheinungsbilder, drei Stufen) nur, wenn der Auftrag
+   Lauf** (alle Zustände, acht Größen, beide Erscheinungsbilder, drei Stufen) nur, wenn der Auftrag
    ihn ausdrücklich verlangt (z. B. vor einem Release). Nenne vor dem Zeichnen kurz die Auswahl.
    Bilder in einen Ordner im Scratchpad; es geht kein Fenster auf, auf jedem System, auch ohne
    Hyprland. Jedes Bild mit Read ansehen.

@@ -134,7 +134,10 @@ aus einem Guss wirkt:
   ohne Symbol des Abschnitts, die obere Zeile lässt dort den App-Namen und die Lücke dahinter weg, die Kopfknöpfe sind
   Symbole; ein zu langer Name bricht ebenso auf zwei Zeilen um. Die Knöpfe der oberen Zeile sind 28 hoch wie der
   Einstellungsknopf, der Rand rechts 16 wie links (schmal 8 und 8); der **Paneelkopf** hält denselben Rand (16 und 16,
-  schmal 8 und 8), sein ✕ steht bündig wie ein randloser Knopf am Zeilenende.
+  schmal 8 und 8), sein ✕ steht bündig wie ein randloser Knopf am Zeilenende. Ab 110 % Zoom ist die obere Zeile für
+  zwei Zeilen zu niedrig: Der Name steht dann auf einer, mit „…“ und Tooltip (`widgets::head_name`). Eine senkrechte
+  Linie zwischen zwei Teilen der Kopfzeile ist `shell::header_rule`, nie `rule::vertical`: Die Kopfzeile begrenzt ihren
+  Inhalt auf 28, eine schlichte Linie risse oben und unten ab.
 - **Randlose Knöpfe am Zeilenende** (#1054): Ein `ghost`- oder Icon-Knopf am Ende einer Zeile oder eines
   Gruppenkopfs steht mit `widgets::flush_end` bündig: sein Wort (`widgets::text_inset()`) bzw. sein Symbol
   (`widgets::icon_inset(symbol)`, beim ✕ samt der Luft zwischen Symbolkasten und Linie, `icon::inner_air`) endet
