@@ -16390,7 +16390,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
         let width = self.split.width(self.split_limits()) + split::divider_width() / 2.0 - space::l() - inset;
         let mut head = row![
             container(list.padding(Padding::new(0.0).right(space::s()))).width(width.max(0.0)),
-            rule::vertical(size::HAIRLINE).style(style::rule),
+            shell::header_rule(self.zoom.factor()),
         ];
         // The chat about the mail beside the reader (issue #605): the reader's head ends at its line.
         if self.ask_shown().is_some() && self.ask_beside(class) {
@@ -16401,7 +16401,7 @@ impl<S: InboxSource + MailSource + StatsSource + NewsSource + HubSource + Sugges
                         .width(reader.max(0.0))
                         .padding(Padding::new(0.0).left(space::l()).right(space::s())),
                 )
-                .push(rule::vertical(size::HAIRLINE).style(style::rule))
+                .push(shell::header_rule(self.zoom.factor()))
                 .push(Space::new().width(Fill));
         } else {
             head = head.push(container(self.reader_head()).width(Fill).padding(Padding::new(0.0).left(space::l())));

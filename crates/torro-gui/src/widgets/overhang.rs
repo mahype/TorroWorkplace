@@ -147,10 +147,38 @@ mod tests {
         assert!(reported(f32::INFINITY, 12.0).is_infinite());
     }
 
-    /// Two lines of a header's name (36) in a header holding its controls to 28 report 28 and reach 4 past each edge.
+    /// Laid out (the review of #1063): the content keeps its start and its own width, so it reaches past the room the
+    /// row gives it; two lines of a header's name reach as far above their room as below it.
     #[test]
-    fn two_head_lines_report_the_controls_height() {
-        assert_eq!(reported(36.0, 2.0 * 4.0), 28.0);
-        assert_eq!((36.0 - reported(36.0, 8.0)) / 2.0, 4.0, "half of it above the top");
+    fn the_content_reaches_past_the_room_it_reports() {
+        use iced::widget::{Id, container, row, space};
+        use iced_test::selector::id;
+        let _one = crate::shell::tests::one_simulator();
+        let ids = ["outer", "inner", "after", "held"].map(Id::new);
+        let [outer, inner, after, held] = ids.clone();
+        let button = container(space().width(60.0).height(20.0)).id(inner);
+        let button: Element<'_, ()> = Overhang { content: button.into(), by: 12.0, tall: 0.0 }.into();
+        let words = vec!["Model Context Protocol".to_string(), "server".to_string()];
+        let name = super::super::head_lines::<()>(words, crate::typo::body_strong(), crate::theme::text);
+        let name = container(name).id(held);
+        let view = row![
+            container(button).id(outer),
+            container(space().width(10.0).height(10.0)).id(after),
+            container(name).max_height(28.0),
+        ];
+        let view = container(view).padding(10.0);
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), Size::new(600.0, 100.0), view);
+        let mut bounds = |which: &Id| ui.find(id(which.clone())).expect("laid out").bounds();
+        let (outer, inner, after) = (bounds(&ids[0]), bounds(&ids[1]), bounds(&ids[2]));
+        assert_eq!((inner.x, inner.width), (outer.x, 60.0), "at its start, as wide as it is");
+        assert_eq!(outer.width, 48.0, "the row counts 12 less");
+        assert_eq!(after.x, inner.x + inner.width - 12.0, "so it reaches 12 over what follows");
+        let held = bounds(&ids[3]);
+        assert_eq!(held.height, 28.0, "two lines take the controls' height");
+        let first = ui.find("Model Context Protocol").expect("the first line").bounds();
+        let second = ui.find("server").expect("the second line").bounds();
+        let line = super::super::HEAD_LINE;
+        assert_eq!(first.y, held.y - (2.0 * line - 28.0) / 2.0, "half of the rest above");
+        assert_eq!(second.y + second.height, held.y + held.height + (2.0 * line - 28.0) / 2.0, "half of it below");
     }
 }

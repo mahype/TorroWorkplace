@@ -1243,6 +1243,14 @@ fn header_padded<'a, M: 'a>(header: Element<'a, M>, class: SizeClass) -> Element
     container(header).width(Fill).height(Fill).center_y(Fill).padding(Padding::new(0.0).left(left).right(right)).into()
 }
 
+/// The line between two parts of a header in the top row (the list's head and the detail's), from the window's top to
+/// the row's line at `zoom`: the header holds its controls to [`settings_edge`], and a plain vertical rule in it would
+/// end with them, so this one reaches past them ([`widgets::overreach`], the review of #1063).
+pub fn header_rule<'a, M: 'a>(zoom: f32) -> Element<'a, M> {
+    let line = container(rule::vertical(LINE).style(style::rule)).height((top_row_height(zoom) - LINE).max(0.0));
+    widgets::overreach(line, settings_gap(zoom))
+}
+
 /// The padding of the header bar at its left and right in `class`: the same on both sides (issue #1054, the
 /// designer's review of #791), 16 where the window is wide or medium, 8 in a narrow one.
 pub(crate) fn header_sides(class: SizeClass) -> (f32, f32) {
@@ -1785,7 +1793,7 @@ pub fn account_groups<'a, T>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::widgets::{Anchor, MenuItem, MenuSection, Trail};
     use torro_pim::AccountState;
@@ -1798,10 +1806,33 @@ mod tests {
 
     /// One `iced_test::Simulator` at a time: several in parallel threads crash the test process
     /// (SIGSEGV, already before issue #601), so every test that builds one holds this lock first.
-    fn one_simulator() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn one_simulator() -> std::sync::MutexGuard<'static, ()> {
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         // A test that failed while holding it leaves it poisoned; the next one may still run.
         ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The line between two parts of a header keeps the top row's whole height, though the header holds its controls
+    /// to the settings button's edge (the review of #1063).
+    #[test]
+    fn a_header_rule_runs_over_the_whole_top_row() {
+        let _one = one_simulator();
+        for zoom in [1.0, 1.25, 1.5] {
+            let mark = iced::widget::Id::new("rule");
+            let ruled = container(header_rule::<Msg>(zoom)).id(mark.clone());
+            let header = row![ruled, widgets::icon_button(Icon::X, tr("Close"), Some(Msg::Close))];
+            let height = top_row_height(zoom) - LINE;
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                Size::new(400.0, height),
+                header_padded(header.align_y(Alignment::Center).into(), SizeClass::Wide),
+            );
+            let held = ui.find(iced_test::selector::id(mark)).expect("the rule's room").bounds();
+            assert!((held.height - height.min(settings_edge())).abs() < 0.01, "{zoom}: it takes the controls' height");
+            assert!((held.y - settings_gap(zoom)).abs() < 0.01, "{zoom}: in the middle, {held:?}");
+            // It reaches `settings_gap` past that room at both ends: the whole row.
+            assert!((held.height + 2.0 * settings_gap(zoom) - height).abs() < 0.01, "{zoom}");
+        }
     }
 
     /// Issue #564: mail opts in; every existing caller keeps the split surfaces and fixed button.

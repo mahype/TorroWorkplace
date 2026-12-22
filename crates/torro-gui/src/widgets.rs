@@ -3400,8 +3400,9 @@ pub fn path_menu_label(label: &str) -> String {
     typo::ellipsize(label, typo::body(), PATH_MENU_ROOM)
 }
 
-/// The [`menu_button`] of a narrow header that names what is open ("‹ [☁ an account ▾]", issue #686): `label`
-/// cut with "…" to the room the header leaves it, at most [`PATH_MENU_ROOM`], the whole as tooltip. A fixed
+/// The [`menu_button`] of a narrow header that names what is open ("‹ [an account ▾]", issue #686): `label` in the
+/// room the header leaves it, at most [`PATH_MENU_ROOM`], broken on two lines where one is too short and cut with "…"
+/// only at the end of the second (issue #1054), the whole then as tooltip. A fixed
 /// cut alone ([`path_menu_label`]) ran under the settings button at 480 wide. Like [`path_here`] it takes
 /// the header's free room, the button itself stays as wide as its content.
 pub fn path_menu_here<'a, M: Clone + 'a>(
@@ -3430,9 +3431,9 @@ pub fn path_menu_here<'a, M: Clone + 'a>(
 
 /// The [`path_menu_button`] of a medium header in front of a page ("‹ [☁ Accounts ▾] › Built-in › a page", issue
 /// #1054): where the header leaves too little room for `label`, the icon and the chevron alone with the whole as
-/// tooltip, so the steps after it keep their words – what gives way is the section's name, never the page's. Unlike [`path_menu_here`] it takes only what
-/// its label needs, at most [`PATH_MENU_ROOM`]; put the steps after it at their own width, so the header's room
-/// goes to them first.
+/// tooltip, so the steps after it keep their words – what gives way is the section's name, never the page's. Unlike
+/// [`path_menu_here`] it takes only what its label needs, at most [`PATH_MENU_ROOM`]; put the steps after it at their
+/// own width, so the header's room goes to them first.
 pub fn path_menu_fit<'a, M: Clone + 'a>(
     anchor: &Anchor,
     icon: Option<Icon>,
@@ -8738,6 +8739,63 @@ mod tests {
     fn a_jump_scrolls_the_target_to_the_gap_below_the_edge() {
         assert_eq!(scroll_offset(100.0, 700.0, 16.0), 584.0);
         assert_eq!(scroll_offset(100.0, 110.0, 16.0), 0.0, "never above the content's start");
+    }
+
+    /// The operation of [`scroll_to_widget`] on a real page (the review of #1063): it finds the scrollable and the
+    /// target by their ids and scrolls the target to the gap below the edge; an unknown id moves nothing.
+    #[test]
+    fn scroll_to_widget_brings_the_target_below_the_edge() {
+        use iced::advanced::layout::{Layout, Limits};
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::{Operation, Tree, operation::Outcome};
+        use iced::widget::{Id, column, container, scrollable, space};
+        let _one = crate::shell::tests::one_simulator();
+        let block_on = iced_test::futures::futures::executor::block_on;
+        let renderer = block_on(<iced::Renderer as Headless>::new(iced::Font::DEFAULT, 14.0.into(), None));
+        let renderer = renderer.expect("a renderer without a window");
+        let (page, group) = (Id::new("page"), Id::new("group"));
+        let block = |height: f32| space().width(100.0).height(height);
+        let content = column![block(500.0), container(block(50.0)).id(group.clone()), block(900.0)];
+        let mut element: iced::Element<'_, ()> = scrollable(content).id(page.clone()).height(200.0).into();
+        let mut tree = Tree::new(&element);
+        let limits = Limits::new(iced::Size::ZERO, iced::Size::new(300.0, 200.0));
+        let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let mut scrolled = |target: Id| {
+            let jump = ScrollToWidget { scrollable: page.clone(), target, gap: 16.0, top: None, at: None };
+            let mut next: Option<Box<dyn Operation<()>>> = Some(Box::new(jump));
+            while let Some(mut operation) = next.take() {
+                element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, operation.as_mut());
+                if let Outcome::Chain(then) = operation.finish() {
+                    next = Some(then);
+                }
+            }
+            let mut offset = Offset(None);
+            element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut offset);
+            offset.0.expect("the page scrolls")
+        };
+        assert_eq!(scrolled(Id::new("nothing")), 0.0, "an unknown id moves nothing");
+        assert_eq!(scrolled(group.clone()), 484.0);
+        assert_eq!(scrolled(group), 484.0, "from a scrolled page it lands at the same place");
+    }
+
+    /// Reads how far the one scrollable below it is scrolled.
+    struct Offset(Option<f32>);
+
+    impl iced::advanced::widget::Operation<()> for Offset {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<()>)) {
+            operate(self);
+        }
+
+        fn scrollable(
+            &mut self,
+            _id: Option<&iced::widget::Id>,
+            _bounds: iced::Rectangle,
+            _content: iced::Rectangle,
+            translation: iced::Vector,
+            _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+        ) {
+            self.0 = Some(translation.y);
+        }
     }
 
     /// Issue #661: − and + are drawn as lines (`BarIcon`), and they match the SVGs of the icon set.

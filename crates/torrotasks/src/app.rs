@@ -2180,7 +2180,7 @@ impl App {
         let mut split = row![
             container(list_head).width((list_width - space::l() - space::m() - inset).max(0.0)),
             Space::new().width(space::m()),
-            rule::vertical(LINE).style(style::rule),
+            shell::header_rule(self.zoom.factor()),
         ]
         .align_y(Alignment::Center);
         if self.detail.is_some() {
