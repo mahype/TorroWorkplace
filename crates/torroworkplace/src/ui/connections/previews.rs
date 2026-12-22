@@ -1200,17 +1200,29 @@ fn quiet<'a>(said: String) -> Element<'a, super::Message> {
     typo::text(typo::meta(), said).style(theme::text_2).wrapping(Wrapping::WordOrGlyph).width(Fill).into()
 }
 
-/// "Go to {type}": small and secondary, with `arrow-down-to-line`; `kind` as the list writes it.
+/// "Go to {type}": small and secondary, with `arrow-down-to-line`; `kind` as the list writes it. A long media type is
+/// cut with "…" to the dialog's room, the whole as tooltip (the review of #1063).
 fn go_to_button<'a>(kind: String) -> Element<'a, super::Message> {
     let label = trf("Go to {type}", &[("type", &kind)]);
-    let button = widgets::text_button(
-        Some(Icon::ArrowDownToLine),
-        label,
-        style::button::secondary,
-        Some(msg(Message::GoTo(kind))),
-    );
+    let fit = responsive(move |room| {
+        let words = go_to_label(&label, room.width);
+        let cut = words != label;
+        let button = widgets::text_button(
+            Some(Icon::ArrowDownToLine),
+            words,
+            style::button::secondary,
+            Some(msg(Message::GoTo(kind.clone()))),
+        );
+        if cut { widgets::with_tooltip(button, label.clone()) } else { button }
+    })
+    .height(iced::Length::Shrink);
     // Smaller than the dialog's own buttons: it leads away, it does not finish the dialog.
-    container(button).max_height(size::control_sm() - space::s()).into()
+    container(fit).max_height(size::control_sm() - space::s()).into()
+}
+
+/// `label` of [`go_to_button`], cut with "…" so the button is at most `room` wide.
+fn go_to_label(label: &str, room: f32) -> String {
+    typo::ellipsize(label, typo::caption(), (room - widgets::text_button_width(true, "")).max(0.0))
 }
 
 /// K3: "{name} cannot show {type}. Choose another provider." while the choice is empty because the kind typed since
@@ -1668,6 +1680,19 @@ mod tests {
         assert_eq!(request, put("image/heic", "ext:artcraft", None));
         let _ = answered(&mut state, sent, &ok());
         assert!(state.dialog.is_none(), "added: the dialog closes");
+    }
+
+    /// A long media type is cut so "Go to {type}" stays inside a narrow dialog; a short one stands whole.
+    #[test]
+    fn go_to_a_long_type_stays_inside_the_dialog() {
+        let long = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let label = trf("Go to {type}", &[("type", &long)]);
+        for room in [300.0, 400.0] {
+            let cut = go_to_label(&label, room);
+            assert!(cut != label && widgets::text_button_width(true, &cut) <= room, "{room}: {cut}");
+        }
+        let short = trf("Go to {type}", &[("type", &".acproj")]);
+        assert_eq!(go_to_label(&short, 300.0), short);
     }
 
     /// K1 and K4 of the designer's texts for #1054: an empty field and a wrong extension each say what to write.

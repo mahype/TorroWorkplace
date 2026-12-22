@@ -177,7 +177,7 @@ pub enum Open {
     FilePreviewsAddDropped,
     /// The page after "Go to .heic": its "Add provider…" carries the focus ring (issue #1054).
     FilePreviewsGoTo,
-    /// The same with "Add provider…" of `.acproj` open, which stands at the head of a short list, so the menu is
+    /// The page of the file previews with "Add provider…" of `.acproj` open, which stands at the head of a short list, so the menu is
     /// whole in the picture.
     FilePreviewsMenu,
     /// The same with every row a person must understand in one picture: a provider not installed any more, one

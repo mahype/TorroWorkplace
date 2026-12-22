@@ -2339,9 +2339,6 @@ impl Ui {
         !matches!(layout::of(self.size), SizeClass::Mini | SizeClass::Strip) && self.setup.is_none()
     }
 
-    /// The window's top row (issue #459): the panel button and what lies over the top of the window.
-    /// No settings button (issue #803): this window is the settings of the suite, and "General" stands
-    /// at the sidebar's foot.
     /// Whether the top row names the app. A narrow window gives a page below the section that room (issue #1054, the
     /// designer's review of #791), a medium one where the page's name needs it ([`Ui::squeeze`]); the drawer still
     /// names the app.
@@ -2386,6 +2383,9 @@ impl Ui {
         }
     }
 
+    /// The window's top row (issue #459): the panel button and what lies over the top of the window.
+    /// No settings button (issue #803): this window is the settings of the suite, and "General" stands
+    /// at the sidebar's foot.
     fn top_row(&self, class: SizeClass) -> TopRow<Message> {
         let label = shell::sidebar_button_label(class, self.sidebar, self.drawer);
         let top = TopRow::new(self.zoom.factor(), Message::DragWindow);
@@ -2668,9 +2668,11 @@ impl Ui {
                     if let Some((step, up)) = parent {
                         title = title.push(widgets::path_step(step, Some(up))).push(path_chevron());
                     }
-                    let left =
-                        (room.width - (rest - medium_page_width(&name)) - if free >= width { width } else { 0.0 })
-                            .max(0.0);
+                    // Without the menu there is no step between either ([`medium_path_fits`]): the name has it all.
+                    let left = match free >= width {
+                        true => (room.width - (rest - medium_page_width(&name)) - width).max(0.0),
+                        false => room.width,
+                    };
                     title.push(page_name(name.clone(), left)).spacing(space::xs()).align_y(Alignment::Center).into()
                 })
                 .height(Length::Shrink);
@@ -2812,7 +2814,7 @@ enum HeadForm {
     Menu,
     /// Medium, a page below the section: "‹ [☁ Accounts ▾] › an account".
     MenuThenPage,
-    /// Narrow, a page below the section: "‹ [☁ an account ▾]".
+    /// Narrow, a page below the section: "‹ [an account ▾]", without the section's icon (issue #1054).
     MenuOfPage,
 }
 
@@ -3489,6 +3491,7 @@ mod tests {
     /// under the header's buttons – the top row leaves the app's title out, the name breaks on two lines.
     #[test]
     fn a_long_page_name_takes_the_title_s_room_then_two_lines() {
+        let _switching = switching();
         let mut ui = started(&["--demo", "--open", "extension-long-name"]);
         let name = launch::DEMO_LONG_NAME;
         assert_eq!(ui.page_header(SizeClass::Medium).sub_page.map(|(page, _)| page).as_deref(), Some(name));
@@ -3524,6 +3527,67 @@ mod tests {
             if header.sub_page.is_some() && !header.actions.is_empty() {
                 assert!(ui.page_actions_width(SizeClass::Medium) > 0.0, "{name}");
             }
+        }
+        // `design-switched` chose Dense, which the whole process would draw with.
+        design::show(torro_core::design::Selection::standard());
+    }
+
+    /// The step between section and page stays while the section's icon still fits before it (issue #1054).
+    #[test]
+    fn the_step_between_goes_when_the_section_s_icon_would_not_fit() {
+        let _switching = switching();
+        let (step, page) = ("Built-in", "File previews");
+        let needed = widgets::path_menu_icon_width() + medium_path_rest(Some(step), page);
+        assert!(medium_path_fits(step, page, needed));
+        assert!(!medium_path_fits(step, page, needed - 1.0));
+        assert!(medium_path_rest(None, page) < medium_path_rest(Some(step), page), "the step takes room");
+        assert!(medium_path_rest(None, page) > medium_page_width(page), "and so does the chevron");
+    }
+
+    /// The medium header laid out (the review of #1063): a name of any length stays inside the window, and one that
+    /// fits the room `squeeze` measured stands on one line – also in the last points, where the section's menu and the
+    /// step between are gone and must not be counted any more.
+    #[test]
+    fn a_medium_page_name_keeps_its_line_up_to_the_room_measured() {
+        let _switching = switching();
+        let _one = one_simulator();
+        let mut ui = started(&["--demo", "--open", "extension-long-name"]);
+        let size = Size::new(800.0, 600.0);
+        let _ = ui.update(Message::Resized(size));
+        let titled = shell::header_room(SizeClass::Medium, ui.sidebar, 1.0, size.width, true, false)
+            - size::control_sm()
+            - 2.0 * space::s();
+        let mut one_line = 0;
+        for letters in 1..80 {
+            let name = "n".repeat(letters);
+            let connections::Listing::Entries(servers) = &mut ui.data.extensions else { panic!("the demo's servers") };
+            servers.iter_mut().filter(|server| server.id == "time").for_each(|server| server.name = name.clone());
+            let needed = medium_page_width(&name);
+            if needed > titled {
+                break;
+            }
+            assert_eq!(ui.squeeze(SizeClass::Medium), Squeeze::ROOMY, "{letters}");
+            let mut sim =
+                iced_test::Simulator::with_size(iced::Settings::default(), size, ui.window(SizeClass::Medium));
+            let shown = sim.find(name.as_str()).unwrap_or_else(|_| panic!("{letters}: whole on one line")).bounds();
+            assert!(shown.x + shown.width <= size.width, "{letters}: {shown:?}");
+            one_line += 1;
+        }
+        assert!(one_line > 20, "up to the room measured: {one_line}");
+    }
+
+    /// "Go to {type}" finds the page's scrollable and the kind's group by their ids (the review of #1063).
+    #[test]
+    fn the_file_previews_carry_the_ids_the_jump_looks_for() {
+        use iced_test::selector::id;
+        let _switching = switching();
+        let _one = one_simulator();
+        let ui = started(&["--demo", "--open", "file-previews"]);
+        let size = Size::new(1600.0, 1000.0);
+        let mut sim = iced_test::Simulator::with_size(iced::Settings::default(), size, ui.window(SizeClass::Wide));
+        assert!(sim.find(id(page_scroll())).is_ok(), "the page");
+        for kind in [".acproj", ".heic"] {
+            assert!(sim.find(id(connections::previews::group_id(kind))).is_ok(), "{kind}");
         }
     }
 
