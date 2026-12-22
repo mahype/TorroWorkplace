@@ -1685,6 +1685,7 @@ mod tests {
     /// A long media type is cut so "Go to {type}" stays inside a narrow dialog; a short one stands whole.
     #[test]
     fn go_to_a_long_type_stays_inside_the_dialog() {
+        let _switching = super::super::super::tests::switching();
         let long = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
         let label = trf("Go to {type}", &[("type", &long)]);
         for room in [300.0, 400.0] {
