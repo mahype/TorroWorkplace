@@ -43,7 +43,8 @@ pub const MAX_SERVER_ID_CHARS: usize = 24;
 /// The longest kind: a media type is at most 127 characters for each of its halves (RFC 6838).
 const MAX_KIND: usize = 255;
 
-/// The longest extension of a kind, its dot included.
+/// The longest extension of a kind, its dot not counted: what the dialog's text names (issue #1054, K4). Kinds stored
+/// under the former limit of 15 stay valid, as it only grew.
 const MAX_EXTENSION: usize = 16;
 
 /// The providers of one kind, in the order they are asked.
@@ -71,14 +72,14 @@ pub fn effective(stored: Option<&[KindProviders]>) -> Vec<KindProviders> {
     stored.map_or_else(defaults, <[KindProviders]>::to_vec)
 }
 
-/// Whether `kind` is written as a kind: [`ANY`], an extension (`.` and 1 to 15 letters or digits, lower case) or a
+/// Whether `kind` is written as a kind: [`ANY`], an extension (`.` and 1 to 16 letters or digits, lower case) or a
 /// media type `type/subtype` in lower case without parameters.
 pub fn valid_kind(kind: &str) -> bool {
     if kind == ANY {
         return true;
     }
     if let Some(extension) = kind.strip_prefix('.') {
-        return kind.len() <= MAX_EXTENSION
+        return extension.len() <= MAX_EXTENSION
             && !extension.is_empty()
             && extension.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
     }
@@ -312,6 +313,16 @@ mod tests {
         assert_eq!(normalized(" Image/PNG; charset=x ").as_deref(), Some("image/png"));
         assert_eq!(normalized(".HEIC").as_deref(), Some(".heic"));
         assert_eq!(normalized("nonsense"), None);
+    }
+
+    /// An extension has at most 16 letters or digits after its dot, as the dialog says (issue #1054, K4).
+    #[test]
+    fn an_extension_has_at_most_sixteen_characters_after_its_dot() {
+        let sixteen = format!(".{}", "a1".repeat(8));
+        let seventeen = format!("{sixteen}x");
+        assert!(valid_kind(&sixteen), "16 after the dot");
+        assert!(!valid_kind(&seventeen), "17 after the dot");
+        assert_eq!(normalized(&sixteen.to_uppercase()).as_deref(), Some(sixteen.as_str()));
     }
 
     /// The defaults: pictures from the core, then from the own server; everything else from the own server.

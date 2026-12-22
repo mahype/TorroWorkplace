@@ -10600,6 +10600,25 @@ pub(super) static TABLE: &[(&str, &str)] = &[
     ),
     ("Your Nextcloud server", "Dein Nextcloud-Server"),
     ("{n} file types", "{n} Dateitypen"),
+    // The dialog "Add file type", the designer's texts for issue #1054.
+    ("Will be added as {type}", "Wird angelegt als {type}"),
+    (
+        "{existing} is already in the list. {new} will be added as a separate file type.",
+        "{existing} steht schon in der Liste. {new} wird zusätzlich als eigener Dateityp angelegt.",
+    ),
+    ("Go to {type}", "Zu {type} gehen"),
+    ("Enter a file type, such as image/heic or .heic.", "Gib einen Dateityp ein, z. B. image/heic oder .heic."),
+    ("Enter a file type first.", "Gib zuerst einen Dateityp ein."),
+    ("Choose a provider first.", "Wähle zuerst einen Anbieter."),
+    ("{type} will be added with {provider}.", "{type} wird mit {provider} angelegt."),
+    (
+        "{name} cannot show {type}. Choose another provider.",
+        "{name} kann {type} nicht zeigen. Wähle einen anderen Anbieter.",
+    ),
+    (
+        "“{input}” is not a valid extension. Extensions have at most 16 characters, only a–z and 0–9, such as .heic.",
+        "„{input}“ ist keine gültige Endung. Endungen haben höchstens 16 Zeichen, nur a–z und 0–9, z. B. .heic.",
+    ),
     // The interaction rail (issue #899, `torro_gui::widgets::interaction_rail`).
     ("Because of the window height ({n})", "Wegen der Fensterhöhe hier ({n})"),
     ("Rarely used", "Selten gebraucht"),

@@ -7411,8 +7411,7 @@ fn key_tip<'a>(
     let card = container(words)
         .padding([style::KBD_PADDING.top + style::KBD_PADDING.bottom, space::s()])
         .style(style::container::menu);
-    iced::widget::tooltip(content, card, iced::widget::tooltip::Position::Bottom)
-        .gap(space::xs())
+    widgets::card_tooltip(content, card, iced::widget::tooltip::Position::Bottom)
         .delay(std::time::Duration::from_millis(TIP_DELAY_MS))
         .into()
 }

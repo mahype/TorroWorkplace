@@ -54,7 +54,7 @@ use torro_core::i18n::tr;
 use torro_gui::icon::{self, Icon};
 use torro_gui::layout::{self, SizeClass};
 use torro_gui::style;
-use torro_gui::theme::palette;
+use torro_gui::theme::{palette, size};
 use torro_gui::widgets::{self, Status};
 use torro_ipc::api::{ASSISTANT_CLIENT, BOT_CLIENT, Rights, RightsTemplate};
 use torro_ipc::bots::BotSummary;
@@ -410,7 +410,7 @@ pub fn page<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Page<'a, 
     let page = Page::new(column![tab_row(state), body].spacing(layout::section_gap()));
     match client {
         Some(_) => page,
-        None => page.actions(vec![turn_on_button(state, class)]),
+        None => page.actions(vec![turn_on_button(state, class)]).actions_width(turn_on_width(state, class)),
     }
 }
 
@@ -538,6 +538,15 @@ fn turn_on_button<'a>(state: &State, class: SizeClass) -> Element<'a, Message> {
         SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => {
             widgets::compact_button(Icon::Plus, label, style::button::primary, Some(Message::TurnOn))
         }
+    }
+}
+
+/// How wide [`turn_on_button`] is.
+fn turn_on_width(state: &State, class: SizeClass) -> f32 {
+    match class {
+        _ if state.creating => widgets::text_button_width(true, tr("Turning on…")),
+        SizeClass::Wide | SizeClass::Medium => widgets::text_button_width(true, tr("Turn on assistant")),
+        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => size::control_sm(),
     }
 }
 

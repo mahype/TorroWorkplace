@@ -32,7 +32,7 @@
 //!
 //! `--shot <file.bmp>` saves the window as a picture after three seconds and quits (task L.34): a
 //! visual check where no tool may capture other windows (macOS without screen recording rights).
-//! `--demo --shots <dir>` draws the page without a window at the six sizes of `torro_gui::shots` instead, as the
+//! `--demo --shots <dir>` draws the page without a window at the eight sizes of `torro_gui::shots` instead, as the
 //! apps do (`--shot-size WxH` for others); `--appearance light|dark` picks the mode there as `--light` does, and
 //! names the files (`gallery-content-cards-light-…`).
 //!

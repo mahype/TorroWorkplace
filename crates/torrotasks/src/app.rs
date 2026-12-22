@@ -2180,7 +2180,7 @@ impl App {
         let mut split = row![
             container(list_head).width((list_width - space::l() - space::m() - inset).max(0.0)),
             Space::new().width(space::m()),
-            rule::vertical(LINE).style(style::rule),
+            shell::header_rule(self.zoom.factor()),
         ]
         .align_y(Alignment::Center);
         if self.detail.is_some() {
@@ -2238,8 +2238,8 @@ impl App {
     /// Whether "New task" keeps its word in the list head `width` wide (issue #484): only while the
     /// head holds it beside the title `name`, "{n} open" (`open`) and Display – beside the detail the
     /// list is narrow, and a roomier spacing level makes the head wider. From the tokens of the level
-    /// drawn; the head stands where `header` puts it, after the top row's lead, 16 and 12 from its
-    /// edges.
+    /// drawn; the head stands where `header` puts it, after the top row's lead, 16 from both its edges (issue
+    /// #1054; beside the detail the list's part keeps 12 before its line, so 16 is the safe side there).
     fn new_task_words_fit(&self, class: SizeClass, width: f32, name: &str, open: &str) -> bool {
         let narrow = !matches!(class, SizeClass::Wide | SizeClass::Medium);
         let display_width = match width >= HEAD_LABELS_FROM && !narrow {
@@ -2249,7 +2249,7 @@ impl App {
         let title_width =
             icon::SIZE + 6.0 + typo::text_width(name, typo::body_strong()) + 6.0 + typo::text_width(open, typo::body());
         let needed = title_width + display_width + widgets::text_button_width(true, tr("New task")) + 3.0 * space::s();
-        let room = width - space::l() - space::m() - shell::head_inset(class, self.sidebar, self.zoom.factor());
+        let room = width - 2.0 * space::l() - shell::head_inset(class, self.sidebar, self.zoom.factor());
         room >= needed
     }
 

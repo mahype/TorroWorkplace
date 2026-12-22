@@ -318,7 +318,7 @@ impl App {
                 let frame = self.settings_frame(pane, class);
                 (frame.header, frame.body, self.layer(&anchors).or(frame.overlay))
             }
-            None => (self.header(class, &anchors), self.body(class, &anchors), self.layer(&anchors)),
+            None => (self.header(class, &anchors).into(), self.body(class, &anchors), self.layer(&anchors)),
         };
         let window: Element<'_, Message> = if self.chat_only {
             // A chat window has no sidebar: the flush frame of the narrow layout in every size.
@@ -693,7 +693,7 @@ impl App {
             - if self.chat_only { shell::panel_button_room() } else { 0.0 };
         let fixed = lead
             + 2.0 * space::s()
-            + shell::settings_room(self.zoom.factor())
+            + shell::settings_room(class, self.zoom.factor())
             + header_avatar()
             + space::s()
             + space::s();

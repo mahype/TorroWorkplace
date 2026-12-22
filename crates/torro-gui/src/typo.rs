@@ -161,6 +161,25 @@ pub fn ellipsize(text: &str, level: Level, max_width: f32) -> String {
     if kept.is_empty() { String::new() } else { format!("{kept}{ELLIPSIS}") }
 }
 
+/// `text` on at most two lines of `max_width` in `level` (issue #1054, the designer's rounds 1 and 2 of #1063: a page's
+/// name a header cannot give one line): whole on one where it fits; else broken after the last word that fits on the
+/// first, never inside a word, the rest on the second, cut with "…" ([`ellipsize`]) where that is still too long. A
+/// first word that alone is too long stands cut on one line.
+pub fn two_lines(text: &str, level: Level, max_width: f32) -> Vec<String> {
+    if text_width(text, level) <= max_width {
+        return vec![text.to_string()];
+    }
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut taken = 0;
+    while taken < words.len() && text_width(&words[..=taken].join(" "), level) <= max_width {
+        taken += 1;
+    }
+    if taken == 0 {
+        return vec![ellipsize(text, level, max_width)];
+    }
+    vec![words[..taken].join(" "), ellipsize(&words[taken..].join(" "), level, max_width)]
+}
+
 /// The estimated width of `text` in `level` (see [`ellipsize`]).
 pub fn text_width(text: &str, level: Level) -> f32 {
     text.chars().map(char_em).sum::<f32>() * level.size.0
@@ -268,6 +287,26 @@ mod tests {
         assert!(text_width(&cut, caption()) <= 100.0);
         assert!(!cut.contains(" …"), "no space before the ellipsis");
         assert_eq!(ellipsize("Standup", caption(), 5.0), "");
+    }
+
+    /// A name a header cannot give one line breaks after a word, the rest on a second line, cut only there.
+    #[test]
+    fn two_lines_break_after_a_word_and_cut_only_the_second() {
+        let level = body_strong();
+        assert_eq!(two_lines("File previews", level, 400.0), vec!["File previews"]);
+        let name = "Model Context Protocol server of the whole team for the shared drive";
+        let room = 180.0;
+        let lines = two_lines(name, level, room);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(name.starts_with(&lines[0]) && !lines[0].ends_with(' '), "after a whole word: {lines:?}");
+        assert!(lines.iter().all(|line| text_width(line, level) <= room), "{lines:?}");
+        assert!(lines[1].ends_with(ELLIPSIS), "the rest does not fit either: {lines:?}");
+        let short = two_lines("Model Context Protocol server", level, room);
+        assert!(!short[1].ends_with(ELLIPSIS), "a rest that fits stays whole: {short:?}");
+        let word = "Modelcontextprotocolserverofthewholeteam";
+        let lines = two_lines(word, level, room);
+        assert!(lines.len() == 1 && lines[0].ends_with(ELLIPSIS), "never broken inside a word: {lines:?}");
+        assert_eq!(two_lines(name, level, 2.0), vec![String::new()], "no room: nothing but no panic");
     }
 
     #[test]

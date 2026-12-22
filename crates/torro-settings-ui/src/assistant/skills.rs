@@ -21,7 +21,7 @@ use iced::{Alignment, Element, Fill, Theme};
 use torro_core::i18n::{tr, trf};
 use torro_gui::icon::{self, Icon};
 use torro_gui::layout::{self, SizeClass};
-use torro_gui::theme::{self, palette, space};
+use torro_gui::theme::{self, palette, size, space};
 use torro_gui::{style, typo, widgets};
 use torro_ipc::assistant::{
     MAX_SKILL_CHARS, MAX_SKILL_DESCRIPTION_CHARS, MAX_SKILL_NAME_CHARS, MAX_SKILLS, Skill, same_skill_name,
@@ -325,7 +325,11 @@ pub fn page<'a>(state: &'a State, data: &'a Data, class: SizeClass) -> Page<'a, 
             widgets::compact_button(Icon::Plus, label, style::button::primary, on_press)
         }
     };
-    Page::new(list(state, data)).actions(vec![button])
+    let width = match class {
+        SizeClass::Wide | SizeClass::Medium => widgets::text_button_width(true, label),
+        SizeClass::Narrow | SizeClass::Mini | SizeClass::Strip => size::control_sm(),
+    };
+    Page::new(list(state, data)).actions(vec![button]).actions_width(width)
 }
 
 /// The skills by name, each with its description, "Edit" and "Delete".

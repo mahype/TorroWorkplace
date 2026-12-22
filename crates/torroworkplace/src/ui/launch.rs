@@ -167,7 +167,17 @@ pub enum Open {
     FilePreviewsAdd,
     /// The same with `image/heic` typed into the dialog and a provider chosen, before "Add".
     FilePreviewsAddValid,
-    /// The same with "Add provider…" of `.acproj` open, which stands at the head of a short list, so the menu is
+    /// The dialog with `Image/HEIC` typed and Nextcloud chosen: "Will be added as image/heic", the note that `.heic`
+    /// is listed already, and the foot's sentence (issue #1054).
+    FilePreviewsAddHint,
+    /// The dialog after "Add" on `ACPROJ`, which is listed: the error with "Go to .acproj" (issue #1054).
+    FilePreviewsAddDuplicate,
+    /// The dialog after the kind changed to one the provider chosen cannot show: the choice is empty again and says
+    /// why (K3 of issue #1054).
+    FilePreviewsAddDropped,
+    /// The page after "Go to .heic": its "Add provider…" carries the focus ring (issue #1054).
+    FilePreviewsGoTo,
+    /// The page of the file previews with "Add provider…" of `.acproj` open, which stands at the head of a short list, so the menu is
     /// whole in the picture.
     FilePreviewsMenu,
     /// The same with every row a person must understand in one picture: a provider not installed any more, one
@@ -203,6 +213,9 @@ pub enum Open {
     ExtensionReview,
     /// The page of "GitHub", stopped after errors, with its stored token and its output.
     ExtensionCrashed,
+    /// The page of "Time" under a long name ([`demo_long_name`]): how the header makes room for it (issue #1054, the
+    /// designer's round 1 of #1063).
+    ExtensionLongName,
     /// The page of "WordCraft" (issue #303): the group "Folder" with the allowed folder chosen for it, its blocked
     /// tools.
     ExtensionFolder,
@@ -280,7 +293,7 @@ impl Open {
 }
 
 impl Open {
-    pub const ALL: [(&'static str, Open); 162] = [
+    pub const ALL: [(&'static str, Open); 167] = [
         ("setup-ai-form", Open::AiSetup("form")),
         ("setup-ai-download", Open::AiSetup("download")),
         ("setup-ai-warning", Open::AiSetup("warning")),
@@ -390,6 +403,10 @@ impl Open {
         ("file-previews", Open::FilePreviews),
         ("file-previews-add", Open::FilePreviewsAdd),
         ("file-previews-add-valid", Open::FilePreviewsAddValid),
+        ("file-previews-add-hint", Open::FilePreviewsAddHint),
+        ("file-previews-add-duplicate", Open::FilePreviewsAddDuplicate),
+        ("file-previews-add-dropped", Open::FilePreviewsAddDropped),
+        ("file-previews-goto", Open::FilePreviewsGoTo),
         ("file-previews-menu", Open::FilePreviewsMenu),
         ("file-previews-states", Open::FilePreviewsStates),
         ("file-previews-removed", Open::FilePreviewsRemoved),
@@ -404,6 +421,7 @@ impl Open {
         ("extension-detail", Open::ExtensionDetail),
         ("extension-review", Open::ExtensionReview),
         ("extension-crashed", Open::ExtensionCrashed),
+        ("extension-long-name", Open::ExtensionLongName),
         ("extension-folder", Open::ExtensionFolder),
         ("extension-unbounded", Open::ExtensionUnbounded),
         ("extension-unusable", Open::ExtensionUnusable),
@@ -1146,6 +1164,18 @@ pub fn demo_connections_empty(data: &mut Data) {
 pub fn demo_uninstalled(data: &mut Data) {
     if let super::connections::Listing::Entries(servers) = &mut data.extensions {
         servers.retain(|server| server.id != "github");
+    }
+}
+
+/// The long name the demo gives "Time" for [`Open::ExtensionLongName`]: longer than a medium header holds beside its
+/// path, the top row's title and the actions' words.
+pub const DEMO_LONG_NAME: &str =
+    "Time zones, calendar arithmetic and the working hours of the whole team for meetings across every office";
+
+/// "Time" under [`DEMO_LONG_NAME`].
+pub fn demo_long_name(data: &mut Data) {
+    if let super::connections::Listing::Entries(servers) = &mut data.extensions {
+        servers.iter_mut().filter(|server| server.id == "time").for_each(|server| server.name = DEMO_LONG_NAME.into());
     }
 }
 

@@ -22,7 +22,7 @@
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::Wrapping;
-use iced::widget::{Space, column, container, row, stack, svg};
+use iced::widget::{Space, column, container, responsive, row, stack, svg};
 use iced::{Alignment, Element, Fill, Theme};
 
 use torro_core::i18n::{tr, trf};
@@ -35,7 +35,7 @@ use torro_gui::{style, typo};
 use torro_ipc::extensions::{PreviewKind, PreviewProvider};
 use torro_ipc::{Request, Response};
 
-use super::{Action, Data, Problem, chevron, dialog, dialog_foot, dialog_head, error_text, failed_row, field};
+use super::{Action, Data, Problem, chevron, dialog, dialog_head, error_text, failed_row, field};
 use super::{notice, pressable, said, setting_row};
 
 /// The id of the dialog's field of the kind: it takes the focus when the dialog opens.
@@ -195,6 +195,9 @@ struct Adding {
     busy: bool,
     /// Why the core refused it.
     problem: Option<Problem>,
+    /// The provider the choice was reset from, because it cannot show the kind typed since (K3 of the designer's
+    /// texts for issue #1054); the line under the choice names it until another is chosen.
+    dropped: Option<String>,
 }
 
 /// The page's state besides the core's list; new each time the page opens ([`leave`]).
@@ -210,6 +213,9 @@ pub struct State {
     problem: Option<String>,
     removed: Vec<Removed>,
     dialog: Option<Adding>,
+    /// The kind "Go to {type}" jumped to: its "Add provider…" carries the focus ring until the next action of the page
+    /// (issue #1054; a row of buttons takes no keyboard focus in Iced, so the ring marks where to go on).
+    marked: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -238,9 +244,15 @@ pub enum Message {
     SubmitAdd,
     /// "Cancel", the ✕, a click next to the dialog or Escape.
     CloseAdd,
+    /// "Go to {type}" under the dialog's "listed already": closes the dialog and scrolls to that kind's group.
+    GoTo(String),
 }
 
 pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
+    // The ring of "Go to" marks where to go on, until the page is used.
+    if !matches!(message, Message::GoTo(_)) {
+        state.marked = None;
+    }
     match message {
         Message::Up(kind, id) => moved(state, data, &kind, &id, true),
         Message::Down(kind, id) => moved(state, data, &kind, &id, false),
@@ -293,6 +305,7 @@ pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
         Message::KindText(text) => {
             if let Some(dialog) = state.dialog.as_mut() {
                 dialog.kind = text;
+                drop_unfit(dialog, data.previews.providers());
             }
             Action::None
         }
@@ -300,6 +313,7 @@ pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
             state.menus.close();
             if let Some(dialog) = state.dialog.as_mut() {
                 dialog.provider = Some(id);
+                dialog.dropped = None;
             }
             Action::None
         }
@@ -309,7 +323,44 @@ pub fn update(state: &mut State, message: Message, data: &Data) -> Action {
             state.dialog = None;
             Action::None
         }
+        Message::GoTo(kind) => {
+            state.menus.close();
+            state.dialog = None;
+            match data.previews.kind(&kind) {
+                Some(_) => {
+                    state.marked = Some(kind.clone());
+                    Action::ScrollTo(group_id(&kind))
+                }
+                None => Action::None,
+            }
+        }
     }
+}
+
+/// K3 of the designer's texts for issue #1054: the kind typed now is one the chosen provider cannot show, so the
+/// choice goes back to empty and remembers whom it dropped. A kind that is not written right yet drops nothing.
+fn drop_unfit(adding: &mut Adding, offered: &[PreviewProvider]) {
+    let Some(kind) = normalized(&as_kind(&adding.kind)).filter(|kind| kind != ANY) else { return };
+    let find = |id: &String| offered.iter().find(|provider| provider.id == *id);
+    // A half typed kind ("image/web" on the way to "image/jpeg") may drop the choice for a moment: once the kind
+    // fits the provider again, the choice comes back (review of #1054).
+    if adding.provider.is_none() && adding.dropped.as_ref().and_then(find).is_some_and(|p| shows(p, &kind)) {
+        adding.provider = adding.dropped.take();
+        return;
+    }
+    if adding.provider.as_ref().and_then(find).is_some_and(|provider| !shows(provider, &kind)) {
+        adding.dropped = adding.provider.take();
+    }
+}
+
+/// Whether `provider` can show `kind`: no kinds of its own means every kind.
+fn shows(provider: &PreviewProvider, kind: &str) -> bool {
+    provider.kinds.is_empty() || provider.kinds.iter().any(|own| own == kind)
+}
+
+/// The id of a kind's group on the page, which "Go to {type}" scrolls to.
+pub fn group_id(kind: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("file-previews-group-{kind}"))
 }
 
 /// ↑ or ↓ (`up`) at `id` of `kind`: one place, never across the line between own renderers and servers ([`moves`]).
@@ -390,7 +441,18 @@ pub fn first_provider(providers: &[PreviewProvider]) -> Option<&PreviewProvider>
 /// What is wrong with `typed` as a new kind, or `None`: not written as a kind (`*` is no new one), listed already, or
 /// no room for another ([`MAX_KINDS`]).
 pub fn kind_problem(typed: &str, previews: &Previews) -> Option<String> {
-    let Some(kind) = normalized(&as_kind(typed)).filter(|kind| kind != ANY) else {
+    let written = as_kind(typed);
+    let Some(kind) = normalized(&written).filter(|kind| kind != ANY) else {
+        // An empty field and a wrong extension each say what to write (K1 and K4 of the designer's texts, #1054).
+        if written.is_empty() {
+            return Some(tr("Enter a file type, such as image/heic or .heic.").to_string());
+        }
+        if written.starts_with('.') {
+            return Some(trf(
+                "“{input}” is not a valid extension. Extensions have at most 16 characters, only a–z and 0–9, such as .heic.",
+                &[("input", &typed.trim())],
+            ));
+        }
         return Some(tr("Write a media type such as image/heic, or an extension such as .heic.").to_string());
     };
     if previews.kind(&kind).is_some() {
@@ -410,6 +472,45 @@ pub fn as_kind(typed: &str) -> String {
         true => text.to_owned(),
         false => format!(".{text}"),
     }
+}
+
+/// The kind the dialog would enter as the person reads it, when the list's way of writing it differs from what is
+/// typed (blanks, capitals, the dot of an extension, parameters after `;`) and it can be entered: the live hint
+/// "Will be added as {type}" (the designer's texts for issue #1054). `None` while it is written as entered already,
+/// and while the field has something wrong.
+pub fn will_be(typed: &str, previews: &Previews) -> Option<String> {
+    let kind = new_kind(typed, previews)?;
+    (kind != typed).then_some(kind)
+}
+
+/// The kind typed when it can be entered: written right, not `*`, not listed yet, and room for it.
+fn new_kind(typed: &str, previews: &Previews) -> Option<String> {
+    kind_problem(typed, previews).is_none().then(|| normalized(&as_kind(typed))).flatten()
+}
+
+/// A kind of the list that people may take for `kind` (the same word, or an extension that is the media type's
+/// subtype: `.heic` and `image/heic`), so the dialog says the new one stands apart from it (decision 6 of the
+/// plan of issue #1054). `None` when the list holds none.
+pub fn related<'a>(kind: &str, previews: &'a Previews) -> Option<&'a str> {
+    let subtype = |kind: &str| kind.split_once('/').map(|(_, sub)| sub.to_owned());
+    let extension = |kind: &str| kind.strip_prefix('.').map(str::to_owned);
+    let akin = |listed: &str| {
+        let word = kind_word(kind).is_some_and(|word| kind_word(listed) == Some(word));
+        let pair = (subtype(kind).is_some() && subtype(kind) == extension(listed))
+            || (extension(kind).is_some() && extension(kind) == subtype(listed));
+        word || pair
+    };
+    previews
+        .kinds()
+        .iter()
+        .map(|entry| entry.kind.as_str())
+        .filter(|listed| *listed != ANY && *listed != kind)
+        .find(|listed| akin(listed))
+}
+
+/// The kind of the list the typed one is, when it is listed already: "Go to {type}" leads there.
+fn listed_as(typed: &str, previews: &Previews) -> Option<String> {
+    normalized(&as_kind(typed)).filter(|kind| kind != ANY && previews.kind(kind).is_some())
 }
 
 /// "At most 10 providers for one file type. …": a kind's list is full.
@@ -566,6 +667,14 @@ pub fn summary(previews: &Previews) -> String {
     }
 }
 
+/// How wide [`header_action`] is in `class`: "Add file type…" with its icon, an icon button in a narrow window.
+pub fn header_action_width(class: SizeClass) -> f32 {
+    match class {
+        SizeClass::Wide | SizeClass::Medium => widgets::text_button_width(true, tr("Add file type…")),
+        _ => size::control_sm(),
+    }
+}
+
 /// "Add file type…" in the header: a secondary button with its word, an icon in a narrow window. Off until the list
 /// is read, since the dialog checks against it.
 pub fn header_action<'a>(data: &Data, class: SizeClass) -> Element<'a, super::Message> {
@@ -715,16 +824,19 @@ fn kind_word(kind: &str) -> Option<&'static str> {
 /// in `text_3`, so the eye reads the word first (the designer's review of #791, round 2). A kind without a word, and
 /// `*`, stand alone as a group title does.
 fn kind_head<'a>(kind: &str, buttons: Vec<Element<'a, super::Message>>) -> Element<'a, super::Message> {
-    let Some(word) = kind_word(kind).filter(|_| kind != ANY) else {
-        return widgets::group_title(kind_title(kind), buttons);
+    let title: Element<'a, super::Message> = match kind_word(kind).filter(|_| kind != ANY) {
+        Some(word) => row![
+            typo::text(typo::caption(), tr(word)).style(theme::text),
+            typo::text(typo::caption(), format!("· {kind}")).style(theme::text_3),
+        ]
+        .spacing(space::xs())
+        .align_y(iced::Alignment::Center)
+        .width(Fill)
+        .into(),
+        // A kind without a word, and `*`, read in the text colour as well: every group of the page names a file type,
+        // so none of their titles is paler than the others (the designer's round 3, issue #1054).
+        None => typo::text(typo::caption(), kind_title(kind)).style(theme::text).width(Fill).into(),
     };
-    let title = row![
-        typo::text(typo::caption(), tr(word)).style(theme::text),
-        typo::text(typo::caption(), format!("· {kind}")).style(theme::text_3),
-    ]
-    .spacing(space::xs())
-    .align_y(iced::Alignment::Center)
-    .width(Fill);
     row![title].extend(buttons).spacing(space::s()).align_y(iced::Alignment::Center).into()
 }
 
@@ -739,10 +851,17 @@ fn kind_group<'a>(
     let busy = state.busy;
     let remove = (entry.kind != ANY).then(|| {
         let press = (!busy).then(|| msg(Message::RemoveKind(entry.kind.clone())));
+        // Its word or glyph ends where the group's card does (issue #1054).
         match words {
             // The whole group goes, not one of its rows: the word says so (the designer's review of #791).
-            true => widgets::text_button(None, tr("Remove file type"), style::button::ghost, press),
-            false => widgets::icon_button(Icon::X, tr("Remove file type"), press),
+            true => widgets::flush_end(
+                widgets::text_button(None, tr("Remove file type"), style::button::ghost, press),
+                widgets::text_inset(),
+            ),
+            false => widgets::flush_end(
+                widgets::icon_button(Icon::X, tr("Remove file type"), press),
+                widgets::icon_inset(Icon::X),
+            ),
         }
     });
     let head = kind_head(&entry.kind, remove.into_iter().collect());
@@ -779,7 +898,8 @@ fn kind_group<'a>(
     // The rule stands above the page ([`intro`]); the foot of `*` says only what `*` itself holds.
     let footer = (entry.kind == ANY)
         .then(|| tr("These providers draw every file type without an entry of its own.").to_string());
-    widgets::group_with(Some(head), rows, footer)
+    // The id lets "Go to {type}" of the dialog scroll here (issue #1054).
+    container(widgets::group_with(Some(head), rows, footer)).id(group_id(&entry.kind)).into()
 }
 
 /// One provider of a kind: its mark, its name, what it is (or why it is skipped), ↑, ↓ and "Remove". ↑ and ↓ are off
@@ -797,9 +917,9 @@ fn provider_row<'a>(
     let id = &provider.id;
     let press = |on: bool, message: Message| (on && !busy).then(|| msg(message));
     let remove = press(true, Message::Remove(kind.clone(), id.clone()));
-    let remove = match words {
-        true => widgets::text_button(None, tr("Remove"), style::button::ghost, remove),
-        false => widgets::icon_button(Icon::X, tr("Remove"), remove),
+    let (remove, inset) = match words {
+        true => (widgets::text_button(None, tr("Remove"), style::button::ghost, remove), widgets::text_inset()),
+        false => (widgets::icon_button(Icon::X, tr("Remove"), remove), widgets::icon_inset(Icon::X)),
     };
     let buttons = row![
         widgets::icon_button(Icon::ChevronUp, tr("Move up"), press(up, Message::Up(kind.clone(), id.clone()))),
@@ -808,6 +928,8 @@ fn provider_row<'a>(
     ]
     .spacing(space::xs())
     .align_y(iced::Alignment::Center);
+    // The last button's word or glyph ends at the row's text edge, where the name starts at the other (issue #1054).
+    let buttons = widgets::flush_end(buttons, inset);
     // The dot is for a provider that is gone; switched off is a decision, not a fault, so it carries `power-off`
     // without one (the designer's round 3, freed by Sven on 2026-12-12).
     let mark = mark_cell(Some((provider_icon(provider), provider.missing && !provider.off)));
@@ -832,7 +954,8 @@ fn removed_kind_group<'a>(kind: &str, at: usize, busy: bool) -> Element<'a, supe
 /// "Undo" of the removed thing at `at`; off while a change runs.
 fn undo_button<'a>(at: usize, busy: bool) -> Element<'a, super::Message> {
     let press = (!busy).then(|| msg(Message::Undo(at)));
-    widgets::text_button(Some(Icon::History), tr("Undo"), style::button::ghost, press)
+    let undo = widgets::text_button(Some(Icon::History), tr("Undo"), style::button::ghost, press);
+    widgets::flush_end(undo, widgets::text_inset())
 }
 
 /// "Add provider…" of a kind, which opens the dropdown of [`addable`] providers under it; off with nothing left to add
@@ -840,19 +963,35 @@ fn undo_button<'a>(at: usize, busy: bool) -> Element<'a, super::Message> {
 fn add_row<'a>(state: &'a State, data: &'a Data, entry: &'a PreviewKind) -> Element<'a, super::Message> {
     let plus = mark_cell(Some((Icon::Plus, false)));
     if state.adding.as_deref() == Some(entry.kind.as_str()) {
-        return setting_row(
-            Some(plus),
-            tr("Add provider…"),
-            None,
-            widgets::busy_button(tr("Adding…"), style::button::ghost),
-        );
+        let busy = widgets::flush_end(widgets::busy_button(tr("Adding…"), style::button::ghost), widgets::text_inset());
+        return setting_row(Some(plus), tr("Add provider…"), None, busy);
     }
     let free = addable(data.previews.providers(), entry);
     let detail = free.is_empty().then(|| tr("Every provider that can draw this type now is listed.").to_string());
     let key = Menu::Add(entry.kind.clone());
     let press = (!free.is_empty() && !state.busy).then(|| msg(Message::Menus(DropdownEvent::Toggle(key.clone()))));
     let row = setting_row(Some(plus), tr("Add provider…"), detail, Space::new());
-    widgets::anchored(&state.menus.anchor(&key), pressable(row, press))
+    let row = widgets::anchored(&state.menus.anchor(&key), pressable(row, press));
+    match state.marked.as_deref() == Some(entry.kind.as_str()) {
+        true => focus_ring(row),
+        false => row,
+    }
+}
+
+/// `row` with the 2-px focus ring laid over it, so the row keeps its size: where "Go to {type}" sent the focus
+/// (issue #1054).
+fn focus_ring<'a>(row: Element<'a, super::Message>) -> Element<'a, super::Message> {
+    // 1 px inside the row with a small radius, so it reads as the row's focus, not as a frame of the group (the
+    // design review of #1054).
+    let ring = container(Space::new()).width(Fill).height(Fill).style(|t: &Theme| container::Style {
+        border: iced::Border {
+            color: palette(t).focus_ring,
+            width: style::FOCUS_RING_WIDTH,
+            radius: torro_gui::theme::radius::sm().into(),
+        },
+        ..container::Style::default()
+    });
+    stack![row, container(ring).padding(torro_gui::theme::size::HAIRLINE)].into()
 }
 
 /// The name a person reads: the core's, or for a server no longer installed the catalog's name of its id when the
@@ -977,32 +1116,177 @@ fn dropdown<'a>(state: &'a State, data: &'a Data, key: &'a Menu) -> Element<'a, 
 /// "Add file type": the kind with what it may be, the provider to enter first, and "Add". The field says what is
 /// wrong only after the first "Add"; what the core refused shows in the foot.
 fn add_dialog<'a>(state: &'a State, adding: &'a Adding, data: &'a Data) -> Element<'a, super::Message> {
-    let problem = adding.tried.then(|| kind_problem(&adding.kind, &data.previews)).flatten();
+    let previews = &data.previews;
+    let problem = problem_now(adding, previews);
     let input = field("image/heic", &adding.kind)
         .id(KIND_FIELD)
         .on_input(|text| msg(Message::KindText(text)))
         .on_submit(msg(Message::SubmitAdd));
-    let input = column![input].push(problem.map(error_text)).spacing(space::xs());
+    // "Go to {type}" stands right under "listed already" (the designer's texts for issue #1054).
+    let go_to = problem.is_some().then(|| listed_as(&adding.kind, previews)).flatten().map(go_to_button);
+    let mut input = column![input].push(problem.map(error_text)).push(go_to).spacing(space::xs());
+    // While typing: what the list will hold, when it differs from what is typed, and a kind people may take for it.
+    if let Some(kind) = will_be(&adding.kind, previews) {
+        input = input.push(live_hint(&kind));
+    }
+    if let Some((existing, new)) =
+        new_kind(&adding.kind, previews).and_then(|new| related(&new, previews).map(|existing| (existing, new)))
+    {
+        let said = trf(
+            "{existing} is already in the list. {new} will be added as a separate file type.",
+            &[("existing", &existing), ("new", &new)],
+        );
+        input = input.push(info_line(said));
+    }
     let hint = tr("A media type such as image/heic, or an extension such as .heic.").to_string();
     let kind = dialog_field(tr("File type"), Some(hint), input.into());
-    let picked = chosen(adding, &data.previews)
-        .and_then(|id| data.previews.providers().iter().find(|provider| provider.id == id))
+    let picked = chosen(adding, previews)
+        .and_then(|id| previews.providers().iter().find(|provider| provider.id == id))
         .map(|provider| provider_name(data, provider));
     let choose =
         choose_button(state, picked.clone().unwrap_or_else(|| tr("Choose a provider").to_string()), picked.is_none());
-    let missing = (adding.tried && picked.is_none()).then(|| tr("Choose a provider to add it with.").to_string());
-    let choose = column![choose].push(missing.map(error_text)).spacing(space::xs());
+    let dropped = picked.is_none().then(|| dropped_line(adding, data)).flatten();
+    // While the kind is wrong (or listed already), that is the one thing to fix: the provider waits (the design
+    // review of #1054).
+    let missing = (adding.tried && picked.is_none() && dropped.is_none() && problem_now(adding, previews).is_none())
+        .then(|| tr("Choose a provider to add it with.").to_string());
+    let choose = column![choose].push(dropped.map(quiet)).push(missing.map(error_text)).spacing(space::xs());
     let provider = dialog_field(tr("Provider"), None, choose.into());
     // The dialog is a frame already: the two fields stand in it without a second one around them.
     let body: Element<'a, super::Message> = column![kind, provider].spacing(space::m()).into();
-    let primary = match adding.busy {
-        true => widgets::busy_button(tr("Adding…"), style::button::primary),
-        false => widgets::text_button(None, tr("Add"), style::button::primary, Some(msg(Message::SubmitAdd))),
-    };
     let wrong = adding.problem.clone().map(said);
-    let foot = dialog_foot(wrong, None, (tr("Cancel"), msg(Message::CloseAdd)), Some(primary));
+    let foot = add_foot(wrong, status(adding, data), adding.busy);
     let head = dialog_head(tr("Add file type").to_string(), None, None, msg(Message::CloseAdd));
     dialog(torro_gui::dialog::frame(head, body, foot, space::xl()), size::form_max(), msg(Message::CloseAdd))
+}
+
+/// What is wrong with the kind typed, once "Add" was pressed.
+fn problem_now(adding: &Adding, previews: &Previews) -> Option<String> {
+    adding.tried.then(|| kind_problem(&adding.kind, previews)).flatten()
+}
+
+/// "Will be added as **{type}**": the sentence in `meta`/`text_2`, the kind in the text colour at weight 500 (the
+/// designer's texts for issue #1054). Never red: nothing is wrong. Split at the place holder, so a language that puts
+/// the kind in the middle keeps both halves.
+fn live_hint<'a>(kind: &str) -> Element<'a, super::Message> {
+    let sentence = tr("Will be added as {type}");
+    let (before, after) = sentence.split_once("{type}").unwrap_or((sentence, ""));
+    let part = |words: &str| typo::text(typo::meta(), words.trim().to_string()).style(theme::text_2);
+    let kind = typo::text(typo::meta(), kind.to_string())
+        .font(typo::body_strong().font)
+        .style(theme::text)
+        .wrapping(Wrapping::WordOrGlyph);
+    let mut line = row![].spacing(space::xs()).align_y(Alignment::Center);
+    if !before.trim().is_empty() {
+        line = line.push(part(before));
+    }
+    line = line.push(kind);
+    if !after.trim().is_empty() {
+        line = line.push(part(after));
+    }
+    line.into()
+}
+
+/// A quiet line with the `info` icon: something to know, not something wrong.
+fn info_line<'a>(said: String) -> Element<'a, super::Message> {
+    let icon =
+        icon::icon(Icon::Info, icon::SIZE_SM).style(|t: &Theme, _| svg::Style { color: Some(palette(t).text_3) });
+    let icon = container(icon).height(typo::line_height(typo::meta())).align_y(Vertical::Center);
+    row![icon, quiet(said)].spacing(space::xs()).align_y(Alignment::Start).into()
+}
+
+/// A sentence in `meta`/`text_2` that wraps.
+fn quiet<'a>(said: String) -> Element<'a, super::Message> {
+    typo::text(typo::meta(), said).style(theme::text_2).wrapping(Wrapping::WordOrGlyph).width(Fill).into()
+}
+
+/// "Go to {type}": small and secondary, with `arrow-down-to-line`; `kind` as the list writes it. A long media type is
+/// cut with "…" to the dialog's room, the whole as tooltip (the review of #1063).
+fn go_to_button<'a>(kind: String) -> Element<'a, super::Message> {
+    let label = trf("Go to {type}", &[("type", &kind)]);
+    let fit = responsive(move |room| {
+        let words = go_to_label(&label, room.width);
+        let cut = words != label;
+        let button = widgets::text_button(
+            Some(Icon::ArrowDownToLine),
+            words,
+            style::button::secondary,
+            Some(msg(Message::GoTo(kind.clone()))),
+        );
+        if cut { widgets::with_tooltip(button, label.clone()) } else { button }
+    })
+    .height(iced::Length::Shrink);
+    // Smaller than the dialog's own buttons: it leads away, it does not finish the dialog.
+    container(fit).max_height(size::control_sm() - space::s()).into()
+}
+
+/// `label` of [`go_to_button`], cut with "…" so the button is at most `room` wide.
+fn go_to_label(label: &str, room: f32) -> String {
+    typo::ellipsize(label, typo::caption(), (room - widgets::text_button_width(true, "")).max(0.0))
+}
+
+/// K3: "{name} cannot show {type}. Choose another provider." while the choice is empty because the kind typed since
+/// is one the provider chosen before cannot show.
+fn dropped_line(adding: &Adding, data: &Data) -> Option<String> {
+    let id = adding.dropped.as_ref()?;
+    let provider = data.previews.providers().iter().find(|provider| provider.id == *id)?;
+    let kind = normalized(&as_kind(&adding.kind)).filter(|kind| kind != ANY && !shows(provider, kind))?;
+    Some(trf(
+        "{name} cannot show {type}. Choose another provider.",
+        &[("name", &provider_name(data, provider)), ("type", &kind)],
+    ))
+}
+
+/// K2: where the dialog stands, as a sentence at the left of its foot. `None` while the field has something wrong,
+/// which the field says itself, and while the line under the choice says why it is empty (K3).
+fn status(adding: &Adding, data: &Data) -> Option<String> {
+    if dropped_line(adding, data).is_some() {
+        return None;
+    }
+    if adding.kind.trim().is_empty() {
+        return Some(tr("Enter a file type first.").to_string());
+    }
+    let kind = new_kind(&adding.kind, &data.previews)?;
+    let provider = chosen(adding, &data.previews)
+        .and_then(|id| data.previews.providers().iter().find(|provider| provider.id == id))
+        .map(|provider| provider_name(data, provider));
+    Some(match provider {
+        None => tr("Choose a provider first.").to_string(),
+        Some(provider) => trf("{type} will be added with {provider}.", &[("type", &kind), ("provider", &provider)]),
+    })
+}
+
+/// The dialog's foot: why the core refused, then the sentence of where it stands on the left and "Cancel" and "Add"
+/// on the right (K2 of the designer's texts for issue #1054). In a dialog too narrow for the sentence on one line
+/// beside the buttons it stands above them, so it never breaks into a column of short lines (the design review).
+fn add_foot<'a>(
+    wrong: Option<Element<'a, super::Message>>,
+    status: Option<String>,
+    busy: bool,
+) -> Element<'a, super::Message> {
+    // "Adding…" carries the spinning icon ([`widgets::busy_button`]); the gap between the two buttons is one `s`.
+    let buttons_width = widgets::text_button_width(false, tr("Cancel"))
+        + widgets::text_button_width(false, tr("Add")).max(widgets::text_button_width(true, tr("Adding…")))
+        + space::s();
+    let line = responsive(move |room| {
+        let cancel = widgets::text_button(None, tr("Cancel"), style::button::secondary, Some(msg(Message::CloseAdd)));
+        let primary = match busy {
+            true => widgets::busy_button(tr("Adding…"), style::button::primary),
+            false => widgets::text_button(None, tr("Add"), style::button::primary, Some(msg(Message::SubmitAdd))),
+        };
+        let buttons = row![cancel, primary].spacing(space::s()).align_y(Alignment::Center);
+        let Some(said) = status.clone() else {
+            return row![Space::new().width(Fill), buttons].align_y(Alignment::Center).into();
+        };
+        let beside = typo::text_width(&said, typo::meta()) + space::s() + buttons_width <= room.width;
+        let sentence = typo::text(typo::meta(), said).style(theme::text_2).wrapping(Wrapping::WordOrGlyph);
+        match beside {
+            true => row![sentence.width(Fill), buttons].spacing(space::s()).align_y(Alignment::Center).into(),
+            false => column![sentence.width(Fill), row![Space::new().width(Fill), buttons]].spacing(space::s()).into(),
+        }
+    })
+    .height(iced::Length::Shrink);
+    column![].push(wrong).push(line).spacing(space::s()).into()
 }
 
 /// A field of the dialog: its name, what it takes, and the control. Like `super::form_field`, but without its own
@@ -1356,7 +1640,7 @@ mod tests {
         let data = data();
         assert_eq!(kind_problem("Image/HEIC", &data.previews), None);
         assert_eq!(
-            kind_problem("not a kind", &data.previews).as_deref(),
+            kind_problem("image/not a kind", &data.previews).as_deref(),
             Some(tr("Write a media type such as image/heic, or an extension such as .heic."))
         );
         // "heic" is read as the extension ".heic" ([`as_kind`]), which this list holds already.
@@ -1396,6 +1680,138 @@ mod tests {
         assert_eq!(request, put("image/heic", "ext:artcraft", None));
         let _ = answered(&mut state, sent, &ok());
         assert!(state.dialog.is_none(), "added: the dialog closes");
+    }
+
+    /// A long media type is cut so "Go to {type}" stays inside a narrow dialog; a short one stands whole.
+    #[test]
+    fn go_to_a_long_type_stays_inside_the_dialog() {
+        let _switching = super::super::super::tests::switching();
+        let long = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let label = trf("Go to {type}", &[("type", &long)]);
+        for room in [300.0, 400.0] {
+            let cut = go_to_label(&label, room);
+            assert!(cut != label && widgets::text_button_width(true, &cut) <= room, "{room}: {cut}");
+        }
+        let short = trf("Go to {type}", &[("type", &".acproj")]);
+        assert_eq!(go_to_label(&short, 300.0), short);
+    }
+
+    /// K1 and K4 of the designer's texts for #1054: an empty field and a wrong extension each say what to write.
+    #[test]
+    fn an_empty_field_and_a_wrong_extension_say_what_to_write() {
+        let data = data();
+        assert_eq!(
+            kind_problem("  ", &data.previews).as_deref(),
+            Some(tr("Enter a file type, such as image/heic or .heic."))
+        );
+        let long = ".abcdefghijklmnopq";
+        let said = trf(
+            "“{input}” is not a valid extension. Extensions have at most 16 characters, only a–z and 0–9, such as .heic.",
+            &[("input", &long)],
+        );
+        assert_eq!(kind_problem(long, &data.previews), Some(said));
+        // 16 after the dot is what the sentence allows, so the dialog takes it.
+        assert_eq!(kind_problem(".abcdefghijklmnop", &data.previews), None, "16 after the dot");
+        // Without its dot the person's own words stand in the sentence, not the dot the dialog adds.
+        let said = trf(
+            "“{input}” is not a valid extension. Extensions have at most 16 characters, only a–z and 0–9, such as .heic.",
+            &[("input", &"he ic")],
+        );
+        assert_eq!(kind_problem(" he ic ", &data.previews), Some(said));
+    }
+
+    /// The live hint of #1054: only when the list writes the kind otherwise than typed, and only for a kind that can
+    /// be entered; a kind people may take for it is named below.
+    #[test]
+    fn the_live_hint_shows_only_what_the_list_writes_otherwise() {
+        let data = data();
+        let previews = &data.previews;
+        assert_eq!(will_be("Image/HEIC", previews).as_deref(), Some("image/heic"));
+        assert_eq!(will_be("tiff", previews).as_deref(), Some(".tiff"), "the dot is added");
+        assert_eq!(will_be(" image/tiff ", previews).as_deref(), Some("image/tiff"), "blanks go");
+        assert_eq!(will_be("image/tiff; q=1", previews).as_deref(), Some("image/tiff"), "parameters go");
+        assert_eq!(will_be("image/tiff", previews), None, "written as the list writes it");
+        assert_eq!(will_be("HEIC", previews), None, "listed already: the field says so instead");
+        assert_eq!(will_be("", previews), None);
+        // `.heic` is listed: `image/heic` is its media type, and both read "HEIC image".
+        assert_eq!(related("image/heic", previews), Some(".heic"));
+        // `image/png` is listed; `.png` shares its subtype and its word.
+        assert_eq!(related(".png", previews), Some("image/png"));
+        assert_eq!(related("image/tiff", previews), None);
+        assert_eq!(related(".acproj", previews), None, "a listed kind is not related to itself");
+    }
+
+    /// "Go to {type}" of #1054: closes the dialog, scrolls to the group and marks its "Add provider…" until the page
+    /// is used again.
+    #[test]
+    fn go_to_closes_the_dialog_and_marks_the_group() {
+        let data = data();
+        let mut state = State::default();
+        let _ = update(&mut state, Message::OpenAdd, &data);
+        let _ = update(&mut state, Message::KindText("ACPROJ".into()), &data);
+        let _ = update(&mut state, Message::SubmitAdd, &data);
+        let adding = state.dialog.as_ref().expect("open");
+        assert_eq!(listed_as(&adding.kind, &data.previews).as_deref(), Some(".acproj"), "as the list writes it");
+        let _ = overlay(&state, &data).expect("the dialog with its button");
+        match update(&mut state, Message::GoTo(".acproj".into()), &data) {
+            Action::ScrollTo(id) => assert_eq!(id, group_id(".acproj")),
+            other => panic!("no jump: {other:?}"),
+        }
+        assert!(state.dialog.is_none(), "the dialog closes");
+        assert_eq!(state.marked.as_deref(), Some(".acproj"));
+        let _ = page(&state, &data, true);
+        let _ = update(&mut state, Message::Menus(DropdownEvent::Close), &data);
+        assert_eq!(state.marked, None, "the next action of the page takes the ring away");
+        assert!(matches!(update(&mut state, Message::GoTo(".tiff".into()), &data), Action::None), "not listed");
+    }
+
+    /// K3 of #1054: a provider that cannot show the kind typed since is dropped from the choice, and the line under
+    /// it names it until another is chosen.
+    #[test]
+    fn a_provider_that_cannot_show_the_new_kind_is_dropped() {
+        let data = data();
+        let mut state = State::default();
+        let _ = update(&mut state, Message::OpenAdd, &data);
+        let _ = update(&mut state, Message::KindText("image/webp".into()), &data);
+        let _ = update(&mut state, Message::Provider("core".into()), &data);
+        let _ = update(&mut state, Message::KindText("image/tif".into()), &data);
+        let adding = state.dialog.as_ref().expect("open");
+        assert_eq!((adding.provider.as_deref(), adding.dropped.as_deref()), (None, Some("core")));
+        let said =
+            trf("{name} cannot show {type}. Choose another provider.", &[("name", &"Torro"), ("type", &"image/tif")]);
+        assert_eq!(dropped_line(adding, &data), Some(said));
+        // A kind that is not written right yet drops nothing; one the provider can show keeps it.
+        let _ = update(&mut state, Message::Provider("core".into()), &data);
+        let _ = update(&mut state, Message::KindText("image/".into()), &data);
+        assert_eq!(state.dialog.as_ref().and_then(|adding| adding.provider.as_deref()), Some("core"));
+        let _ = update(&mut state, Message::KindText("image/webp".into()), &data);
+        assert_eq!(state.dialog.as_ref().and_then(|adding| adding.provider.as_deref()), Some("core"));
+        let _ = update(&mut state, Message::Provider("nextcloud".into()), &data);
+        let _ = update(&mut state, Message::KindText("image/tif".into()), &data);
+        assert_eq!(state.dialog.as_ref().and_then(|adding| adding.provider.as_deref()), Some("nextcloud"), "shows all");
+        // On the way from one kind Torro shows to another, a kind it cannot show drops it only for a moment.
+        let _ = update(&mut state, Message::Provider("core".into()), &data);
+        let _ = update(&mut state, Message::KindText("image/webp".into()), &data);
+        let _ = update(&mut state, Message::KindText("image/web".into()), &data);
+        assert_eq!(state.dialog.as_ref().and_then(|adding| adding.provider.as_deref()), None);
+        let _ = update(&mut state, Message::KindText("image/jpeg".into()), &data);
+        let adding = state.dialog.as_ref().expect("open");
+        assert_eq!((adding.provider.as_deref(), adding.dropped.as_deref()), (Some("core"), None), "it comes back");
+    }
+
+    /// K2 of #1054: the foot says where the dialog stands.
+    #[test]
+    fn the_foot_says_where_the_dialog_stands() {
+        let data = data();
+        let mut adding = Adding::default();
+        assert_eq!(status(&adding, &data).as_deref(), Some(tr("Enter a file type first.")));
+        adding.kind = "image/tiff".into();
+        assert_eq!(status(&adding, &data).as_deref(), Some(tr("Choose a provider first.")));
+        adding.provider = Some("nextcloud".into());
+        let said = trf("{type} will be added with {provider}.", &[("type", &"image/tiff"), ("provider", &"Nextcloud")]);
+        assert_eq!(status(&adding, &data), Some(said));
+        adding.kind = ".acproj".into();
+        assert_eq!(status(&adding, &data), None, "the field says what is wrong itself");
     }
 
     #[test]

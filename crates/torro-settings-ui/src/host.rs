@@ -99,6 +99,7 @@ use torro_core::AppId;
 use torro_core::i18n::tr;
 use torro_gui::icon::{self, Icon};
 use torro_gui::layout::{self, SizeClass};
+use torro_gui::page_head::{Head, PageHead};
 use torro_gui::split::{self, Split, SplitEvent};
 use torro_gui::theme::{palette, size, space};
 use torro_gui::ui_state;
@@ -235,6 +236,9 @@ pub fn form(class: SizeClass) -> Form {
     }
 }
 
+/// The room a page's button takes whose width nobody gave ([`Page::actions_width`]): a longer word with its icon.
+const ACTION_ROOM: f32 = 160.0;
+
 /// The open section's page, as the app builds it from the section module's `view` (and its
 /// optional `header`).
 pub struct Page<'a, M> {
@@ -251,6 +255,9 @@ pub struct Page<'a, M> {
     pub siblings: Vec<(Icon, String, Option<M>)>,
     /// The page's buttons at the right of the header bar, left to right; at most one primary.
     pub actions: Vec<Element<'a, M>>,
+    /// How wide those buttons are together ([`Page::actions_width`]), so the header knows whether the page's name fits
+    /// beside them; `None` takes [`ACTION_ROOM`] for each.
+    pub actions_width: Option<f32>,
     /// The bar that saves a page that does not save itself (`torro_gui::widgets::save_bar`), only
     /// while something is changed; it floats over the bottom of the page.
     pub save_bar: Option<Element<'a, M>>,
@@ -267,6 +274,7 @@ impl<'a, M> Page<'a, M> {
             sub_page: None,
             siblings: Vec::new(),
             actions: Vec::new(),
+            actions_width: None,
             save_bar: None,
             max_width: None,
         }
@@ -283,6 +291,7 @@ impl<'a, M> Page<'a, M> {
             sub_page: self.sub_page.map(|(name, back)| (name, into(back))),
             siblings: self.siblings.into_iter().map(|(mark, name, open)| (mark, name, open.map(into))).collect(),
             actions: self.actions.into_iter().map(|action| action.map(into)).collect(),
+            actions_width: self.actions_width,
             save_bar: self.save_bar.map(|bar| bar.map(into)),
             max_width: self.max_width,
         }
@@ -313,6 +322,13 @@ impl<'a, M> Page<'a, M> {
         self
     }
 
+    /// How wide the [`Page::actions`] are together, without the gaps: `widgets::text_button_width` for a button with
+    /// its word, `size::control_sm()` for an icon.
+    pub fn actions_width(mut self, width: f32) -> Self {
+        self.actions_width = Some(width);
+        self
+    }
+
     /// The save bar over the bottom of the page (task DS.5): for a page that does not save itself,
     /// and only while something is changed. The page scrolls far enough to come out from under it.
     pub fn save_bar(mut self, bar: impl Into<Element<'a, M>>) -> Self {
@@ -325,8 +341,9 @@ impl<'a, M> Page<'a, M> {
 pub struct Frame<'a, M> {
     /// The head of the content area: the arrow, the path, the page's buttons – one row of controls
     /// for the window's top row (`torro_gui::shell::Shell::top_row`, issue #459), which pads it and
-    /// draws the line below; the head has no bar of its own.
-    pub header: Element<'a, M>,
+    /// draws the line below; the head has no bar of its own. In medium and narrow windows the shell lays it out for its
+    /// row, so it follows the window's zoom at once (`torro_gui::page_head`).
+    pub header: Head<'a, M>,
     /// The content area: the section list and the page, as [`Form`] says.
     pub body: Element<'a, M>,
     /// The section menu of the medium form while it is open; pass it to
@@ -1396,7 +1413,8 @@ impl Host {
                 },
             },
         };
-        let Page { body, sub_page, siblings, actions, save_bar, max_width } = page;
+        let Page { body, sub_page, siblings, actions, actions_width, save_bar, max_width } = page;
+        let buttons = (actions_width.unwrap_or(actions.len() as f32 * ACTION_ROOM), actions);
         // What is open below the section, as the list and the menu show it under the section: the
         // page and those beside it (issue #475), else the open page alone; and the way back up.
         let children = match &sub_page {
@@ -1408,7 +1426,7 @@ impl Host {
         // The section's name opens the menu in every form but the list (issue #473; in the narrow form
         // on the section's own page too since issue #554), so the section's navigation stays at hand.
         let menu_form = form == Form::Menu || (form == Form::Steps && !on_list);
-        let header = self.header(form, on_list, sub_page, actions, &anchor, wrap);
+        let header = self.header(form, on_list, sub_page, buttons, content, &anchor, wrap);
         let body = match (form, on_list) {
             (Form::Steps, true) => self.page_area(class, self.list_rows(false, &[], None, wrap), None, None),
             (Form::Steps | Form::Menu, _) => self.page_area(class, body, save_bar, max_width),
@@ -1490,16 +1508,19 @@ impl Host {
         }
     }
 
-    /// The header bar: the arrow back, the path, the page's buttons.
+    /// The header bar: the arrow back, the path, the page's buttons (`(width, buttons)`); `content` is how wide the
+    /// content area is.
+    #[allow(clippy::too_many_arguments, reason = "the page's parts and the frame they stand in")]
     fn header<'a, M: Clone + 'a>(
         &'a self,
         form: Form,
         on_list: bool,
         sub_page: Option<(String, M)>,
-        actions: Vec<Element<'a, M>>,
+        (actions_width, actions): (f32, Vec<Element<'a, M>>),
+        content: f32,
         anchor: &Anchor,
         wrap: fn(Message) -> M,
-    ) -> Element<'a, M> {
+    ) -> Head<'a, M> {
         let section = self.current();
         // One arrow, one step back: up from a page below the section, in the narrow form back to
         // the list of sections, and from the section itself out of the settings.
@@ -1508,39 +1529,44 @@ impl Host {
             (None, Form::Steps, false) => (tr("Back"), wrap(Message::List)),
             _ => (tr("Close settings"), wrap(Message::Back)),
         };
-        let leading = vec![widgets::icon_button(Icon::ChevronLeft, label, Some(back))];
-        let menu = || wrap(Message::Menu);
-        let title: Element<'a, M> = match (form, on_list) {
+        let menu = wrap(Message::Menu);
+        let page = |name: String, back, actions| PageHead {
+            back: Some(back),
+            anchor: anchor.clone(),
+            menu: menu.clone(),
+            section: (section.icon, section.name().to_string()),
+            parent: None,
+            name,
+            actions,
+            actions_width,
+            content,
+        };
+        let arrow = |back: (&'static str, M)| [widgets::icon_button(Icon::ChevronLeft, back.0, Some(back.1))];
+        let back = (label, back);
+        match (form, on_list, sub_page) {
             // Narrow: the path has no room; the name of what is open is enough. It opens the section's
             // menu, as in the medium form, on a page below the section (issue #473) and on the
             // section's own page (issue #554): "‹ [Reminders ▾]"; the arrow still leads to the list.
-            (Form::Steps, true) => shell::header_title(Some(shell::SETTINGS_ICON), tr("Settings"), None),
-            (Form::Steps, false) => {
-                let name = sub_page.map_or_else(|| section.name().to_string(), |(name, _)| name);
-                if actions.is_empty() {
-                    widgets::path_menu_here(anchor, Some(section.icon), name, menu())
-                } else {
-                    // Beside the page's own buttons a name has no room in a narrow header ("Sort
-                    // existing mail…" ran under the settings button, design review of #554): the
-                    // section's icon and the chevron, the name as tooltip.
-                    widgets::with_tooltip(widgets::menu_button(anchor, Some(section.icon), "", menu()), name)
-                }
+            // The top row leaves the app's title out there, as in the control centre (issue #1054).
+            (Form::Steps, true, _) => {
+                let title = shell::header_title(Some(shell::SETTINGS_ICON), tr("Settings"), None);
+                Head::untitled(shell::header_bar(arrow(back), title, actions))
             }
-            // Medium: the section's menu stays in front of the page below it (issue #473).
-            (Form::Menu, _) => match sub_page {
-                Some((name, _)) => row![
-                    widgets::path_menu_button(anchor, Some(section.icon), section.name(), menu()),
-                    chevron(),
-                    widgets::path_here(name),
-                ]
-                .spacing(space::xs())
-                .align_y(Alignment::Center)
-                .into(),
-                None => widgets::menu_button(anchor, Some(section.icon), section.name(), menu()),
-            },
-            (Form::List, _) => path(self.path_steps(sub_page.as_ref(), wrap)),
-        };
-        shell::header_bar(leading, title, actions)
+            (Form::Steps, false, sub_page) => {
+                let name = sub_page.map_or_else(|| section.name().to_string(), |(name, _)| name);
+                page(name, back, actions).into()
+            }
+            // Medium: the section's menu stays in front of the page below it (issue #473) while there is room.
+            (Form::Menu, _, Some((name, _))) => page(name, back, actions).into(),
+            (Form::Menu, _, None) => {
+                let title = widgets::menu_button(anchor, Some(section.icon), section.name(), menu);
+                shell::header_bar(arrow(back), title, actions).into()
+            }
+            (Form::List, _, sub_page) => {
+                let title = path(self.path_steps(sub_page.as_ref(), wrap));
+                shell::header_bar(arrow(back), title, actions).into()
+            }
+        }
     }
 
     /// The steps of the wide form's path (issue #264), each with where it leads: "Settings" to the
@@ -1987,8 +2013,7 @@ mod tests {
         let below = page().sub_page("Work", Message::Back);
         assert!(host.view(SizeClass::Narrow, below, |m| m).overlay.is_some(), "the menu over the page");
         assert!(host.view(SizeClass::Narrow, page(), |m| m).overlay.is_some(), "the menu on the section");
-        // Beside a page's own button the menu button keeps only its icon (review of #554), and
-        // still opens the menu.
+        // Beside a page's own button too, which moves under the title where both have no room (#1063).
         let busy =
             page().actions(vec![widgets::text_button(None, "Sort existing mail…", style::button::secondary, None)]);
         assert!(host.view(SizeClass::Narrow, busy, |m| m).overlay.is_some(), "the menu beside page actions");

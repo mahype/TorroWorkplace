@@ -120,8 +120,38 @@ aus einem Guss wirkt:
   irgendwohin führt, ist ein `widgets::path_step` (Text `TEXT_3`, Hover wie `ghost`, #264), der letzte
   (`widgets::path_here`) fett, ohne Klick, mit demselben Rand und bei Platzmangel mit „…“; ein Menüknopf im Pfad
   ist `widgets::path_menu_button` (`TEXT_2`). Auf einer **Unterseite** bleibt die Navigation des Bereichs in jeder Größe (#473): Breit in der Liste
-  (die Kinder unter dem Abschnitt, alle Geschwister wie alle Konten, #475), Mittel und Schmal als Menüknopf des
-  Abschnitts vor dem Namen („‹ [☁ Accounts ▾] › ein Konto“, schmal „‹ [☁ ein Konto ▾]“), nie nur der Pfeil.
+  (die Kinder unter dem Abschnitt, alle Geschwister wie alle Konten, #475), Mittel als Menüknopf des
+  Abschnitts vor dem Namen („‹ [☁ Accounts ▾] › ein Konto“), Schmal als Menüknopf mit dem Namen der Seite („‹ [ein
+  Konto ▾]“). Nur der Pfeil bleibt allein in Mittel, wenn der Seitenname den Platz des Menüknopfs braucht (unten).
+  Liegt die Seite in einem Reiter des Abschnitts, steht er als zweite Stufe dazwischen („MCP-Server › Eingebaut ›
+  Dateivorschauen“, #1054); beide Stufen führen zurück. **Der Seitenname gibt zuletzt nach und bricht nie im Wort um.**
+  Das regelt `page_head::PageHead`, das die Shell für ihre Zeile (Zoom, App-Name, Einstellungsknopf) auslegt; Kopfzeilen
+  der Steuerzentrale und der App-Einstellungen in Mittel und Schmal und die schmale Mitteilungszentrale (ohne Pfeil,
+  `back: None`) nutzen es, nie eine eigene Rechnung. Reihenfolge
+  in Mittel: Der Menüknopf des Abschnitts zeigt nur Symbol und ▾ (Name im Tooltip, nie ein Wortstumpf wie
+  „MCP-Ser…“), die mittlere Stufe entfällt, der Menüknopf entfällt, die obere Zeile lässt den App-Namen weg, die
+  Kopfknöpfe rutschen in eine zweite Zeile unter den Titel – rechtsbündig, links und rechts 16 Rand, in ihrer Form.
+  Erst danach bricht der Name zwischen zwei Wörtern auf höchstens zwei Zeilen um (`typo::two_lines`, Zeilenhöhe
+  `widgets::HEAD_LINE` 18: zwei Zeilen stehen mittig in der 40 hohen oberen Zeile, ohne dass sie wächst). Ist er auch
+  so nicht ganz zu sehen, rutscht der Einstellungsknopf ebenfalls nach unten. „…“ bleibt nur, wo selbst das nicht
+  reicht, mit dem ganzen Namen im Tooltip. Schmal zeigt nur die Seite, ohne Symbol des Abschnitts und ohne App-Namen;
+  die Kopfknöpfe rutschen, sobald der Name neben ihnen keine ganze Zeile hat. Ab 110 % Zoom ist die obere Zeile für
+  zwei Zeilen zu niedrig, der Name steht dann auf einer. Eine Seite der App-Einstellungen nennt die Breite ihrer
+  Kopfknöpfe mit `Page::actions_width`. Die Knöpfe der oberen Zeile sind 28 hoch wie der Einstellungsknopf, der Rand
+  rechts 16 wie links (schmal 8 und 8). Der Einstellungsknopf endet in schmalen Fenstern 16 vor dem Rand, auf einer
+  Kante mit den Karten der Seite (`shell::settings_end`), sonst so weit vom Rand wie von der Linie. Der **Paneelkopf** hält links denselben Rand; sein ✕ steht bündig wie ein
+  randloser Knopf am Zeilenende, nur schmal endet seine ganze Hover-Fläche 16 vor dem Fensterrand. Eine senkrechte
+  Linie zwischen zwei Teilen der Kopfzeile ist `shell::header_rule`, nie `rule::vertical`: Die Kopfzeile begrenzt ihren
+  Inhalt auf 28, eine schlichte Linie risse oben und unten ab.
+- **Randlose Knöpfe am Zeilenende** (#1054): Ein `ghost`- oder Icon-Knopf am Ende einer Zeile oder eines
+  Gruppenkopfs steht mit `widgets::flush_end` bündig: sein Wort (`widgets::text_inset()`) bzw. sein Symbol
+  (`widgets::icon_inset(symbol)`, beim ✕ samt der Luft zwischen Symbolkasten und Linie, `icon::inner_air`) endet
+  an der Textkante, an der die Zeile links beginnt – höchstens 1 px Abweichung; die Hover-Fläche ragt in den
+  Rand. Gerahmte Knöpfe (`secondary`, `primary`) bleiben, wo sie sind. Erst umgesetzt auf der Seite
+  Dateivorschauen und im Dialogkopf der MCP-Server; die übrigen Seiten folgen in einem eigenen Issue.
+- **Tooltips** halten zu jedem Fensterrand mindestens 8 Abstand, auch wenn sie breiter als ihr Knopf sind (#1054).
+  Das regelt `widgets::card_tooltip`, auf dem `with_tooltip` und alle anderen Tooltips aufbauen; nie
+  `iced::widget::tooltip` direkt.
 - **Mail-Ausnahme der oberen Zeile** (#564, angenommenes Zielbild): Die gesamte normale Kopffläche
   verwendet die aktive Seitenleistenfarbe samt Kontrastfarben (`TopRow::sidebar_surface`), auch in
   Mail-Einstellungen und Fokusansicht; keine fest dunkle Farbe. Die Suchfeld-Innenfläche bleibt als
@@ -840,7 +870,7 @@ mit `--shot-size` nur nach der Größe, z. B. `torroworkplace-setup-ai-dark-800x
 **Nachprüfung nach Korrekturen:** nur die korrigierten Zustände in den Größen und Erscheinungsbildern neu zeichnen,
 in denen der Befund lag, nicht den ganzen Satz.
 
-**Voller Lauf (Ausnahme, mit Anlass):** alle Zustände der Ansicht, alle sechs Größen (`shots.sh` ohne
+**Voller Lauf (Ausnahme, mit Anlass):** alle Zustände der Ansicht, alle acht Größen (`shots.sh` ohne
 `--shot-size`), hell und dunkel, alle drei Abstandsstufen. Nur vor einem Release (`release-check`), bei Änderungen,
 die jede Ansicht treffen (Theme, Tokens, Schrift, `torro_gui`-Bausteine, Fensteraufbau) oder auf ausdrücklichen
 Wunsch. Den Anlass im Bericht nennen.
@@ -857,8 +887,9 @@ Symbol im Dock, kein Fokuswechsel, kein Hyprland. Die Arbeit des Nutzers wird ni
 `shots.sh <app> <ordner> [<zustand> …] [-- <parameter> …]` baut die App (`torrocalendar`,
 `torrotasks`, `torroinbox`, `torroassistant` oder `torroworkplace`; für die Steuerzentrale setzt es
 `ui` davor) und startet sie je Zustand einmal mit `--demo --open <zustand> <parameter> --shots
-<ordner>`, ohne Zustand einmal ohne `--open`. Jeder Lauf schreibt sechs PNGs: Mini (240×160), Mini
-hoch (320×480), Leiste (1200×200), Schmal (480×900), Mittel (800×600) und Breit (1600×1000), als
+<ordner>`, ohne Zustand einmal ohne `--open`. Jeder Lauf schreibt acht PNGs: Mini (240×160), Mini
+hoch (320×480), Leiste (1200×200), Telefon (390×844, Schmal), Schmal (480×900), Mittel (800×600), Laptop
+(1280×800, Breit) und Breit (1600×1000), als
 `<präfix>-<größe>-<B>x<H>.png`, z. B. `torrocalendar-week-dark-mini-240x160.png`. Das Präfix ist der
 Programmname mit den Werten von `--view`, `--section`, `--settings`, `--open`, `--design`, `--font`,
 `--color-scheme` und `--appearance`, danach der Flags, die ein Fenster, einen Eintrag oder eine Darstellung
@@ -869,12 +900,14 @@ wählen (`--chat`, `--bot`, `--lane`, `--source`, `--template`, `--task`, `--mes
 der nächsten verändert (z. B. eine beim Öffnen gelesene Mail). Die Bilder haben die **doppelte Auflösung** wie ein
 Retina-Bildschirm: Mini (240×160 logisch) ist ein Bild von 480×320 Pixeln. Gleichnamige Bilder werden
 überschrieben, jeder Pfad steht auf stdout. Eigene Größen gibt `-- --shot-size 1000x700` (mehrfach, je
-Kante bis 4096; ersetzt die sechs, Datei `<präfix>-1000x700.png`). Der erste Fehler bricht mit seinem Exit-Code ab
-(64: unbekannter Parameter oder Wert).
+Kante bis 4096; ersetzt die acht, Datei `<präfix>-1000x700.png`). `-- --hover 640,20` legt den Zeiger auf diesen
+Punkt (logische Pixel) und zeichnet nach 650 ms noch einmal, so dass Hover und Tooltip im Bild sind (#1054); das
+Präfix trägt dann `-640-20`. Der erste Fehler bricht mit seinem Exit-Code ab (64: unbekannter Parameter oder
+Wert).
 
 - **Immer beide Erscheinungsbilder:** je gewähltem Zustand `--appearance dark` und `--appearance light`. Ohne
   Fenster kennt die App das Hell/Dunkel des Systems nicht.
-- **Nicht im Bild:** die Fensterhülle (Ampel, Titelleiste), Hover-Zustände, die Mindestgröße des
+- **Nicht im Bild:** die Fensterhülle (Ampel, Titelleiste), Hover-Zustände ohne `--hover`, die Mindestgröße des
   Fensters (jede Größe wird gezeichnet, auch eine, die das Fenster nicht zuließe), die Erinnerung über
   den ganzen Bildschirm (`--reminders`, ein eigenes Fenster je Bildschirm; mit `--shots` lehnt der
   Kalender ihre Zustände mit Exit 64 ab) und Schriftwechsel zur
@@ -989,13 +1022,13 @@ Fenster nicht die angeforderte Größe (Mindestgröße), ist das ein Befund.
 - [ ] Tastatur: Fokus sichtbar, Enter/Escape/Pfeile, Kurzbefehle
 - [ ] Berührte Zustände gezielt angesehen (Abschnitt 9): Breit, Mittel, Schmal hell und dunkel, Mini, Mini hoch
       und Leiste nur, wo die Ansicht dort erscheint; Layout wechselt sinnvoll, nichts abgeschnitten, groß nicht
-      gestreckt. Voller Lauf über alle sechs Größen und drei Stufen nur mit Anlass (Release, Theme, Wunsch)
+      gestreckt. Voller Lauf über alle acht Größen und drei Stufen nur mit Anlass (Release, Theme, Wunsch)
 - [ ] Alle Texte über `tr()`, englisch, Satzschreibung
 
 ## 11. Aufräumen einer App
 
 Für eine App, die es schon gibt (Audit, Aufräum-Issue), nicht für eine neue Änderung (dafür Abschnitt 10). Jede
-Ansicht und jede Seite der Einstellungen einzeln, mit `shots.sh` in allen sechs Größen, hell und dunkel
+Ansicht und jede Seite der Einstellungen einzeln, mit `shots.sh` in allen acht Größen, hell und dunkel
 (Abschnitt 9). Je Seite ein Befund der Form „Seite · Regel · Befund“.
 
 - [ ] **Breite** (Abschnitt 6): Einstellungs-, Übersichts- und Kennzahlenseiten füllen die Breite neben der

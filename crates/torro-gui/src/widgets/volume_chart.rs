@@ -45,9 +45,7 @@ pub fn volume_chart<'a, M: 'a>(series: Vec<ChartSeries>, columns: Vec<ChartColum
         for (index, column) in columns.iter().enumerate() {
             let cell = geometry.cell(index);
             let target = Space::new().width(cell.width).height(cell.height);
-            let tip = tooltip(target, tip(&series, column, room.width), tooltip::Position::Top)
-                .gap(space::xs())
-                .snap_within_viewport(true);
+            let tip = super::card_tooltip(target, tip(&series, column, room.width), tooltip::Position::Top);
             layers.push(pin(tip).x(cell.x).y(cell.y).into());
         }
         stack(layers).width(Fill).height(geometry.height).into()

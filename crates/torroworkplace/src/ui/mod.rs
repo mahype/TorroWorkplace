@@ -93,6 +93,7 @@ use torro_core::timing;
 use torro_gui::design::{self, Chosen, Follow, Forced};
 use torro_gui::icon::{self, Icon};
 use torro_gui::layout::{self, SizeClass};
+use torro_gui::page_head::{Head, PageHead};
 use torro_gui::shell::{self, Cover, SidebarMode, Surface, TitleButtons, TopRow};
 use torro_gui::shots::{RunError, Shots};
 use torro_gui::split::{self, Limits, Split, SplitEvent};
@@ -337,6 +338,9 @@ pub enum Action {
     /// as it opens, issue #299; the first field marked wrong in the form of a server of one's own,
     /// #302).
     Focus(iced::widget::Id),
+    /// Scroll the page until the container with this id stands 16 below the header bar (issue #1054, "Go to
+    /// {type}" of the file previews). Nothing happens when it is not on the page.
+    ScrollTo(iced::widget::Id),
     /// Put this text on the clipboard (a new key, task A.6).
     Copy(String),
     /// Find, connect or disconnect a coding agent's MCP entry or hooks (task A.7), or read the
@@ -725,9 +729,10 @@ impl Ui {
                 ui.setup = Some(setup::State::new(step, &ui.data.settings));
             }
         }
-        if let Some(open) = open {
-            ui.open(open);
-        }
+        let jump = match open {
+            Some(open) => ui.open(open),
+            None => Task::none(),
+        };
         // `--section assistant` and `--section bot:<id>` bring the assistant's window to the front
         // once the core answers (task S.35); the demo starts nothing.
         ui.target = ui.launch.client.clone().filter(|_| !demo);
@@ -781,12 +786,15 @@ impl Ui {
             import,
             hooks,
             slots,
+            jump,
         ]);
         (ui, task)
     }
 
-    /// Goes to the state `--open` asks for, the way a click would: through the pages' messages.
-    fn open(&mut self, open: Open) {
+    /// Goes to the state `--open` asks for, the way a click would: through the pages' messages. Their tasks are
+    /// dropped, so a picture shows no focus or request of a message; only the jump of "Go to" comes back, which the
+    /// state is about (issue #1054).
+    fn open(&mut self, open: Open) -> Task<Message> {
         let first_account = accounts::listed(&self.data.accounts).next().map(|account| account.id.clone());
         let first_template = self.data.templates.first().map(|template| template.id.clone());
         let messages = match open {
@@ -1108,6 +1116,10 @@ impl Ui {
             Open::FilePreviews
             | Open::FilePreviewsAdd
             | Open::FilePreviewsAddValid
+            | Open::FilePreviewsAddHint
+            | Open::FilePreviewsAddDuplicate
+            | Open::FilePreviewsAddDropped
+            | Open::FilePreviewsGoTo
             | Open::FilePreviewsMenu
             | Open::FilePreviewsStates
             | Open::FilePreviewsRemoved
@@ -1145,6 +1157,25 @@ impl Ui {
                     Open::FilePreviewsAddValid => {
                         messages.extend([page(Previews::OpenAdd), page(Previews::KindText("image/heic".into()))]);
                     }
+                    // Issue #1054: the live hint with the note on `.heic` and the foot's sentence, "Go to" under a kind
+                    // listed already, a provider dropped by a new kind, and the ring after "Go to".
+                    Open::FilePreviewsAddHint => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("Image/HEIC".into())),
+                        page(Previews::Provider("nextcloud".into())),
+                    ]),
+                    Open::FilePreviewsAddDuplicate => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("ACPROJ".into())),
+                        page(Previews::SubmitAdd),
+                    ]),
+                    Open::FilePreviewsAddDropped => messages.extend([
+                        page(Previews::OpenAdd),
+                        page(Previews::KindText("image/webp".into())),
+                        page(Previews::Provider("core".into())),
+                        page(Previews::KindText("image/tiff".into())),
+                    ]),
+                    Open::FilePreviewsGoTo => messages.push(page(Previews::GoTo(".heic".into()))),
                     Open::FilePreviewsMenu => {
                         let toggle = widgets::DropdownEvent::Toggle(Menu::Add(".acproj".into()));
                         messages.push(page(Previews::Menus(toggle)));
@@ -1210,6 +1241,7 @@ impl Ui {
             Open::ExtensionDetail
             | Open::ExtensionReview
             | Open::ExtensionCrashed
+            | Open::ExtensionLongName
             | Open::ExtensionFolder
             | Open::ExtensionUnbounded
             | Open::ExtensionUnusable => {
@@ -1222,6 +1254,9 @@ impl Ui {
                 }
                 if open == Open::ExtensionUnusable {
                     launch::demo_unusable(&mut self.data);
+                }
+                if open == Open::ExtensionLongName {
+                    launch::demo_long_name(&mut self.data);
                 }
                 let id = match open {
                     Open::ExtensionCrashed => "github",
@@ -1387,6 +1422,10 @@ impl Ui {
         };
         for message in messages {
             let _ = self.update(message);
+        }
+        match open {
+            Open::FilePreviewsGoTo => self.perform(Action::ScrollTo(connections::previews::group_id(".heic"))),
+            _ => Task::none(),
         }
     }
 
@@ -1979,6 +2018,18 @@ impl Ui {
         self.drawer = false;
     }
 
+    /// The step between the section and the page open below it in the header's path ("MCP servers › Built-in ›
+    /// File previews", issue #1054), with what pressing it sends; `None` where the page lies right below the
+    /// section. Asked of the page as its header is, so the pages that have no such step stay as they are.
+    fn page_parent(&self) -> Option<(String, Message)> {
+        match self.section {
+            Section::Connections => {
+                connections::parent(&self.connections).map(|(name, back)| (name, Message::Connections(back)))
+            }
+            _ => None,
+        }
+    }
+
     /// The way up from the page open below the section, as the header's arrow sends it; `None` on the
     /// section's own page.
     fn page_back(&self) -> Option<Message> {
@@ -2172,6 +2223,7 @@ impl Ui {
             }
             Action::Copy(text) => iced::clipboard::write(text),
             Action::Focus(id) => iced::widget::operation::focus(id),
+            Action::ScrollTo(id) => widgets::scroll_to_widget(page_scroll(), id, space::l()),
             Action::Setup(job) => {
                 Task::perform(crate::client_setup::perform(job), |outcome| Message::Mcp(mcp::Message::Setup(outcome)))
             }
@@ -2286,6 +2338,15 @@ impl Ui {
     /// which keeps its list of steps and has no settings to go to.
     fn has_top_row(&self) -> bool {
         !matches!(layout::of(self.size), SizeClass::Mini | SizeClass::Strip) && self.setup.is_none()
+    }
+
+    /// How wide the actions of the page below the section are in the header of `class`: only the file previews have
+    /// any (`every_action_of_a_page_below_a_section_is_measured` keeps it so).
+    fn page_actions_width(&self, class: SizeClass) -> f32 {
+        match self.section {
+            Section::Connections => connections::header_actions_width(&self.connections, &self.data, class),
+            _ => 0.0,
+        }
     }
 
     /// The window's top row (issue #459): the panel button and what lies over the top of the window.
@@ -2527,37 +2588,40 @@ impl Ui {
     /// The header in the top row: the title (wide) or the section menu (medium, narrow; the panel
     /// button that opens the drawer lies in the top row, issue #459); on a page below the section a
     /// back button and its name; the page's actions right.
-    fn header(&self, class: SizeClass, nav: &Anchor) -> Element<'_, Message> {
+    fn header(&self, class: SizeClass, nav: &Anchor) -> Head<'_, Message> {
         let Header { sub_page, actions } = self.page_header(class);
+        let parent = self.page_parent();
         let section = self.section;
         let menu = Message::ToggleMenu(Menu::Nav);
-        let form = head_form(class, sub_page.is_some());
-        let (leading, title): (Vec<Element<'_, Message>>, Element<'_, Message>) = match (form, sub_page) {
-            (HeadForm::Path, Some((name, back))) => {
+        // Wide, the sidebar beside it carries the navigation; else the section's menu stands in the header, on a page
+        // below the section too (issue #473).
+        let beside_sidebar = shell::has_sidebar(class);
+        let (leading, title): (Vec<Element<'_, Message>>, Element<'_, Message>) = match (beside_sidebar, sub_page) {
+            (true, Some((name, back))) => {
                 let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back.clone()));
-                (vec![arrow], crumb(section, name, back))
+                (vec![arrow], crumb(section, parent, name, back))
             }
-            (HeadForm::MenuThenPage, Some((name, back))) => {
-                let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
-                let title = row![
-                    widgets::path_menu_button(nav, Some(section.icon()), section.label(), menu),
-                    path_chevron(),
-                    widgets::path_here(name),
-                ]
-                .spacing(space::xs())
-                .align_y(Alignment::Center);
-                (vec![arrow], title.into())
-            }
-            (HeadForm::MenuOfPage, Some((name, back))) => {
-                let arrow = widgets::icon_button(Icon::ChevronLeft, tr("Back"), Some(back));
-                (vec![arrow], widgets::path_menu_here(nav, Some(section.icon()), name, menu))
+            // Only what stands around the page's name gives way, the name last (issue #1054): the shell lays it out.
+            (false, Some((name, back))) => {
+                return PageHead {
+                    back: Some((tr("Back"), back)),
+                    anchor: nav.clone(),
+                    menu,
+                    section: (section.icon(), section.label().to_string()),
+                    parent,
+                    name,
+                    actions,
+                    actions_width: self.page_actions_width(class),
+                    content: self.content_room(),
+                }
+                .into();
             }
             // How many apps are installed and wait for an update stands at the catalog's title on Overview
             // (issue #803), not beside the page's title.
-            (HeadForm::Title, _) => (vec![], shell::header_title(Some(section.icon()), section.label(), None)),
-            (_, _) => (vec![], widgets::menu_button(nav, Some(section.icon()), section.label(), menu)),
+            (true, None) => (vec![], shell::header_title(Some(section.icon()), section.label(), None)),
+            (false, None) => (vec![], widgets::menu_button(nav, Some(section.icon()), section.label(), menu)),
         };
-        shell::header_bar(leading, title, actions)
+        shell::header_bar(leading, title, actions).into()
     }
 
     /// The width of the content beside the sidebar or rail ([`shell::content_width`]), less the
@@ -2637,6 +2701,7 @@ impl Ui {
         // padding, 6 around the symbol, 2 inside the icon), and never floats to the middle.
         let page = container(page.width(Fill)).width(Fill).padding(page_margin(class));
         let page = scrollable(page)
+            .id(page_scroll())
             .direction(scrollable::Direction::Vertical(style::scrollbar()))
             .style(style::scrollable)
             .height(Fill);
@@ -2668,34 +2733,6 @@ fn page_margin(class: SizeClass) -> Padding {
     }
 }
 
-/// What the header shows of the section ([`Ui::header`]): the title or the path where the sidebar
-/// stands (wide), else the section's menu – on a page below the section too (issue #473), so its
-/// navigation never leaves the header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HeadForm {
-    /// Wide, the section's own page: its icon and name.
-    Title,
-    /// Wide, a page below the section: "‹ Accounts › an account", the section pressable.
-    Path,
-    /// Medium and narrow, the section's own page: "[☁ Accounts ▾]".
-    Menu,
-    /// Medium, a page below the section: "‹ [☁ Accounts ▾] › an account".
-    MenuThenPage,
-    /// Narrow, a page below the section: "‹ [☁ an account ▾]".
-    MenuOfPage,
-}
-
-/// The [`HeadForm`] of a window of `class`, on a page below the section while `sub_page`.
-fn head_form(class: SizeClass, sub_page: bool) -> HeadForm {
-    match (shell::has_sidebar(class), class, sub_page) {
-        (true, _, false) => HeadForm::Title,
-        (true, _, true) => HeadForm::Path,
-        (false, _, false) => HeadForm::Menu,
-        (false, SizeClass::Medium, true) => HeadForm::MenuThenPage,
-        (false, _, true) => HeadForm::MenuOfPage,
-    }
-}
-
 /// The chevron between two steps of a path, in `text_3`.
 fn path_chevron<'a>() -> Element<'a, Message> {
     icon::icon(Icon::ChevronRight, icon::SIZE_SM)
@@ -2704,12 +2741,19 @@ fn path_chevron<'a>() -> Element<'a, Message> {
 }
 
 /// "Accounts › cloud.example.org": the section in `text_3`, pressable, leading `back` up to its own
-/// page (issue #264); the page below it in `BODY_STRONG`.
-fn crumb<'a>(section: Section, name: String, back: Message) -> Element<'a, Message> {
-    row![widgets::path_step(section.label(), Some(back)), path_chevron(), widgets::path_here(name),]
-        .spacing(space::xs())
-        .align_y(Alignment::Center)
-        .into()
+/// page (issue #264); the page below it in `BODY_STRONG`. A `parent` step stands between them ("MCP servers ›
+/// Built-in › File previews", issue #1054), pressable as well.
+fn crumb<'a>(section: Section, parent: Option<(String, Message)>, name: String, back: Message) -> Element<'a, Message> {
+    let mut path = row![widgets::path_step(section.label(), Some(back)), path_chevron()];
+    if let Some((step, up)) = parent {
+        path = path.push(widgets::path_step(step, Some(up))).push(path_chevron());
+    }
+    path.push(widgets::path_here(name)).spacing(space::xs()).align_y(Alignment::Center).into()
+}
+
+/// The id of the page's scrollable, which [`Action::ScrollTo`] scrolls.
+fn page_scroll() -> iced::widget::Id {
+    iced::widget::Id::from("torroworkplace-page")
 }
 
 // ----- Building blocks of the pages -----------------------------------------------------------
@@ -3160,11 +3204,6 @@ mod tests {
         assert!(children.iter().filter(|(_, _, press)| press.is_none()).count() == 1, "the open one marked");
         // Issue #473: the section's menu stays in the header of medium and narrow windows.
         assert!(ui.page_back().is_some(), "a page below the section");
-        let forms: Vec<HeadForm> =
-            [SizeClass::Wide, SizeClass::Medium, SizeClass::Narrow].map(|class| head_form(class, true)).to_vec();
-        assert_eq!(forms, [HeadForm::Path, HeadForm::MenuThenPage, HeadForm::MenuOfPage]);
-        assert_eq!(head_form(SizeClass::Narrow, false), HeadForm::Menu);
-        assert_eq!(head_form(SizeClass::Wide, false), HeadForm::Title);
         for class in [SizeClass::Wide, SizeClass::Medium, SizeClass::Narrow] {
             let _ = ui.header(class, &Anchor::new());
         }
@@ -3245,6 +3284,139 @@ mod tests {
             let _ = setup.update(Message::Resized(size));
             assert!(!setup.has_top_row(), "{size:?}: the setup keeps its band");
             let _ = setup.view();
+        }
+    }
+
+    /// The whole window as `size` shows it at `zoom`, for a test that looks at what is drawn: with the app's fonts, not
+    /// the ones of the machine it runs on.
+    fn drawn(ui: &Ui, class: SizeClass, size: Size) -> iced_test::Simulator<'_, Message> {
+        iced_test::Simulator::with_size(torro_gui::settings(), size, ui.window(class))
+    }
+
+    /// Issue #1054: a page of the tab "Built-in" names that tab between the section and itself, and a narrow window
+    /// leaves the app's name out of the top row on such a page, so the page's name keeps its room.
+    #[test]
+    fn a_built_in_page_names_its_tab_and_a_narrow_one_drops_the_app_title() {
+        let _switching = switching();
+        let _one = one_simulator();
+        let app = shell::app_name(AppId::WORKPLACE);
+        let mut ui = started(&["--demo", "--open", "file-previews"]);
+        assert_eq!(ui.page_parent().map(|(name, _)| name), Some(tr("Built-in").to_string()));
+        for (size, titled) in [
+            (Size::new(1600.0, 1000.0), true),
+            (Size::new(1000.0, 600.0), true),
+            (Size::new(480.0, 700.0), false),
+            (Size::new(390.0, 844.0), false),
+        ] {
+            let _ = ui.update(Message::Resized(size));
+            assert_eq!(drawn(&ui, layout::of(size), size).find(app).is_ok(), titled, "{size:?}");
+        }
+        let mut list = started(&["--demo", "--open", "connections"]);
+        assert!(list.page_parent().is_none(), "the section's own page");
+        let size = Size::new(480.0, 700.0);
+        let _ = list.update(Message::Resized(size));
+        assert!(drawn(&list, SizeClass::Narrow, size).find(app).is_ok());
+    }
+
+    /// The header makes room by the actions of a page below the section ([`PageHead`]): it measures every one.
+    #[test]
+    fn every_action_of_a_page_below_a_section_is_measured() {
+        let _switching = switching();
+        for (name, _) in launch::Open::ALL {
+            let ui = started(&["--demo", "--open", name]);
+            let header = ui.page_header(SizeClass::Medium);
+            if header.sub_page.is_some() && !header.actions.is_empty() {
+                assert!(ui.page_actions_width(SizeClass::Medium) > 0.0, "{name}");
+            }
+        }
+        // `design-switched` chose Dense, which the whole process would draw with.
+        design::show(torro_core::design::Selection::standard());
+    }
+
+    /// "File previews" is whole on one line at every width, in the standard and in Comfort (the designer's round 2 of
+    /// #1063: "Dateivorschauen" broke inside the word at 390), and never lies under the page's button: where both have
+    /// no room beside each other, the button stands in a row of its own, inside the window's margin.
+    #[test]
+    fn the_file_previews_name_is_whole_and_clear_of_the_button() {
+        let _switching = switching();
+        let _one = one_simulator();
+        let name = tr("File previews");
+        for look in ["torro", "comfort"] {
+            design::show(design::Folders::default().look(look));
+            let mut ui = started(&["--demo", "--open", "file-previews"]);
+            for width in [390.0, 480.0, 640.0, 800.0, 900.0, 1000.0] {
+                let size = Size::new(width, 700.0);
+                let _ = ui.update(Message::Resized(size));
+                let class = layout::of(size);
+                let mut sim = drawn(&ui, class, size);
+                let title = sim.find(name).unwrap_or_else(|_| panic!("{look} {width}: not whole")).bounds();
+                assert!(title.y + title.height <= shell::top_row_height(1.0), "{look} {width}: in the top row");
+                // In a narrow window the button is an icon and has no words to find.
+                if let Ok(button) = sim.find(tr("Add file type…")) {
+                    let button = button.bounds();
+                    let under = button.y >= shell::top_row_height(1.0);
+                    assert!(under || title.x + title.width <= button.x, "{look} {width}: {title:?} under {button:?}");
+                    let words = button.width + widgets::text_button_width(true, "");
+                    assert!(words <= ui.page_actions_width(class) + 0.5, "{look} {width}: measured too narrow");
+                    assert!(button.x + button.width <= width - space::l(), "{look} {width}: inside the margin");
+                }
+            }
+        }
+        design::show(torro_core::design::Selection::standard());
+    }
+
+    /// The header takes the window's own zoom (the review of #1063): the page with the long name keeps two lines at
+    /// 100 %, and from 110 % on, where the row holds one, it has one – at 800 and at 390.
+    #[test]
+    fn the_header_follows_the_zoom_of_the_window() {
+        let _switching = switching();
+        let _one = one_simulator();
+        let name = launch::DEMO_LONG_NAME;
+        for (window, class) in [(800.0, SizeClass::Medium), (390.0, SizeClass::Narrow)] {
+            let mut ui = started(&["--demo", "--open", "extension-long-name"]);
+            let lines = |ui: &mut Ui| {
+                let size = Size::new(window / ui.zoom.factor(), 700.0);
+                let _ = ui.update(Message::Resized(size));
+                let row = shell::top_row_height(ui.zoom.factor());
+                let mut sim = drawn(ui, class, size);
+                // The words of the header: parts of the name inside the row.
+                let mut found = Vec::new();
+                let _ = sim.find(|candidate: iced_test::selector::Candidate<'_>| -> Option<()> {
+                    if let iced_test::selector::Candidate::Text { content, bounds, .. } = candidate {
+                        let part = content.trim_end_matches('…');
+                        if bounds.y < row && !part.is_empty() && name.contains(part) {
+                            found.push((content.to_string(), bounds));
+                        }
+                    }
+                    None
+                });
+                for (line, bounds) in &found {
+                    assert!(bounds.y >= 0.0 && bounds.y + bounds.height <= row, "{window}: {line} {bounds:?}");
+                }
+                found.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
+            };
+            let two = lines(&mut ui);
+            assert_eq!(two.len(), 2, "{window}: {two:?}");
+            while ui.zoom.level().percent() < 125 {
+                let _ = ui.update(Message::Zoom(zoom::Message::Step(zoom::Step::In)));
+            }
+            let one = lines(&mut ui);
+            assert_eq!(one.len(), 1, "{window}: {one:?}");
+        }
+    }
+
+    /// "Go to {type}" finds the page's scrollable and the kind's group by their ids (the review of #1063).
+    #[test]
+    fn the_file_previews_carry_the_ids_the_jump_looks_for() {
+        use iced_test::selector::id;
+        let _switching = switching();
+        let _one = one_simulator();
+        let ui = started(&["--demo", "--open", "file-previews"]);
+        let size = Size::new(1600.0, 1000.0);
+        let mut sim = iced_test::Simulator::with_size(torro_gui::settings(), size, ui.window(SizeClass::Wide));
+        assert!(sim.find(id(page_scroll())).is_ok(), "the page");
+        for kind in [".acproj", ".heic"] {
+            assert!(sim.find(id(connections::previews::group_id(kind))).is_ok(), "{kind}");
         }
     }
 
@@ -3371,7 +3543,7 @@ mod tests {
     static SWITCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Takes `SWITCHING`; a test that failed while holding it leaves nothing to clean up.
-    fn switching() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn switching() -> std::sync::MutexGuard<'static, ()> {
         SWITCHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 

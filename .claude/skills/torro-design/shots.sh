@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Pictures of one app in the six size classes of the torro-design skill, without a window (#492).
+# Pictures of one app in the eight sizes of the torro-design skill, without a window (#492, #1054).
 # usage: shots.sh <app> <dir> [<state> ...] [-- <parameter> ...]
 # Builds <app> and runs it once per state with `--demo --open <state> <parameter> --shots <dir>`
 # (without a state once without --open). The app renders its view in memory (torro_gui::shots):
-# no window, no Dock icon, no focus change, no Hyprland needed. Stops at the first failure with
-# its exit code.
+# no window, no Dock icon, no focus change, no Hyprland needed. `-- --hover x,y` puts the pointer
+# there and draws again after the tooltip's delay. Stops at the first failure with its exit code.
 set -euo pipefail
 
 usage() {
