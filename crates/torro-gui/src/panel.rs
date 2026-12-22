@@ -293,14 +293,14 @@ impl<'a, M: Clone + 'a> Panel<'a, M> {
     /// nor beside a divider, which brings its own).
     fn view_lined(self, line: bool, class: SizeClass) -> Element<'a, M> {
         let Panel { path, actions, title, body, footer, bar, side, floating, resize: _, on_close } = self;
-        // ✕ stands with its lines on the head's edge, as a borderless button at a row's end does (issue #1054, the
-        // designer's round 1 of #1063).
-        let close = widgets::flush_end(
-            widgets::icon_button(Icon::X, tr("Close"), Some(on_close)),
-            widgets::icon_inset(Icon::X),
-        );
-        // The head pads like the header bar of `class` (16 at both sides, 8 in a narrow window; issue #1054).
-        let (left, right) = crate::shell::header_sides(class);
+        let (left, right) = head_sides(class);
+        let close = widgets::icon_button(Icon::X, tr("Close"), Some(on_close));
+        // Beside or over the content ✕ stands with its lines on the head's edge, as a borderless button at a row's end
+        // does (issue #1054); in a narrow window its whole hover surface keeps the margin ([`head_sides`]).
+        let close = match width_for(class) {
+            Fill => close,
+            _ => widgets::flush_end(close, widgets::icon_inset(Icon::X)),
+        };
         let head = container(
             row![container(path).width(Fill).clip(true)]
                 .extend(actions)
@@ -337,6 +337,14 @@ impl<'a, M: Clone + 'a> Panel<'a, M> {
         // translucent border see-through, and the content below would shine through it over.
         if !line { inner.into() } else { row![rule::vertical(LINE).style(style::rule), inner].into() }
     }
+}
+
+/// The padding of the panel's head at its left and right: that of the header bar in `class`, but where the panel fills
+/// a narrow window 16 at the right, measured from the hover surface of ✕, so the window's edge never cuts it (the
+/// designer's round 2 of #1063).
+fn head_sides(class: SizeClass) -> (f32, f32) {
+    let (left, right) = crate::shell::header_sides(class);
+    if width_for(class) == Fill { (left, space::l()) } else { (left, right) }
 }
 
 /// The path of the thing in the panel's head: an optional `mark` (the list's ring, the calendar's
@@ -640,6 +648,29 @@ mod tests {
             let header = shell::header_bar([], shell::header_title(None, "Today", None), []);
             let _: Element<'_, Msg> =
                 shell::shell(class, blank(), header, placed.body, None).overlay(placed.overlay).into();
+        }
+    }
+
+    /// In a narrow window the hover surface of ✕ – the whole button – ends 16 before the window's edge (the designer's
+    /// round 2 of #1063); over a wider one its lines stand on the head's edge and the surface still ends inside it.
+    #[test]
+    fn the_whole_close_button_stands_inside_the_head() {
+        let _one = crate::shell::tests::one_simulator();
+        for (class, width) in [(SizeClass::Narrow, 480.0), (SizeClass::Narrow, 390.0), (SizeClass::Medium, 400.0)] {
+            // The rightmost point of the head that closes the panel is the right edge of the hover surface.
+            let closes = |x: f32| {
+                let settings = iced::Settings::default();
+                let view = sample().view(class);
+                let mut ui = iced_test::Simulator::with_size(settings, iced::Size::new(width, 600.0), view);
+                ui.point_at(iced::Point::new(x, size::header() / 2.0));
+                ui.simulate(iced_test::simulator::click());
+                ui.into_messages().count() > 0
+            };
+            let gap = (0..80).map(|step| step as f32 * 0.5).find(|gap| closes(width - gap - 0.25)).expect("✕");
+            match class {
+                SizeClass::Narrow => assert_eq!(gap, space::l(), "{width}"),
+                _ => assert!(gap > 0.0 && gap < space::l(), "{width}: {gap}"),
+            }
         }
     }
 
